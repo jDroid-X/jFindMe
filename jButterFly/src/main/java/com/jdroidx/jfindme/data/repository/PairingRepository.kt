@@ -206,46 +206,39 @@ class PairingRepository {
 
                     val updates = hashMapOf<String, Any>(
                         "${FirebaseComm.NODE_DEVICES}/$cleanTarget/Identity/active_group" to hostGroupId,
-                        "${FirebaseComm.NODE_DEVICES}/$cleanTarget/profile/active_group" to hostGroupId,
                         "${FirebaseComm.NODE_DEVICES}/$cleanHost/Identity/valid_linked_agents" to newSecureCsvHost,
-                        "${FirebaseComm.NODE_DEVICES}/$cleanHost/identity/valid_linked_agents" to newSecureCsvHost,
                         "${FirebaseComm.NODE_DEVICES}/$cleanTarget/Identity/valid_linked_agents" to newSecureCsvTarget,
-                        "${FirebaseComm.NODE_DEVICES}/$cleanTarget/identity/valid_linked_agents" to newSecureCsvTarget,
                     
-                    // 🧬 V68.0 Device-Centric Relationships Sub-Group Mesh
+                    // 🧬 Reference-Based Group & Pair Structure (Zero Duplicity: no copied name/avatar/identity blocks)
                     "${FirebaseComm.NODE_DEVICES}/$cleanHost/relationships/$cleanTarget" to mapOf(
+                        "device_ref" to "${FirebaseComm.NODE_DEVICES}/$cleanTarget",
                         "role" to roleFam,
-                        "name" to cleanTarget,
                         "group" to hostGroupId,
                         "linked_at" to nowForensic
                     ),
                     "${FirebaseComm.NODE_DEVICES}/$cleanTarget/relationships/$cleanHost" to mapOf(
+                        "device_ref" to "${FirebaseComm.NODE_DEVICES}/$cleanHost",
                         "role" to "GUARDIAN",
-                        "name" to hostNickname,
                         "group" to hostGroupId,
                         "linked_at" to nowForensic
                     ),
 
-                    // Uniform devices/ + group_info standard
+                    // Canonical Reference-Based Circle Membership
                     "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/group_info/host_device_id" to cleanHost,
                     "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/group_info/group_name" to "Primary Circle",
                     "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/group_info/created_at" to nowForensic,
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanHost/identity/name" to hostNickname,
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanHost/identity/full_name" to hostNickname,
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanHost/membership/role" to "ADMIN",
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanHost/membership/role_family" to "Parent",
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanHost/membership/role_friend" to "None",
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanHost/membership/status" to "Active",
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanHost/membership/ts_joined" to nowForensic,
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanHost/paired_with/$cleanTarget" to true,
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanTarget/identity/name" to cleanTarget,
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanTarget/identity/full_name" to cleanTarget,
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanTarget/membership/role" to roleFam,
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanTarget/membership/role_family" to roleFam,
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanTarget/membership/role_friend" to "None",
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanTarget/membership/status" to "Active",
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanTarget/membership/ts_joined" to nowForensic,
-                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/devices/$cleanTarget/paired_with/$cleanHost" to true,
+                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/members/$cleanHost/device_ref" to "${FirebaseComm.NODE_DEVICES}/$cleanHost",
+                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/members/$cleanHost/role" to "ADMIN",
+                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/members/$cleanHost/role_family" to "Parent",
+                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/members/$cleanHost/role_friend" to "None",
+                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/members/$cleanHost/status" to "Active",
+                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/members/$cleanHost/ts_joined" to nowForensic,
+                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/members/$cleanTarget/device_ref" to "${FirebaseComm.NODE_DEVICES}/$cleanTarget",
+                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/members/$cleanTarget/role" to roleFam,
+                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/members/$cleanTarget/role_family" to roleFam,
+                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/members/$cleanTarget/role_friend" to "None",
+                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/members/$cleanTarget/status" to "Active",
+                    "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/members/$cleanTarget/ts_joined" to nowForensic,
 
                     // Direct Pairs reciprocal SSOT
                     "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/direct_pairs/$cleanHost/$cleanTarget" to true,

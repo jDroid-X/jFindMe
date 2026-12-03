@@ -1388,6 +1388,13 @@ public class SettingsActivity extends BaseActivityJava {
                 () -> "Assigned Role: " + RegistryManager.getRoleFamily(this, "Master Guardian") + " (Social Authority Tier)",
                 v -> showLocalDeviceRoleDialog()
             ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "rtdb_ref_join_timeout_sec",
+                "RTDB REFERENCE-JOIN TIMEOUT (SEC)",
+                com.jdroidx.jfindme.R.drawable.ic_family_friends,
+                () -> "Join Timeout: " + com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this).getDynamicConfigLong("rtdb_ref_join_timeout_sec", 4L) + "s (Range: 1-15s)",
+                v -> showRefJoinTimeoutDialog()
+            ));
 
             content.addView(PreferenceViewFactory.createBoundSwitchCard(
                 this, bindingBridge, RegistryManager.KEY_DEFAULT_SHARING_GPS,
@@ -4135,6 +4142,30 @@ public class SettingsActivity extends BaseActivityJava {
                         UiArchitect.showSlideNotificationBanner(this, "Circle Group Updated", "Node assigned to group: " + clean, false, 3000, null, null);
                     } else {
                         UiArchitect.showSlideNotificationBanner(this, "Invalid Group", "Group partition cannot be empty.", true, 3000, null, null);
+                    }
+                }
+            }
+        );
+    }
+
+    // [Variables] currentTimeout, parsed, clamped, newVal | [Constants] "rtdb_ref_join_timeout_sec" | [Dependencies] DatabaseHelper, UiArchitect | [Integration Points] SettingsActivity, FamilyFriendsViewModel, GroupViewModel
+    private void showRefJoinTimeoutDialog() {
+        long currentTimeout = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this)
+            .getDynamicConfigLong("rtdb_ref_join_timeout_sec", 4L);
+        UiArchitect.showInputPromptDialog(this,
+            "RTDB Reference-Join Timeout (Seconds)",
+            "Enter timeout in seconds (1 to 15) for resolving device_ref profile & telemetry joins:",
+            String.valueOf(currentTimeout),
+            newVal -> {
+                if (newVal != null) {
+                    try {
+                        long parsed = Long.parseLong(newVal.trim());
+                        long clamped = Math.max(1L, Math.min(15L, parsed));
+                        com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this)
+                            .setDynamicConfig("rtdb_ref_join_timeout_sec", String.valueOf(clamped), "RTDB device_ref join timeout (sec)", 0L);
+                        UiArchitect.showSlideNotificationBanner(this, "Timeout Updated", "RTDB reference-join timeout set to " + clamped + "s", false, 3000, null, null);
+                    } catch (NumberFormatException e) {
+                        UiArchitect.showSlideNotificationBanner(this, "Invalid Value", "Please enter a valid number between 1 and 15.", true, 3000, null, null);
                     }
                 }
             }

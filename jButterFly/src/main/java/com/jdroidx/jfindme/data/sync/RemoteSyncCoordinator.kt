@@ -84,9 +84,11 @@ object RemoteSyncCoordinator {
     ) {
         if (actGrp.isBlank() || fId.isBlank()) return
         try {
+            val canonicalMap = memberMap.toMutableMap().apply {
+                put("device_ref", "${FirebaseComm.NODE_DEVICES}/$fId")
+            }
             FirebaseComm.relationshipsRef.child(actGrp).child("tombstones").child(fId).removeValue()
-            FirebaseComm.relationshipsRef.child(actGrp).child("members").child(fId).updateChildren(memberMap)
-            FirebaseComm.relationshipsRef.child(actGrp).child("devices").child(fId).child("membership").updateChildren(memberMap)
+            FirebaseComm.relationshipsRef.child(actGrp).child("members").child(fId).updateChildren(canonicalMap)
 
             if (!decomPattern.isNullOrBlank()) {
                 FirebaseComm.relationshipsRef.child(actGrp).child("members").child(decomPattern).removeValue()

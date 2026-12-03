@@ -223,24 +223,17 @@ class PersonDetailsViewModel : ViewModel() {
             val localDb = DeviceRepository.getInstance(context)
             localDb.updateCitizenRole(targetUid, famRole, frRole, isFriend, resolvedGroup)
             
-            // 2. Cloud Commit
+            // 2. Cloud Commit (Reference-Based, Zero-Duplicity)
             if (resolvedGroup.isNotEmpty()) {
                 val effectiveRole = if (isFriend) "Friends" else if (famRole != "None" && famRole.isNotBlank()) famRole else "Member"
                 val membershipMap = mapOf(
+                    "device_ref" to "${FirebaseComm.NODE_DEVICES}/$targetUid",
                     "role" to effectiveRole,
                     "role_family" to famRole,
                     "role_friend" to frRole
                 )
-                // 1. Unified `devices/` Structure
                 FirebaseComm.relationshipsRef.child(resolvedGroup)
-                    .child("devices").child(targetUid).child("membership").updateChildren(membershipMap)
-                
-                // 2. Legacy Redundancy for backwards compatibility
-                val cp = mapOf("role_family" to famRole, "role_friend" to frRole)
-                FirebaseComm.relationshipsRef.child(resolvedGroup)
-                    .child("citizen_dossiers").child(targetUid).updateChildren(cp)
-                FirebaseComm.relationshipsRef.child(resolvedGroup)
-                    .child("members").child(targetUid).child("role").setValue(effectiveRole)
+                    .child("members").child(targetUid).updateChildren(membershipMap)
                 FirebaseComm.relationshipsRef.child(resolvedGroup)
                     .child("signals").child("refresh_roster").setValue(System.currentTimeMillis())
             }

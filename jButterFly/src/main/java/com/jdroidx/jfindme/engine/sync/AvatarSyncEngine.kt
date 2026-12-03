@@ -202,32 +202,18 @@ object AvatarSyncEngine {
         if (isSelf) {
             devicesRef.child(cleanId).child("profile").updateChildren(update)
                 .addOnSuccessListener {
-                    devicesRef.child(cleanId).child("device").child("live").child("avatar_id").setValue(newAvatarId)
-                    devicesRef.child(cleanId).child("device").child("live").child("userName").setValue(newName)
-                    devicesRef.child(cleanId).child("Identity").child("avatar_id").setValue(newAvatarId)
-                    devicesRef.child(cleanId).child("Identity").child("name").setValue(newName)
-                    devicesRef.child(cleanId).child("Identity").child("fullName").setValue(newName)
+                    // 🛡️ Zero-Duplicity SSOT: profile/ is the sole owner of name & avatar_id.
+                    // Do NOT duplicate into device/live, Identity, or relationships/* sub-trees.
                 }
 
-            // Helper to update a specific relationship group
+            // Signal active relationship circles to refresh UI from canonical /devices/{id}/profile
             val updateCircle = { groupId: String ->
                 if (groupId.isNotBlank()) {
                     val relRef = com.jdroidx.jfindme.data.remote.FirebaseComm.relationshipsRef.child(groupId)
-                    relRef.child("devices").child(cleanId).child("identity").updateChildren(mapOf(
-                        "avatar_id" to newAvatarId,
-                        "name" to newName,
-                        "full_name" to newName
-                    ))
                     relRef.child("members").child(cleanId).updateChildren(mapOf(
-                        "avatar_id" to newAvatarId,
-                        "name" to newName,
-                        "display_name" to newName
+                        "device_ref" to "${com.jdroidx.jfindme.data.remote.FirebaseComm.NODE_DEVICES}/$cleanId"
                     ))
-                    relRef.child("citizen_dossiers").child(agentId).updateChildren(mapOf(
-                        "avatar_id" to newAvatarId,
-                        "fullName" to newName,
-                        "name" to newName
-                    ))
+                    relRef.child("signals").child("refresh_roster").setValue(System.currentTimeMillis())
                 }
             }
 
@@ -347,7 +333,7 @@ object AvatarSyncEngine {
                                         devRef.child("profile").child("avatar_id").setValue(customAvatarTag)
                                         devRef.child("profile").child("equipped_avatar_id").setValue(-1)
                                         devRef.child("device").child("live").child("avatar_data").removeValue()
-                                        devRef.child("device").child("live").child("avatar_id").setValue(customAvatarTag)
+                                        devRef.child("device").child("live").child("avatar_id").removeValue()
                                         devRef.child("Identity").child("avatar_id").setValue(customAvatarTag)
                                         SystemLogger.i(TAG, "Uploaded Base64 custom avatar thumbnail to RTDB for $agentId ($customAvatarTag, len=${b64.length})")
                                     }

@@ -43,6 +43,9 @@ object GeofenceEventTable {
         )
     """.trimIndent()
 
+    val CREATE_INDEX_ZONE_TS = "CREATE INDEX IF NOT EXISTS idx_geofence_event_zone_ts ON $TABLE_NAME ($COL_ZONE_ID, $COL_TIMESTAMP DESC)"
+    val CREATE_INDEX_IDENTITY_TS = "CREATE INDEX IF NOT EXISTS idx_geofence_event_identity_ts ON $TABLE_NAME ($COL_IDENTITY_ID, $COL_TIMESTAMP DESC)"
+
     fun logEvent(db: SQLiteDatabase, identityId: Long, zoneId: String, type: String) {
         val now = com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp()
         val v = ContentValues().apply {

@@ -1163,7 +1163,7 @@ object FirebaseComm {
         val isUnified = if (appCtx != null) com.jdroidx.jfindme.utils.RegistryManager.isUnifiedDeviceIdSyncEnabled(appCtx) else true
         val targetPaths = listOf("$NODE_DEVICES/$cleanId/device/live")
 
-        // 1. LIVE NODE: Unified Real-Time Telemetry Cursor
+        // 1. LIVE NODE: Unified Real-Time Telemetry Cursor (Zero-Duplicity Canonical Keys)
         for (livePath in targetPaths) {
             updates["$livePath/latitude"] = eventData.latitude
             updates["$livePath/longitude"] = eventData.longitude
@@ -1171,25 +1171,15 @@ object FirebaseComm {
             updates["$livePath/accuracy"] = eventData.accuracy
             updates["$livePath/altitude"] = eventData.altitude
             updates["$livePath/bearing"] = eventData.bearing
-            updates["$livePath/battery"] = eventData.batteryLevel
             updates["$livePath/sos"] = eventData.isSosActive
-            updates["$livePath/isSosActive"] = eventData.isSosActive
             updates["$livePath/motion_state"] = eventData.motion_state
             updates["$livePath/updated_at"] = now
             updates["$livePath/timestamp"] = if (eventData.getLongTimestamp() > 0) eventData.getLongTimestamp() else nowEpoch
-            updates["$livePath/last_heartbeat"] = nowEpoch
             updates["$livePath/is_online"] = true
-            updates["$livePath/status"] = STATUS_ONLINE
-            updates["$livePath/allowDependents"] = true
             updates["$livePath/allow_dependents"] = true
-            if (eventData.avatar_id.isNotBlank()) updates["$livePath/avatar_id"] = eventData.avatar_id
-            if (eventData.userName.isNotBlank()) {
-                updates["$livePath/userName"] = eventData.userName
-                updates["$livePath/name"] = eventData.userName
-            }
         }
 
-        // 2. Hardware Telemetry Mirror
+        // 2. Hardware Telemetry Mirror (SSOT for battery, heartbeat & status — not duplicated under device/live)
         val telePaths = if (!isUnified && cleanId.length == 8) {
             listOf("$NODE_DEVICES/$cleanId/telemetry", "$NODE_DEVICES/HW_$cleanId/telemetry")
         } else {
@@ -1197,7 +1187,6 @@ object FirebaseComm {
         }
         for (telePath in telePaths) {
             updates["$telePath/last_heartbeat"] = nowEpoch
-            updates["$telePath/last_seen"] = nowEpoch
             updates["$telePath/status"] = STATUS_ONLINE
             updates["$telePath/battery_pct"] = eventData.batteryLevel
             updates["$telePath/is_sos"] = eventData.isSosActive
@@ -1246,28 +1235,17 @@ object FirebaseComm {
             updates["$livePath/speed"] = eventData.speed
             updates["$livePath/accuracy"] = eventData.accuracy
             updates["$livePath/altitude"] = eventData.altitude
-            updates["$livePath/battery"] = eventData.batteryLevel
             updates["$livePath/bearing"] = eventData.bearing
             updates["$livePath/sos"] = eventData.isSosActive
-            updates["$livePath/isSosActive"] = eventData.isSosActive
             updates["$livePath/motion_state"] = eventData.motion_state
-            updates["$livePath/auth_uid"] = authUid
             updates["$livePath/epoch_id"] = epochId
             updates["$livePath/updated_at"] = now
             updates["$livePath/timestamp"] = nowEpoch
-            updates["$livePath/last_heartbeat"] = nowEpoch
             updates["$livePath/is_online"] = true
-            updates["$livePath/status"] = STATUS_ONLINE
-            updates["$livePath/allowDependents"] = true
             updates["$livePath/allow_dependents"] = true
-            if (eventData.avatar_id.isNotBlank()) updates["$livePath/avatar_id"] = eventData.avatar_id
-            if (eventData.userName.isNotBlank()) {
-                updates["$livePath/userName"] = eventData.userName
-                updates["$livePath/name"] = eventData.userName
-            }
         }
 
-        // 2. Hardware Telemetry Mirror
+        // 2. Hardware Telemetry Mirror (SSOT for battery, heartbeat & status)
         val telePaths = if (!isUnified && cleanId.length == 8) {
             listOf("$NODE_DEVICES/$cleanId/telemetry", "$NODE_DEVICES/HW_$cleanId/telemetry")
         } else {
@@ -1275,13 +1253,12 @@ object FirebaseComm {
         }
         for (telePath in telePaths) {
             updates["$telePath/last_heartbeat"] = nowEpoch
-            updates["$telePath/last_seen"] = nowEpoch
             updates["$telePath/status"] = STATUS_ONLINE
             updates["$telePath/battery_pct"] = eventData.batteryLevel
             updates["$telePath/is_sos"] = eventData.isSosActive
         }
 
-        // 3. Multi-Path Fan-Out to Active Group Roster (Direct Sync Lockstep)
+        // 3. Reference-Based Group Roster Pointer (Zero Duplicity: stores device_ref pointer only, never copies lat/lng/battery/name)
         val activeGrp = eventData.active_group.trim()
         val resolvedActiveGrp = if (activeGrp.isNotEmpty() && activeGrp != "DEFAULT_GROUP") {
             activeGrp
@@ -1291,30 +1268,15 @@ object FirebaseComm {
             ""
         }
         if (resolvedActiveGrp.isNotEmpty() && resolvedActiveGrp != "DEFAULT_GROUP") {
-            val memberPath = "$NODE_RELATIONSHIPS/$resolvedActiveGrp/members/$agentId"
-            updates["$memberPath/last_heartbeat"] = nowEpoch
-            updates["$memberPath/is_online"] = true
-            updates["$memberPath/battery"] = eventData.batteryLevel
-            updates["$memberPath/latitude"] = eventData.latitude
-            updates["$memberPath/longitude"] = eventData.longitude
+            val memberPath = "$NODE_RELATIONSHIPS/$resolvedActiveGrp/members/$cleanId"
+            updates["$memberPath/device_ref"] = "$NODE_DEVICES/$cleanId"
             updates["$memberPath/updated_at"] = now
         }
 
-        // 🛡️ IDENTITY & AVATAR BROADCAST: Ensure live cursor always carries resolved avatar & name
         val av = eventData.avatar_id.trim()
         val un = eventData.userName.trim()
         val addr = eventData.address?.trim() ?: ""
         val resolvedAv = if (av.isNotEmpty() && av != "butterfly") av else "1"
-        for (lp in targetPaths) {
-            updates["$lp/avatar_id"] = resolvedAv
-            if (un.isNotEmpty() && !un.equals("null", ignoreCase = true) && !un.equals("Active Tracker", ignoreCase = true)) {
-                updates["$lp/userName"] = un
-                updates["$lp/name"] = un
-            }
-            if (addr.isNotEmpty()) {
-                updates["$lp/address"] = addr
-            }
-        }
         lastTransmittedMeta[agentId] = Triple(resolvedAv, un, addr)
 
         database.reference.updateChildren(updates) { error, _ ->
@@ -1562,7 +1524,12 @@ object FirebaseComm {
             return
         }
         val now = getForensicTimestamp()
+        // 🛡️ Zero-Duplicity Canonical Normalization: map fullName/userName aliases -> canonical 'name' only
         val payload = profileData.toMutableMap()
+        val resolvedName = (payload.remove("userName") ?: payload.remove("fullName") ?: payload["name"])?.toString()?.trim()
+        if (!resolvedName.isNullOrEmpty()) {
+            payload["name"] = resolvedName
+        }
         payload["updated_at"] = now
         payload["updated_at_server_epoch"] = com.google.firebase.database.ServerValue.TIMESTAMP
 
@@ -1637,13 +1604,9 @@ object FirebaseComm {
         val nowEpoch = System.currentTimeMillis()
         val nowForensic = getForensicTimestamp(nowEpoch)
         val updates = mutableMapOf<String, Any>(
-            "$NODE_DEVICES/$agentId/device/live/last_heartbeat" to nowEpoch,
-            "$NODE_DEVICES/$agentId/device/live/battery" to batteryLevel,
             "$NODE_DEVICES/$agentId/device/live/is_online" to true,
-            "$NODE_DEVICES/$agentId/device/live/status" to STATUS_ONLINE,
             "$NODE_DEVICES/$agentId/device/live/updated_at" to nowForensic,
             "$NODE_DEVICES/$agentId/telemetry/last_heartbeat" to nowEpoch,
-            "$NODE_DEVICES/$agentId/telemetry/last_seen" to nowEpoch,
             "$NODE_DEVICES/$agentId/telemetry/status" to STATUS_ONLINE,
             "$NODE_DEVICES/$agentId/telemetry/battery_pct" to batteryLevel,
             "$NODE_DEVICES/$agentId/telemetry/is_charging" to isCharging
@@ -1918,13 +1881,8 @@ object FirebaseComm {
             override fun onDataChange(snapshot: com.google.firebase.database.DataSnapshot) {
                 val isConnected = snapshot.getValue(Boolean::class.java) ?: false
                 if (isConnected) {
-                    // Arm automatic onDisconnect handlers on server side
-                    val liveDisconnect = mapOf(
-                        "is_online" to false,
-                        "status" to STATUS_OFFLINE,
-                        "last_seen" to com.google.firebase.database.ServerValue.TIMESTAMP
-                    )
-                    liveRef.onDisconnect().updateChildren(liveDisconnect)
+                    // Arm automatic onDisconnect handlers on server side (SSOT: telemetry for status/last_seen, live for is_online only)
+                    liveRef.onDisconnect().updateChildren(mapOf("is_online" to false))
 
                     val teleDisconnect = mapOf(
                         "status" to STATUS_OFFLINE,
@@ -1932,30 +1890,15 @@ object FirebaseComm {
                     )
                     teleRef.onDisconnect().updateChildren(teleDisconnect)
 
-                    val appCtx = com.jdroidx.jfindme.JFindMeApplication.getContext()
-                    val resolvedGroup = if (!activeGroup.isNullOrBlank() && activeGroup != "DEFAULT_GROUP") {
-                        activeGroup
-                    } else if (appCtx != null) {
-                        com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(appCtx)
-                    } else {
-                        ""
-                    }
-                    if (resolvedGroup.isNotEmpty() && resolvedGroup != "DEFAULT_GROUP") {
-                        val memberRef = relationshipsRef.child(resolvedGroup).child("members").child(agentId)
-                        val memberDisconnect = mapOf(
-                            "is_online" to false,
-                            "last_seen" to com.google.firebase.database.ServerValue.TIMESTAMP
-                        )
-                        memberRef.onDisconnect().updateChildren(memberDisconnect)
-                    }
-
-                    // Mark as online now
+                    // Mark as online now (no duplicate status/last_heartbeat in liveRef or relationships/members)
                     val nowMs = System.currentTimeMillis()
                     liveRef.child("is_online").setValue(true)
-                    liveRef.child("status").setValue(STATUS_ONLINE)
-                    liveRef.child("last_heartbeat").setValue(nowMs)
-                    teleRef.child("status").setValue(STATUS_ONLINE)
-                    teleRef.child("last_heartbeat").setValue(nowMs)
+                    teleRef.updateChildren(mapOf(
+                        "status" to STATUS_ONLINE,
+                        "last_heartbeat" to nowMs
+                    ))
+
+                    val appCtx = com.jdroidx.jfindme.JFindMeApplication.getContext()
 
                     // GAP-02: Write local session state ('ONLINE') to SQLite user_identity.st_session_state
                     if (appCtx != null) {

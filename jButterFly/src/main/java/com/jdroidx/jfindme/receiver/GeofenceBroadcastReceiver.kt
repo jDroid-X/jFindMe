@@ -198,15 +198,13 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                             "last_transition_readable" to shortDateTime
                         ))
 
-                        // 📱 DEVICE NODE (LATEST FINAL DATA & STATE SNAPSHOT)
+                        // 📱 DEVICE NODE (LATEST FINAL DATA & STATE SNAPSHOT — Zero-Duplicity: no userName/avatar_id)
                         val liveUpdateMap = mutableMapOf<String, Any>(
                             "current_safe_zone_id" to cleanZoneId,
                             "current_safe_zone_name" to zoneName,
                             "current_safe_zone_state" to transitionTag,
                             "last_geofence_transition_ts" to now,
-                            "last_geofence_transition_readable" to shortDateTime,
-                            "userName" to userName,
-                            "avatar_id" to avatarId
+                            "last_geofence_transition_readable" to shortDateTime
                         )
 
                         // If ENTERING safe zone, optionally query zone coordinate from SQLite and update live GPS

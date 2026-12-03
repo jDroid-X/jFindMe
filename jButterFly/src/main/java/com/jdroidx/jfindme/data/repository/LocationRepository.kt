@@ -42,6 +42,7 @@ class LocationRepository(internal val context: Context) {
     private val activeListeners = HashMap<com.google.firebase.database.DatabaseReference, ValueEventListener>()
     private val userLocationListeners = HashMap<String, ValueEventListener>()
     private val profileListeners = HashMap<String, ValueEventListener>()
+    private val telemetryListeners = HashMap<String, ValueEventListener>()
     private val latestLocations = HashMap<String, UserLocation>()
     private val telemetryExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val avatarHashCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
@@ -233,12 +234,39 @@ class LocationRepository(internal val context: Context) {
                                         ?: snap.child("name").getValue(String::class.java)
                                     val explicitRole = snap.child("role").getValue(String::class.java)
                                         ?: snap.child("role_family").getValue(String::class.java)
-                                    val explicitBattery = FirebaseComm.safeInt(snap.child("battery"))
+                                    var explicitBattery = FirebaseComm.safeInt(snap.child("battery"))
                                         ?: FirebaseComm.safeInt(snap.child("battery_pct"))
-                                        ?: loc.batteryLevel
-                                    val explicitTs = FirebaseComm.safeLong(snap.child("last_heartbeat"))
+                                    var explicitTs = FirebaseComm.safeLong(snap.child("last_heartbeat"))
                                         ?: FirebaseComm.safeLong(snap.child("timestamp"))
                                         ?: loc.getLongTimestamp()
+                                    var explicitSos = snap.child("is_sos").getValue(Boolean::class.java)
+                                        ?: snap.child("isSosActive").getValue(Boolean::class.java)
+                                    var explicitCharging = snap.child("is_charging").getValue(Boolean::class.java)
+                                        ?: loc.isCharging
+
+                                    // SSOT Reference Join: Fetch telemetry node when battery/SOS/heartbeat live on devices/{id}/telemetry
+                                    if (explicitBattery == null || explicitSos == null || explicitTs <= 0L) {
+                                        try {
+                                            val tSnap = Tasks.await(FirebaseComm.devicesRef.child(cleanId).child("telemetry").get(), 2, java.util.concurrent.TimeUnit.SECONDS)
+                                            if (tSnap != null && tSnap.exists()) {
+                                                if (explicitBattery == null) {
+                                                    explicitBattery = FirebaseComm.safeInt(tSnap.child("battery_pct"))
+                                                        ?: FirebaseComm.safeInt(tSnap.child("battery"))
+                                                }
+                                                val tHb = FirebaseComm.safeLong(tSnap.child("last_heartbeat"))
+                                                    ?: FirebaseComm.safeLong(tSnap.child("last_seen"))
+                                                if (tHb != null && tHb > explicitTs) explicitTs = tHb
+                                                if (explicitSos == null) {
+                                                    explicitSos = tSnap.child("is_sos").getValue(Boolean::class.java)
+                                                }
+                                                tSnap.child("is_charging").getValue(Boolean::class.java)?.let { explicitCharging = it }
+                                            }
+                                        } catch (_: Exception) {}
+                                    }
+                                    val resolvedBattery = explicitBattery ?: loc.batteryLevel
+                                    loc.batteryLevel = resolvedBattery
+                                    loc.isCharging = explicitCharging
+                                    if (explicitSos != null) loc.isSosActive = explicitSos
 
                                     // If name/avatar missing from live cursor, fetch from profile
                                     if (explicitName.isNullOrBlank() || explicitAvatar.isNullOrBlank() || explicitAvatar == "butterfly") {
@@ -269,8 +297,8 @@ class LocationRepository(internal val context: Context) {
                                             notifyCloud = false
                                         )
                                     }
-                                    if (explicitBattery in 0..100 && explicitTs > 0L) {
-                                        db.updateDeviceVitalsTelemetry(cleanId, explicitBattery, explicitTs, loc.isCharging)
+                                    if (resolvedBattery in 0..100 && explicitTs > 0L) {
+                                        db.updateDeviceVitalsTelemetry(cleanId, resolvedBattery, explicitTs, explicitCharging)
                                     }
 
                                     processIncomingLocation(targetId, loc)
@@ -563,6 +591,13 @@ class LocationRepository(internal val context: Context) {
                 try { profRef.keepSynced(false) } catch (_: Exception) {}
                 activeListeners.remove(profRef)
             }
+            val teleListener = telemetryListeners.remove(t)
+            if (teleListener != null) {
+                val teleRef = FirebaseComm.devicesRef.child(t).child("telemetry")
+                teleRef.removeEventListener(teleListener)
+                try { teleRef.keepSynced(false) } catch (_: Exception) {}
+                activeListeners.remove(teleRef)
+            }
         }
         _userLocations.postValue(latestLocations.values.sortedWith(
             compareByDescending<UserLocation> { it.isSosActive }
@@ -679,6 +714,14 @@ class LocationRepository(internal val context: Context) {
                     activeListeners.remove(profRef)
                 }
                 profileListeners.remove(entry.key)
+
+                val teleRef = FirebaseComm.devicesRef.child(entry.key).child("telemetry")
+                telemetryListeners[entry.key]?.let {
+                    teleRef.removeEventListener(it)
+                    try { teleRef.keepSynced(false) } catch (_: Exception) {}
+                    activeListeners.remove(teleRef)
+                }
+                telemetryListeners.remove(entry.key)
                 latestLocations.remove(entry.key)
             }
         }
@@ -921,6 +964,68 @@ class LocationRepository(internal val context: Context) {
                 profRef.addValueEventListener(profListener)
                 profileListeners[uid] = profListener
                 activeListeners[profRef] = profListener
+            }
+
+            // 🔋 LIVE TELEMETRY JOIN: Listen to devices/{uid}/telemetry for battery_pct, is_charging, is_sos, last_heartbeat
+            if (!telemetryListeners.containsKey(uid)) {
+                val teleRef = FirebaseComm.devicesRef.child(uid).child("telemetry")
+                val teleListener = object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        telemetryExecutor.execute {
+                            try {
+                                val cleanUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid)
+                                val rawClean = cleanUid.removePrefix("HW_")
+                                val hwClean = if (cleanUid.startsWith("HW_")) cleanUid else "HW_$cleanUid"
+
+                                val teleBattery = FirebaseComm.safeInt(snapshot.child("battery_pct"))
+                                    ?: FirebaseComm.safeInt(snapshot.child("battery"))
+                                val teleCharging = snapshot.child("is_charging").getValue(Boolean::class.java)
+                                val teleSos = snapshot.child("is_sos").getValue(Boolean::class.java)
+                                val teleHb = FirebaseComm.safeLong(snapshot.child("last_heartbeat"))
+                                    ?: FirebaseComm.safeLong(snapshot.child("last_seen"))
+
+                                if (teleBattery != null && teleBattery in 0..100 && (teleHb ?: 0L) > 0L) {
+                                    com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
+                                        .updateDeviceVitalsTelemetry(cleanUid, teleBattery, teleHb!!, teleCharging ?: false)
+                                }
+
+                                val targetLocKey = listOf(cleanUid, uid, rawClean, hwClean)
+                                    .firstOrNull { latestLocations.containsKey(it) }
+                                if (targetLocKey != null) {
+                                    val cur = latestLocations[targetLocKey]
+                                    var changed = false
+                                    if (cur != null) {
+                                        if (teleBattery != null && teleBattery in 0..100 && cur.batteryLevel != teleBattery) {
+                                            cur.batteryLevel = teleBattery
+                                            changed = true
+                                        }
+                                        if (teleCharging != null && cur.isCharging != teleCharging) {
+                                            cur.isCharging = teleCharging
+                                            changed = true
+                                        }
+                                        if (teleSos != null && cur.isSosActive != teleSos) {
+                                            cur.isSosActive = teleSos
+                                            changed = true
+                                        }
+                                        if (teleHb != null && teleHb > cur.getLongTimestamp()) {
+                                            cur.timestamp = teleHb
+                                            changed = true
+                                        }
+                                    }
+                                    if (changed) {
+                                        postLocationsCoalesced()
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                SystemLogger.e("LocationRepository", "Telemetry Join Sync Failed for $uid: ${e.message}")
+                            }
+                        }
+                    }
+                    override fun onCancelled(error: DatabaseError) {}
+                }
+                teleRef.addValueEventListener(teleListener)
+                telemetryListeners[uid] = teleListener
+                activeListeners[teleRef] = teleListener
             }
         }
         _userLocations.postValue(latestLocations.values.sortedWith(
@@ -1224,6 +1329,8 @@ class LocationRepository(internal val context: Context) {
         }
         activeListeners.clear()
         userLocationListeners.clear()
+        profileListeners.clear()
+        telemetryListeners.clear()
         latestLocations.clear()
     }
 

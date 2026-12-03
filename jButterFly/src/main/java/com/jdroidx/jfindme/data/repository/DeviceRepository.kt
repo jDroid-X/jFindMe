@@ -298,6 +298,10 @@ class DeviceRepository private constructor(private val context: Context) {
 
     fun getConnectedDeviceIds(agentId: String): Set<String> = db.getConnectedDeviceIds(agentId)
 
+    fun getDynamicConfigInt(key: String, defaultVal: Int): Int = db.getDynamicConfigInt(key, defaultVal)
+
+    fun getDynamicConfigLong(key: String, defaultVal: Long): Long = db.getDynamicConfigLong(key, defaultVal)
+
     fun resolveInternalId(agentId: String): Long = db.resolveInternalId(agentId)
 
     fun inspectSubsetDependencies(agentId: String): List<DatabaseHelper.DeviceSubsetDependency> = db.inspectSubsetDependencies(agentId)

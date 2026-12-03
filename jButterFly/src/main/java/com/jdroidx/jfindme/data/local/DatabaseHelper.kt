@@ -2921,6 +2921,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     db.execSQL("CREATE INDEX IF NOT EXISTS idx_failover_routes_tier ON ${TelemetryFailoverRoutesTable.TABLE_NAME} (${TelemetryFailoverRoutesTable.COL_IDENTITY_ID}, ${TelemetryFailoverRoutesTable.COL_PRIORITY_TIER})")
                     db.execSQL("CREATE INDEX IF NOT EXISTS idx_p2p_mesh_packet ON ${P2pMeshPacketsTable.TABLE_NAME} (${P2pMeshPacketsTable.COL_PACKET_ID}, ${P2pMeshPacketsTable.COL_RECIPIENT_ID})")
                     db.execSQL("CREATE INDEX IF NOT EXISTS idx_invitations_token ON ${InvitationsTable.TABLE_NAME} (${InvitationsTable.COL_TOKEN}, ${InvitationsTable.COL_STATUS})")
+                    db.execSQL(AlertHistoryTable.CREATE_INDEX_AGENT_TS)
+                    db.execSQL(GeofenceEventTable.CREATE_INDEX_ZONE_TS)
+                    db.execSQL(GeofenceEventTable.CREATE_INDEX_IDENTITY_TS)
 
                     db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS uq_group_member ON ${GroupMemberTable.TABLE_NAME} (${GroupMemberTable.COL_GROUP_ID}, ${GroupMemberTable.COL_IDENTITY_ID})")
                     db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS uq_device_pairing ON ${DevicePairingTable.TABLE_NAME} (${DevicePairingTable.COL_DEVICE_A_ID}, ${DevicePairingTable.COL_DEVICE_B_ID})")
@@ -4734,10 +4737,10 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                             FROM ${GroupMemberTable.TABLE_NAME} m
                             LEFT JOIN ${UserIdentityTable.TABLE_NAME} i ON m.${GroupMemberTable.COL_IDENTITY_ID} = i.${UserIdentityTable.COL_ID}
                             WHERE (m.${GroupMemberTable.COL_STATUS} IS NULL OR (m.${GroupMemberTable.COL_STATUS} != 'DELETED' AND m.${GroupMemberTable.COL_STATUS} != 'UNLINKED'))
-                              AND m.${GroupMemberTable.COL_GROUP_ID} = '$activeGrp'
+                              AND m.${GroupMemberTable.COL_GROUP_ID} = ?
                             ORDER BY m.${GroupMemberTable.COL_JOINED_AT} DESC
                         """.trimIndent()
-                        db.rawQuery(queryGroup, null).use { cursor ->
+                        db.rawQuery(queryGroup, arrayOf(activeGrp)).use { cursor ->
                             while (cursor.moveToNext()) {
                                 val rawPeer = cursor.getString(0)
                                 val cleanPeer = IdSanitizer.sanitizeAgentId(rawPeer)
@@ -5043,9 +5046,15 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     COALESCE(v.${DeviceVitalsTable.COL_LAST_SEEN}, 0) as last_seen_ts,
                     COALESCE(i.${UserIdentityTable.COL_SESSION_STATE}, 'OFFLINE') as st_session_state
                 FROM ${UserIdentityTable.TABLE_NAME} i
-                ${if (!groupId.isNullOrBlank()) "JOIN ${GroupMemberTable.TABLE_NAME} m ON i.${UserIdentityTable.COL_ID} = m.${GroupMemberTable.COL_IDENTITY_ID} AND m.${GroupMemberTable.COL_GROUP_ID} = '$groupId'" else "LEFT JOIN ${GroupMemberTable.TABLE_NAME} m ON i.${UserIdentityTable.COL_ID} = m.${GroupMemberTable.COL_IDENTITY_ID} AND m.${GroupMemberTable.COL_GROUP_ID} != 'UNIVERSAL_FLEET' AND m.${GroupMemberTable.COL_GROUP_ID} != 'DEFAULT_GROUP'"}
+                ${if (!groupId.isNullOrBlank()) "JOIN ${GroupMemberTable.TABLE_NAME} m ON i.${UserIdentityTable.COL_ID} = m.${GroupMemberTable.COL_IDENTITY_ID} AND m.${GroupMemberTable.COL_GROUP_ID} = ?" else "LEFT JOIN ${GroupMemberTable.TABLE_NAME} m ON i.${UserIdentityTable.COL_ID} = m.${GroupMemberTable.COL_IDENTITY_ID} AND m.${GroupMemberTable.COL_GROUP_ID} != 'UNIVERSAL_FLEET' AND m.${GroupMemberTable.COL_GROUP_ID} != 'DEFAULT_GROUP'"}
                 LEFT JOIN ${UserProfileTable.TABLE_NAME} u ON i.${UserIdentityTable.COL_ID} = u.${UserProfileTable.COL_IDENTITY_ID}
-                LEFT JOIN ${DeviceVitalsTable.TABLE_NAME} v ON (
+                LEFT JOIN (
+                    SELECT ${DeviceVitalsTable.COL_HARDWARE_ID},
+                           MAX(${DeviceVitalsTable.COL_LAST_SEEN}) AS ${DeviceVitalsTable.COL_LAST_SEEN},
+                           MAX(${DeviceVitalsTable.COL_BATTERY_LEVEL}) AS ${DeviceVitalsTable.COL_BATTERY_LEVEL}
+                    FROM ${DeviceVitalsTable.TABLE_NAME}
+                    GROUP BY ${DeviceVitalsTable.COL_HARDWARE_ID}
+                ) v ON (
                     v.${DeviceVitalsTable.COL_HARDWARE_ID} = i.${UserIdentityTable.COL_UID_1} OR 
                     v.${DeviceVitalsTable.COL_HARDWARE_ID} = i.${UserIdentityTable.COL_UID_2} OR 
                     v.${DeviceVitalsTable.COL_HARDWARE_ID} = i.${UserIdentityTable.COL_CONNECTED_ID} OR 
@@ -5061,7 +5070,8 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 ORDER BY last_seen_ts DESC, i.${UserIdentityTable.COL_ID} DESC
             """.trimIndent()
             
-            val cursor = db.rawQuery(sql, null)
+            val selectionArgs = if (!groupId.isNullOrBlank()) arrayOf(groupId) else null
+            val cursor = db.rawQuery(sql, selectionArgs)
             cursor.use {
                 val cols = it.columnNames
                 while (it.moveToNext()) {

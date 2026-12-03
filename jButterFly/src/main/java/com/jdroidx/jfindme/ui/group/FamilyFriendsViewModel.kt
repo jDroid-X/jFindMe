@@ -4,6 +4,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
@@ -13,6 +14,7 @@ import com.jdroidx.jfindme.data.model.UserLocation
 import com.jdroidx.jfindme.utils.SystemLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.util.concurrent.TimeUnit
 
 /**
  * 📡 STRICT MVVM ORCHESTRATOR FOR RELATIONAL ROSTER
@@ -395,11 +397,21 @@ class FamilyFriendsViewModel : ViewModel() {
             val seenAgentIds = mutableSetOf<String>()
             val localDb = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
             val now = System.currentTimeMillis()
+            // [Variables] ctxPrefs, selfAuthUid, selfAgentId, selfDevUid, resolvedLocalAgentId, focalId, scopedIds, isHost | [Constants] "system_registry" | [Dependencies] FirebaseAuth, DeviceRepository, DevicePresentationResolver | [Integration Points] resolveRosterIdentities
+            val ctxPrefs = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
+            val selfAuthUid = FirebaseAuth.getInstance().uid ?: ""
+            val selfAgentId = ctxPrefs.getString("agent_id", "") ?: ""
+            val selfDevUid = ctxPrefs.getString("device_uid", "") ?: ""
+            val resolvedLocalAgentId = if (selfAuthUid.isNotEmpty()) localDb.resolveAgentIdLocally(selfAuthUid) else null
+            val focalId = if (selfAgentId.isNotBlank()) selfAgentId else (resolvedLocalAgentId ?: selfAuthUid)
+            val scopedIds = if (focalId.isNotBlank()) localDb.getConnectedDeviceIds(focalId) else emptySet()
+            val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, selfAgentId)
+            val refJoinTimeoutSec = localDb.getDynamicConfigLong("rtdb_ref_join_timeout_sec", 4L).coerceIn(1L, 15L)
 
             for (nodeSnap in rosterSnap.children) {
             val rawKey = nodeSnap.key ?: continue
-            val profileSnap = if (nodeSnap.hasChild("profile")) nodeSnap.child("profile") else nodeSnap
-            val telemetrySnap = if (nodeSnap.hasChild("telemetry")) nodeSnap.child("telemetry") else null
+            var profileSnap = if (nodeSnap.hasChild("profile")) nodeSnap.child("profile") else nodeSnap
+            var telemetrySnap = if (nodeSnap.hasChild("telemetry")) nodeSnap.child("telemetry") else null
             
             // 🛡️ DEDUPLICATION & IDENTIFIER RESOLUTION
             val canonicalAgentId = if (com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(rawKey)) {
@@ -414,12 +426,6 @@ class FamilyFriendsViewModel : ViewModel() {
                 }
             }
 
-            val ctxPrefs = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
-            val selfAuthUid = FirebaseAuth.getInstance().uid ?: ""
-            val selfAgentId = ctxPrefs.getString("agent_id", "") ?: ""
-            val selfDevUid = ctxPrefs.getString("device_uid", "") ?: ""
-            val resolvedLocalAgentId = if (selfAuthUid.isNotEmpty()) localDb.resolveAgentIdLocally(selfAuthUid) else null
-
             // 🛡️ SELF-NODE EXCLUSION: The host device is displayed exclusively in the top Root Anchor
             if (canonicalAgentId == selfAgentId || canonicalAgentId == selfDevUid || canonicalAgentId == selfAuthUid ||
                 (resolvedLocalAgentId != null && canonicalAgentId == resolvedLocalAgentId) ||
@@ -428,9 +434,6 @@ class FamilyFriendsViewModel : ViewModel() {
             }
 
             // 🛡️ Scoped connected device visibility: strictly isolate to respective connected peers
-            val focalId = if (selfAgentId.isNotBlank()) selfAgentId else (resolvedLocalAgentId ?: selfAuthUid)
-            val scopedIds = if (focalId.isNotBlank()) localDb.getConnectedDeviceIds(focalId) else emptySet()
-            val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, selfAgentId)
             val inScope = if (isHost) true else (scopedIds.contains(canonicalAgentId) || scopedIds.contains(rawKey))
             if (!inScope) {
                 continue
@@ -438,6 +441,26 @@ class FamilyFriendsViewModel : ViewModel() {
 
             if (seenAgentIds.contains(canonicalAgentId)) continue
             seenAgentIds.add(canonicalAgentId)
+
+            // 🔗 ZERO-DUPLICITY REFERENCE-JOIN: Follow device_ref -> devices/{id}/profile & telemetry
+            var resolvedDevSnap: DataSnapshot? = null
+            if (nodeSnap.hasChild("device_ref") || (!nodeSnap.hasChild("profile") && !nodeSnap.hasChild("name") && !nodeSnap.hasChild("full_name"))) {
+                try {
+                    val devPath = nodeSnap.child("device_ref").getValue(String::class.java)
+                    val targetNodeId = if (!devPath.isNullOrBlank() && devPath.startsWith("devices/")) {
+                        devPath.removePrefix("devices/").substringBefore("/")
+                    } else canonicalAgentId
+                    resolvedDevSnap = Tasks.await(
+                        com.jdroidx.jfindme.data.remote.FirebaseComm.devicesRef.child(targetNodeId).get(),
+                        refJoinTimeoutSec,
+                        TimeUnit.SECONDS
+                    )
+                    if (resolvedDevSnap != null && resolvedDevSnap.exists()) {
+                        if (resolvedDevSnap.hasChild("profile")) profileSnap = resolvedDevSnap.child("profile")
+                        if (resolvedDevSnap.hasChild("telemetry")) telemetrySnap = resolvedDevSnap.child("telemetry")
+                    }
+                } catch (_: Exception) {}
+            }
 
             // 🛡️ SOFT-DELETE & DECOMMISSION FILTER: Exclude any nodes marked as DELETED/UNLINKED in cloud, SQLite or registry
             val isDeletedCloud = nodeSnap.child("is_deleted").getValue(Boolean::class.java) == true 
@@ -754,6 +777,7 @@ class FamilyFriendsViewModel : ViewModel() {
             val focalId = if (selfAgentId.isNotBlank()) selfAgentId else (resolvedLocalAgentId ?: selfAuthUid)
             val scopedIds = if (focalId.isNotBlank()) localDb.getConnectedDeviceIds(focalId) else emptySet()
             val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, selfAgentId)
+            val refJoinTimeoutSec = localDb.getDynamicConfigLong("rtdb_ref_join_timeout_sec", 4L).coerceIn(1L, 15L)
 
             for (item in offlineRoster) {
                 val u1 = item["uid_1"] as? String ?: ""

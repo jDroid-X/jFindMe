@@ -1736,7 +1736,6 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                     
                     String myGrp = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(this);
                     if (myGrp != null) {
-                        FirebaseComm.getRelationshipsRef().child(myGrp).child("members").child(node.getUid()).child("name").setValue(cleanName);
                         FirebaseComm.getRelationshipsRef().child(myGrp).child("signals").child("refresh_roster").setValue(System.currentTimeMillis());
                     }
                     

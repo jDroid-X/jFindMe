@@ -320,7 +320,6 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
                 val allowCloudPush = aclDossier?.cloudSyncEnabled ?: com.jdroidx.jfindme.data.model.ProfileAclDossier.loadFromLocal(context).cloudSyncEnabled
                 if (allowCloudPush) {
                     FirebaseComm.syncForensicHeartbeat(authUid, safeUid, hardwareId, profilePayload, activeGrp)
-                    FirebaseComm.devicesRef.child(safeUid).child("device").child("live").child("avatar_id").setValue(avatarId)
                 }
                 
                 launch(Dispatchers.IO) {
@@ -453,7 +452,6 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
         if (vrmPath != null) updates["equipped_vrm_string"] = vrmPath
 
         FirebaseComm.devicesRef.child(finalId).child("profile").updateChildren(updates)
-        FirebaseComm.devicesRef.child(finalId).child("device").child("live").child("avatar_id").setValue(resolvedAvatarId)
 
         try {
             val db = DeviceRepository.getInstance(getApplication())

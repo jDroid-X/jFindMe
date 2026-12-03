@@ -1,0 +1,1007 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>jFindMe — 5-Column Zero-Duplicity ER Canvas (Intrinsic Tx ← Master → Sub-Master → Relational Tx → Online)</title>
+<style>
+  :root {
+    --bg-app: #f4f6f9;
+    --bg-surface: #ffffff;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --border-subtle: #cbd5e1;
+    --border-strong: #94a3b8;
+    --accent-txcore: #0369a1;
+    --accent-txcore-bg: #e0f2fe;
+    --accent-master: #1d4ed8;
+    --accent-master-bg: #eff6ff;
+    --accent-sub: #047857;
+    --accent-sub-bg: #ecfdf5;
+    --accent-tx: #b45309;
+    --accent-tx-bg: #fffbeb;
+    --accent-rtdb: #6d28d9;
+    --accent-rtdb-bg: #f5f3ff;
+    --shadow-card: 0 3px 10px rgba(15, 23, 42, 0.08);
+    --shadow-card-active: 0 10px 26px rgba(29, 78, 216, 0.22);
+    --radius-md: 10px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    background: var(--bg-app); color: var(--text-primary); user-select: none;
+  }
+
+  .app-shell { display: flex; flex-direction: column; width: 100vw; height: 100vh; }
+
+  .toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 8px 14px; background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle); z-index: 30;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand-badge {
+    background: #0f172a; color: #fff; font-size: 11px; font-weight: 700;
+    padding: 3px 8px; border-radius: 999px; letter-spacing: 0.4px;
+  }
+  .brand h1 { margin: 0; font-size: 14px; font-weight: 700; }
+  .brand small { color: var(--text-muted); font-size: 11px; }
+
+  .controls-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .pill-group {
+    display: inline-flex; background: #f1f5f9; border: 1px solid var(--border-subtle);
+    border-radius: 8px; padding: 2px; gap: 2px;
+  }
+  button.btn {
+    border: 1px solid var(--border-subtle); background: var(--bg-surface);
+    color: var(--text-primary); font-size: 11.5px; font-weight: 600;
+    padding: 5px 9px; border-radius: 6px; cursor: pointer;
+    transition: all 0.14s ease; display: inline-flex; align-items: center; gap: 5px;
+  }
+  button.btn:hover { background: #f8fafc; border-color: var(--border-strong); }
+  button.btn.active { background: #0f172a; color: #ffffff; border-color: #0f172a; }
+  .pill-group button.btn { border: none; background: transparent; padding: 4px 8px; }
+  .pill-group button.btn.active { background: #ffffff; color: #0f172a; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+
+  .search-box {
+    border: 1px solid var(--border-subtle); border-radius: 6px; padding: 5px 9px;
+    font-size: 12px; width: 160px; background: #f8fafc; color: var(--text-primary); outline: none;
+  }
+  .search-box:focus { border-color: var(--accent-master); background: #fff; }
+
+  .workspace { position: relative; flex: 1; display: flex; overflow: hidden; }
+
+  .canvas-viewport {
+    position: relative; flex: 1; overflow: hidden; cursor: grab;
+    background-color: #f8fafc;
+    background-image: radial-gradient(circle, #cbd5e1 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+  .canvas-viewport.panning { cursor: grabbing; }
+
+  .canvas-stage {
+    position: absolute; top: 0; left: 0; width: 4200px; height: 2800px;
+    transform-origin: 0 0;
+  }
+
+  /* 5-Column Swimlanes */
+  .lane-bg {
+    position: absolute; top: 20px; bottom: 20px; border-radius: 14px;
+    border: 1.5px dashed var(--border-subtle); pointer-events: none; z-index: 0;
+  }
+  .lane-header {
+    position: sticky; top: 0; padding: 10px 14px; border-top-left-radius: 12px;
+    border-top-right-radius: 12px; font-size: 12.5px; font-weight: 800;
+    letter-spacing: 0.35px; display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1.5px solid var(--border-subtle);
+  }
+  .lane-TX_CORE { background: rgba(224, 242, 254, 0.50); border-color: #7dd3fc; }
+  .lane-TX_CORE .lane-header { background: #bae6fd; color: #0369a1; }
+  .lane-MASTER { background: rgba(239, 246, 255, 0.55); border-color: #93c5fd; }
+  .lane-MASTER .lane-header { background: #dbeafe; color: #1e40af; }
+  .lane-SUB { background: rgba(236, 253, 245, 0.55); border-color: #6ee7b7; }
+  .lane-SUB .lane-header { background: #d1fae5; color: #065f46; }
+  .lane-TX_REL { background: rgba(255, 251, 235, 0.55); border-color: #fcd34d; }
+  .lane-TX_REL .lane-header { background: #fef3c7; color: #92400e; }
+  .lane-RTDB { background: rgba(245, 243, 255, 0.55); border-color: #c4b5fd; }
+  .lane-RTDB .lane-header { background: #ede9fe; color: #5b21b6; }
+  .lane-hidden { display: none; }
+
+  svg#links-layer {
+    position: absolute; top: 0; left: 0; width: 4200px; height: 2800px;
+    pointer-events: none; z-index: 2;
+  }
+  svg#links-layer path.rel-line {
+    fill: none; stroke-width: 1.9; opacity: 0.78;
+    transition: opacity 0.15s ease, stroke-width 0.15s ease;
+    pointer-events: stroke; cursor: pointer;
+  }
+  svg#links-layer path.rel-line.dimmed { opacity: 0.08; }
+  svg#links-layer path.rel-line.highlighted { stroke-width: 3.3; opacity: 1 !important; }
+  svg#links-layer text.card-badge {
+    font-size: 10px; font-weight: 800; fill: #0f172a;
+    paint-order: stroke; stroke: #f8fafc; stroke-width: 3px;
+  }
+  svg#links-layer text.fk-label {
+    font-size: 9.5px; font-weight: 700; fill: #1e293b;
+    paint-order: stroke; stroke: #ffffff; stroke-width: 4px;
+  }
+
+  /* Access Table Card */
+  .table-card {
+    position: absolute; width: 235px; background: var(--bg-surface);
+    border: 1.5px solid var(--border-subtle); border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card); z-index: 5; cursor: move;
+    transition: box-shadow 0.15s ease, opacity 0.15s ease, border-color 0.15s ease;
+    font-size: 11.5px;
+  }
+  .table-card:hover { z-index: 12; border-color: var(--border-strong); }
+  .table-card.selected { z-index: 15; border-color: #0f172a; box-shadow: var(--shadow-card-active); }
+  .table-card.dimmed { opacity: 0.2; }
+  .table-card.hidden-layer { display: none; }
+
+  .card-header {
+    padding: 6px 9px; border-top-left-radius: 8px; border-top-right-radius: 8px;
+    border-bottom: 1px solid var(--border-subtle); display: flex;
+    align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .layer-TX_CORE .card-header { background: var(--accent-txcore-bg); color: var(--accent-txcore); }
+  .layer-MASTER .card-header { background: var(--accent-master-bg); color: var(--accent-master); }
+  .layer-SUB .card-header { background: var(--accent-sub-bg); color: var(--accent-sub); }
+  .layer-TX_REL .card-header { background: var(--accent-tx-bg); color: var(--accent-tx); }
+  .layer-RTDB .card-header { background: var(--accent-rtdb-bg); color: var(--accent-rtdb); }
+
+  .card-title { font-weight: 700; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card-tag {
+    font-size: 8.5px; font-weight: 800; padding: 1px 5px; border-radius: 4px;
+    background: rgba(255,255,255,0.92); border: 1px solid currentColor; flex-shrink: 0;
+  }
+
+  .card-body { padding: 4px 0; max-height: 155px; overflow-y: auto; }
+  .col-row {
+    display: flex; align-items: center; padding: 2px 9px; gap: 6px;
+    font-family: "Cascadia Code", Consolas, monospace; font-size: 10.5px; color: var(--text-secondary);
+  }
+  .col-row.pk { color: #0f172a; font-weight: 700; background: #f8fafc; }
+  .col-row.fk { color: #1d4ed8; font-weight: 600; }
+  .col-key { font-size: 10px; flex-shrink: 0; }
+  .col-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Right Inspector + Relationships Matrix */
+  .inspector {
+    width: 350px; background: var(--bg-surface); border-left: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; z-index: 25; font-size: 12px;
+  }
+  .inspector.collapsed { display: none; }
+  .insp-tabs {
+    display: flex; border-bottom: 1px solid var(--border-subtle); background: #f1f5f9; padding: 4px; gap: 4px;
+  }
+  .insp-tabs button {
+    flex: 1; border: none; background: transparent; padding: 6px 8px; font-size: 11.5px;
+    font-weight: 700; border-radius: 6px; cursor: pointer; color: var(--text-secondary);
+  }
+  .insp-tabs button.active { background: #fff; color: #0f172a; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+  .insp-pane { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .insp-pane.hidden { display: none; }
+
+  .insp-section {
+    border: 1px solid var(--border-subtle); border-radius: 8px; padding: 9px 10px; background: #f8fafc;
+  }
+  .insp-section h3 {
+    margin: 0 0 6px 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-muted);
+  }
+  .insp-list { margin: 0; padding-left: 16px; line-height: 1.5; color: var(--text-secondary); }
+  .dup-warn { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+  .dup-warn h3 { color: #b91c1c; }
+
+  table.rel-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  table.rel-table th {
+    position: sticky; top: 0; background: #f1f5f9; text-align: left; padding: 6px 6px;
+    border-bottom: 1.5px solid var(--border-subtle); font-size: 10.5px; color: var(--text-secondary);
+  }
+  table.rel-table td { padding: 5px 6px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+  table.rel-table tr { cursor: pointer; }
+  table.rel-table tr:hover { background: #eff6ff; }
+  table.rel-table tr.active-row { background: #dbeafe; font-weight: 700; }
+
+  .hud-bottom-left {
+    position: absolute; left: 12px; bottom: 12px; display: flex; align-items: center; gap: 10px;
+    background: rgba(255,255,255,0.95); border: 1px solid var(--border-subtle); border-radius: 8px;
+    padding: 5px 10px; font-size: 11px; color: var(--text-secondary); z-index: 20; box-shadow: var(--shadow-card);
+  }
+  .legend-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; }
+
+  .zoom-hud {
+    position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 4px;
+    background: rgba(255,255,255,0.95); border: 1px solid var(--border-subtle); border-radius: 8px;
+    padding: 4px 6px; z-index: 20; box-shadow: var(--shadow-card); font-size: 11.5px; font-weight: 700;
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <header class="toolbar">
+    <div class="brand">
+      <span class="brand-badge">5-COLUMN FLOW</span>
+      <div>
+        <h1>jFindMe — Core Tx ◄── Master ──► Sub-Master ──► Relational Tx ──► Online RTDB</h1>
+        <small>Zero crossover clutter • Strict 3-tier Sub-Master gating for relational/spatial Tx • Drag any card 360°</small>
+      </div>
+    </div>
+
+    <div class="controls-row">
+      <input id="searchInput" class="search-box" type="search" placeholder="Search table or FK..." />
+
+      <div class="pill-group" id="layerFilters">
+        <button class="btn active" data-layer="ALL">All (40)</button>
+        <button class="btn" data-layer="TX_CORE">Core Tx (10)</button>
+        <button class="btn" data-layer="MASTER">Master (6)</button>
+        <button class="btn" data-layer="SUB">Sub-Master (11)</button>
+        <button class="btn" data-layer="TX_REL">Rel Tx (7)</button>
+        <button class="btn" data-layer="RTDB">Online (6)</button>
+      </div>
+
+      <div class="pill-group">
+        <button class="btn active" id="btnColumnFlow">🏛️ 5-Col Flow</button>
+        <button class="btn" id="btnSpiderweb">🕸️ Spiderweb</button>
+      </div>
+
+      <button class="btn" id="btnResolveOverlap">🧲 Avoid Overlaps</button>
+      <button class="btn active" id="btnAutoAvoid">🛡️ Live Anti-Overlap: ON</button>
+      <button class="btn active" id="btnFkLabels">🏷️ FK Labels</button>
+      <button class="btn" id="btnFit">⛶ Fit</button>
+      <button class="btn" id="btnReset">↺ Reset</button>
+      <button class="btn" id="btnExport">💾 Export</button>
+      <button class="btn active" id="btnToggleInsp">ℹ️ Panel</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <div class="canvas-viewport" id="viewport">
+      <div class="canvas-stage" id="stage">
+        <!-- 5-Column Swimlanes -->
+        <div class="lane-bg lane-TX_CORE" id="lane-TX_CORE" style="left:25px; width:595px;">
+          <div class="lane-header"><span>1. CORE / INTRINSIC TX (11)</span><span>◄── FROM MASTER</span></div>
+        </div>
+        <div class="lane-bg lane-MASTER" id="lane-MASTER" style="left:650px; width:310px;">
+          <div class="lane-header"><span>2. MASTER (6)</span><span>◄── SSOT ──►</span></div>
+        </div>
+        <div class="lane-bg lane-SUB" id="lane-SUB" style="left:990px; width:595px;">
+          <div class="lane-header"><span>3. SUB-MASTER (11)</span><span>BRIDGES ──►</span></div>
+        </div>
+        <div class="lane-bg lane-TX_REL" id="lane-TX_REL" style="left:1615px; width:595px;">
+          <div class="lane-header"><span>4. RELATIONAL TX (6)</span><span>SUB-MASTER / HYBRID ──►</span></div>
+        </div>
+        <div class="lane-bg lane-RTDB" id="lane-RTDB" style="left:2240px; width:595px;">
+          <div class="lane-header"><span>5. ONLINE RTDB (6)</span><span>CLOUD SYNC</span></div>
+        </div>
+
+        <svg id="links-layer" viewBox="0 0 4200 2800">
+          <defs>
+            <marker id="arrow-sky" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#0284c7" />
+            </marker>
+            <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb" />
+            </marker>
+            <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669" />
+            </marker>
+            <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706" />
+            </marker>
+            <marker id="arrow-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed" />
+            </marker>
+          </defs>
+        </svg>
+      </div>
+
+      <div class="hud-bottom-left">
+        <span><i class="legend-dot" style="background:#0284c7"></i>Master ➔ Core Tx</span>
+        <span><i class="legend-dot" style="background:#2563eb"></i>Master ➔ Sub-Master</span>
+        <span><i class="legend-dot" style="background:#059669"></i>Group / Sharing ➔ Tx</span>
+        <span><i class="legend-dot" style="background:#d97706"></i>Zone / Butterfly ➔ Tx</span>
+        <span><i class="legend-dot" style="background:#7c3aed"></i>Online RTDB Sync</span>
+        <span style="color:#0f172a;font-weight:700;" id="statsBadge">Nodes: 40 | Relationships: 42</span>
+      </div>
+
+      <div class="zoom-hud">
+        <button class="btn" id="zoomOut">−</button>
+        <span id="zoomLabel" style="min-width:44px;text-align:center;">50%</span>
+        <button class="btn" id="zoomIn">+</button>
+      </div>
+    </div>
+
+    <aside class="inspector" id="inspector">
+      <div class="insp-tabs">
+        <button class="active" data-tab="node">Node Details</button>
+        <button data-tab="rels" id="relsTabBtn">All Relationships</button>
+      </div>
+
+      <div class="insp-pane" id="pane-node">
+        <div class="insp-section">
+          <h3>Selected Table / Node</h3>
+          <div id="inspTitle" style="font-size:14px;font-weight:800;color:#0f172a;">Click any table or relationship</div>
+          <div id="inspMeta" style="margin-top:4px;color:#475569;"><b>Left:</b> Device-intrinsic Core Tx (solo-boot safe). <b>Center:</b> Master. <b>Right:</b> Sub-Master ➔ Relational Tx ➔ Online RTDB.</div>
+        </div>
+        <div class="insp-section">
+          <h3>Primary & Foreign Keys</h3>
+          <ul class="insp-list" id="inspKeys"><li>Select a table to inspect keys.</li></ul>
+        </div>
+        <div class="insp-section">
+          <h3>Connected Relationships</h3>
+          <ul class="insp-list" id="inspLinks"><li>No table selected.</li></ul>
+        </div>
+        <div class="insp-section dup-warn">
+          <h3>Zero-Duplicity Policy (Pruned)</h3>
+          <div id="inspDupNote" style="line-height:1.45;">Master attributes live in ONE SSOT node; Relational Transactions connect ONLY through Sub-Masters.</div>
+        </div>
+      </div>
+
+      <div class="insp-pane hidden" id="pane-rels" style="padding:0;">
+        <table class="rel-table" id="relTable">
+          <thead>
+            <tr>
+              <th>From (PK) → To (FK)</th>
+              <th>Join Key</th>
+              <th>Type</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+const NODES = [
+  // 1. CORE / INTRINSIC TX (10) - Anchored to Master for Day-0 Solo Boot
+  { id: "location_event", label: "location_event", layer: "TX_CORE", pk: "id", fks: ["identity_id -> user_identity.id"], cols: ["id (PK)", "identity_id (FK)", "timestamp", "lat / lng", "speed", "motion_state"], pruned: "Solo-boot GPS trace; prune battery & sos_flag duplication." },
+  { id: "device_vitals", label: "device_vitals", layer: "TX_CORE", pk: "id", fks: ["hardware_id -> device.device_id"], cols: ["id (PK)", "hardware_id (FK)", "battery_level", "is_charging", "network_type", "last_seen"], pruned: "SSOT for local battery & connectivity vitals." },
+  { id: "change_log", label: "change_log", layer: "TX_CORE", pk: "id", fks: ["identity_id -> user_identity.id"], cols: ["id (PK)", "identity_id (FK)", "category", "action", "entity_id", "timestamp"], pruned: "Mirrored to RTDB devices/{id}/Change_Log." },
+  { id: "watchdog_resurrection_log", label: "watchdog_resurrection", layer: "TX_CORE", pk: "id", fks: ["hardware_id -> device.device_id"], cols: ["id (PK)", "hardware_id (FK)", "trigger_action", "resurrection_latency_ms", "success"], pruned: "Service recovery telemetry." },
+  { id: "system_update_history", label: "system_update_history", layer: "TX_CORE", pk: "update_id", fks: ["device_id -> device.device_id"], cols: ["update_id (PK)", "device_id (FK)", "version_name", "version_code", "sha256_hash", "install_status"], pruned: "Local OTA ledger instead of 6 RTDB nodes." },
+  { id: "telemetry_failover_routes", label: "telemetry_failover_routes", layer: "TX_CORE", pk: "id", fks: ["identity_id -> user_identity.id", "hardware_id -> device.device_id"], cols: ["id (PK)", "identity_id (FK)", "hardware_id (FK)", "route_name", "priority_tier", "state"], pruned: "Transport health routing." },
+  { id: "p2p_mesh_packets", label: "p2p_mesh_packets", layer: "TX_CORE", pk: "id", fks: ["identity_id -> user_identity.id"], cols: ["id (PK)", "identity_id (FK)", "packet_id", "sender_id", "recipient_id", "hop_count"], pruned: "BLE/Wi-Fi Direct mesh relay buffer." },
+  { id: "pending_sync_queue", label: "pending_sync_queue", layer: "TX_CORE", pk: "id", fks: ["target_uid -> user_identity.id"], cols: ["id (PK)", "target_uid (FK)", "payload_type", "lat / lng", "retry_count", "timestamp"], pruned: "Offline outbound retry buffer." },
+  { id: "sync_queue", label: "sync_queue", layer: "TX_CORE", pk: "sync_id", fks: ["entity_id -> user_identity.id"], cols: ["sync_id (PK)", "entity_type", "entity_id (FK)", "status", "retry_count"], pruned: "Entity sync retry queue." },
+  { id: "reverse_geocode_cache", label: "reverse_geocode_cache", layer: "TX_CORE", pk: "id", fks: ["location_event -> lat/lng"], cols: ["id (PK)", "lat_rounded", "lng_rounded", "address", "place_id", "pincode"], pruned: "Shared spatial cache; eliminates address duplication." },
+  { id: "siren_execution_audit", label: "siren_execution_audit", layer: "TX_CORE", pk: "siren_id", fks: ["triggered_by_device_id -> device.device_id"], cols: ["siren_id (PK)", "triggered_by_device_id (FK)", "trigger_source", "duration_seconds", "terminated_by_pin"], pruned: "Verified Master-Direct: no Sub-Master FK; local MANUAL/HARDWARE_KEY or REMOTE_FCM." },
+
+  // 2. MASTERS (6)
+  { id: "user_identity", label: "user_identity", layer: "MASTER", pk: "id (agent_id)", fks: ["active_group -> groups.group_id"], cols: ["id (PK)", "uid_1 / uid_2", "hardware_serial", "auth_uid", "active_group (FK)", "st_session_state", "is_admin"], pruned: "Central Identity Hub. Eliminate duplicate id_full_name (2x), full_name, owner_name, connected_id." },
+  { id: "user_profile", label: "user_profile", layer: "MASTER", pk: "id", fks: ["identity_id -> user_identity.id"], cols: ["id (PK)", "identity_id (FK)", "name (SSOT)", "avatar_id (SSOT)", "phone", "email", "blood_group"], pruned: "SSOT for display name, avatar & contact." },
+  { id: "device", label: "device", layer: "MASTER", pk: "device_id", fks: ["identity_id -> user_identity.id"], cols: ["device_id (PK)", "identity_id (FK)", "device_model", "brand / board", "hardware", "os_version", "app_version"], pruned: "Central Hardware Hub. Remove cached lat/lng/address." },
+  { id: "groups", label: "groups", layer: "MASTER", pk: "group_id", fks: ["created_by -> user_identity.id"], cols: ["group_id (PK)", "created_by (FK)", "group_name", "group_type", "invite_code", "is_active"], pruned: "Circle Master matching RTDB relationships/{groupId}." },
+  { id: "organization", label: "organization", layer: "MASTER", pk: "org_id", fks: [], cols: ["org_id (PK)", "org_name", "geo_address", "clearance_level"], pruned: "SSOT for organization metadata." },
+  { id: "security_master_keys", label: "security_master_keys", layer: "MASTER", pk: "id", fks: ["identity_id -> user_identity.id"], cols: ["id (PK)", "identity_id (FK)", "key_alias", "public_key", "algorithm", "fingerprint_sha256"], pruned: "Cryptographic anchor linked by identity_id." },
+
+  // 3. SUB-MASTERS (11)
+  { id: "group_members", label: "group_members", layer: "SUB", pk: "id", fks: ["group_id -> groups.group_id", "identity_id -> user_identity.id"], cols: ["id (PK)", "group_id (FK)", "identity_id (FK)", "role", "permissions_mask", "circle_type", "is_muted"], pruned: "Prune member_name, avatar_id, phone_number -> JOIN user_profile." },
+  { id: "device_pairing", label: "device_pairing", layer: "SUB", pk: "pair_id", fks: ["device_a_id -> device.device_id", "device_b_id -> device.device_id"], cols: ["pair_id (PK)", "device_a_id (FK)", "device_b_id (FK)", "pair_status", "role_a / role_b", "pairing_code"], pruned: "P2P pair bridge between devices." },
+  { id: "device_sharing", label: "device_sharing", layer: "SUB", pk: "share_id", fks: ["master_device_id -> device.device_id", "target_device_id -> device.device_id"], cols: ["share_id (PK)", "master_device_id (FK)", "target_device_id (FK)", "permissions_mask", "valid_until"], pruned: "Pure reference ACL between devices." },
+  { id: "user_org_map", label: "user_org_map", layer: "SUB", pk: "id", fks: ["identity_id -> user_identity.id", "org_id -> organization.org_id"], cols: ["id (PK)", "identity_id (FK)", "org_id (FK)", "department", "role_type", "employee_id"], pruned: "Replaces org_name & dept_name inside user_profile." },
+  { id: "safe_zone", label: "safe_zone", layer: "SUB", pk: "zone_id", fks: ["created_by -> user_identity.id"], cols: ["zone_id (PK)", "created_by (FK)", "zone_name", "lat / lng", "radius_meters", "is_dwell_alert_enabled"], pruned: "Prune duplicate zone_name (2x), radius (2x), target_uid." },
+  { id: "safe_zone_user_map", label: "safe_zone_user_map", layer: "SUB", pk: "id", fks: ["zone_id -> safe_zone.zone_id", "identity_id -> user_identity.id"], cols: ["id (PK)", "zone_id (FK)", "identity_id (FK)", "schedule_start/end", "active_days", "alert_on_entry/exit"], pruned: "Mandatory Sub-Master gate for geofence_event & zone alerts." },
+  { id: "butterfly_point", label: "butterfly_point", layer: "SUB", pk: "point_id", fks: ["creator_device_id -> device.device_id"], cols: ["point_id (PK)", "creator_device_id (FK)", "point_name", "lat / lng", "rendezvous_timestamp"], pruned: "Rendezvous Sub-Master." },
+  { id: "butterfly_point_device_map", label: "butterfly_point_device_map", layer: "SUB", pk: "id", fks: ["point_id -> butterfly_point.point_id", "device_id -> device.device_id"], cols: ["id (PK)", "point_id (FK)", "device_id (FK)", "identity_id (FK)", "status", "eta_seconds"], pruned: "Mandatory Sub-Master gate for butterfly_point_telemetry." },
+  { id: "device_policy_state", label: "device_policy_state", layer: "SUB", pk: "id", fks: ["device_id -> device.device_id"], cols: ["id (PK)", "device_id (FK)", "policy_key", "policy_value", "is_active"], pruned: "SSOT for allow_dependents & siren/ACL toggles." },
+  { id: "stealth_schedule_config", label: "stealth_schedule_config", layer: "SUB", pk: "id", fks: ["identity_id -> user_identity.id"], cols: ["id (PK)", "identity_id (FK)", "config_key", "config_value", "is_enabled"], pruned: "Per-identity stealth schedule." },
+  { id: "sim", label: "sim", layer: "SUB", pk: "sim_id", fks: ["device_id -> device.device_id"], cols: ["sim_id (PK)", "device_id (FK)", "sim_serial", "carrier_name", "mcc / mnc", "slot_index"], pruned: "Hardware SIM Sub-Master." },
+
+  // 4. RELATIONAL TX (6) - Sub-Master Anchored (+ Hybrid alert_history)
+  { id: "invitations", label: "invitations", layer: "TX_REL", pk: "id", fks: ["group_member -> group_members.id"], cols: ["id (PK)", "group_id (FK)", "initiator_identity_id (FK)", "token", "invite_type", "status"], pruned: "Strict 3-Tier: groups -> group_members -> invitations." },
+  { id: "device_sharing_transactions", label: "device_sharing_tx", layer: "TX_REL", pk: "transaction_id", fks: ["share_id -> device_sharing.share_id"], cols: ["transaction_id (PK)", "share_id (FK)", "previous_stage", "new_stage", "epoch_ms"], pruned: "Strict 3-Tier: device -> device_sharing -> device_sharing_tx." },
+  { id: "sim_transactions", label: "sim_transactions", layer: "TX_REL", pk: "id", fks: ["sim_id -> sim.sim_id"], cols: ["id (PK)", "sim_id (FK)", "slot", "mcc / mnc / lac / cid", "lat / lng", "timestamp"], pruned: "Strict 3-Tier: device -> sim -> sim_transactions." },
+  { id: "geofence_event", label: "geofence_event", layer: "TX_REL", pk: "event_id", fks: ["zone_map_id -> safe_zone_user_map.id"], cols: ["event_id (PK)", "zone_id (FK)", "identity_id (FK)", "event_type", "timestamp", "dwell_duration_seconds"], pruned: "Strict 3-Tier: safe_zone -> safe_zone_user_map -> geofence_event." },
+  { id: "alert_history", label: "alert_history [Hybrid]", layer: "TX_REL", pk: "id", fks: ["identity_id -> user_identity.id (Solo)", "zone_id -> safe_zone_user_map (Optional)"], cols: ["id (PK)", "identity_id (FK)", "agent_id", "zone_id (OPT)", "alert_type", "timestamp", "is_read"], pruned: "Hybrid: Solo SOS/Tamper uses identity_id=0/Master; Geofence alerts optionally link zone_id." },
+  { id: "butterfly_point_telemetry", label: "butterfly_point_telemetry", layer: "TX_REL", pk: "id", fks: ["point_map_id -> butterfly_point_device_map.id"], cols: ["id (PK)", "point_id (FK)", "device_id (FK)", "latitude / longitude", "distance_meters", "eta_seconds"], pruned: "Strict 3-Tier: butterfly_point -> butterfly_point_device_map -> telemetry." },
+
+  // 5. ONLINE RTDB (6)
+  { id: "rtdb_devices_identity", label: "RTDB: devices/{id}/Identity", layer: "RTDB", pk: "agentId", fks: ["active_group -> relationships/{grp}"], cols: ["agentId (PK)", "active_group (FK)", "valid_linked_agents", "fcm_token", "device_model"], pruned: "Canonical Cloud Device Root." },
+  { id: "rtdb_devices_profile", label: "RTDB: devices/{id}/profile", layer: "RTDB", pk: "agentId", fks: ["agentId -> devices/{id}/Identity"], cols: ["name (SSOT)", "avatar_id (SSOT)", "equipped_avatar_id", "phone"], pruned: "Cloud SSOT for display metadata." },
+  { id: "rtdb_devices_telemetry", label: "RTDB: devices/{id}/telemetry", layer: "RTDB", pk: "agentId", fks: ["agentId -> devices/{id}/Identity"], cols: ["battery_pct (SSOT)", "is_charging", "is_sos (SSOT)", "status (SSOT)", "last_heartbeat"], pruned: "Cloud SSOT for vitals & presence." },
+  { id: "rtdb_devices_live", label: "RTDB: devices/{id}/device/live", layer: "RTDB", pk: "agentId", fks: ["agentId -> devices/{id}/Identity", "current_safe_zone_id -> Geofencing"], cols: ["latitude", "longitude", "speed / bearing", "motion_state", "is_online", "current_safe_zone_*"], pruned: "Stripped to bare GPS cursor (no name/avatar/battery)." },
+  { id: "rtdb_relationships", label: "RTDB: relationships/{grp}", layer: "RTDB", pk: "groupId", fks: ["members/{id}.device_ref -> devices/{id}"], cols: ["group_name", "host", "invite_code", "members/{id}.device_ref (FK)", "role / role_family", "signals/refresh_roster"], pruned: "Stores ONLY device_ref pointer + role." },
+  { id: "rtdb_geofencing", label: "RTDB: Geofencing/{creator}", layer: "RTDB", pk: "zoneId", fks: ["creatorId -> devices/{id}/Identity"], cols: ["zone_id (PK)", "creatorId (FK)", "connected_devices/{id} (FK)", "notifications/{date}/{evt}"], pruned: "Granular geofencing tree." }
+];
+
+const LINKS = [
+  // Col 2 (MASTER) -> Col 1 (TX_CORE): Device-Intrinsic Solo-Boot Tables (Sky Blue)
+  { from: "user_identity", to: "location_event", fk: "identity_id", card: "1:N", color: "#0284c7", marker: "url(#arrow-sky)" },
+  { from: "location_event", to: "reverse_geocode_cache", fk: "lat/lng", card: "N:1", color: "#0284c7", marker: "url(#arrow-sky)" },
+  { from: "user_identity", to: "change_log", fk: "identity_id", card: "1:N", color: "#0284c7", marker: "url(#arrow-sky)" },
+  { from: "user_identity", to: "p2p_mesh_packets", fk: "identity_id", card: "1:N", color: "#0284c7", marker: "url(#arrow-sky)" },
+  { from: "user_identity", to: "pending_sync_queue", fk: "target_uid", card: "1:N", color: "#0284c7", marker: "url(#arrow-sky)" },
+  { from: "user_identity", to: "sync_queue", fk: "entity_id", card: "1:N", color: "#0284c7", marker: "url(#arrow-sky)" },
+  { from: "user_identity", to: "telemetry_failover_routes", fk: "identity_id", card: "1:N", color: "#0284c7", marker: "url(#arrow-sky)" },
+  { from: "device", to: "device_vitals", fk: "hardware_id", card: "1:N", color: "#0284c7", marker: "url(#arrow-sky)" },
+  { from: "device", to: "watchdog_resurrection_log", fk: "hardware_id", card: "1:N", color: "#0284c7", marker: "url(#arrow-sky)" },
+  { from: "device", to: "system_update_history", fk: "device_id", card: "1:N", color: "#0284c7", marker: "url(#arrow-sky)" },
+  { from: "device", to: "siren_execution_audit", fk: "triggered_by_device_id", card: "1:N", color: "#0284c7", marker: "url(#arrow-sky)" },
+
+  // Col 2 (MASTER) -> Col 2/3 (SUB-MASTER): Master Spine (Blue)
+  { from: "user_identity", to: "user_profile", fk: "identity_id", card: "1:1", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "user_identity", to: "device", fk: "identity_id", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "user_identity", to: "groups", fk: "created_by", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "user_identity", to: "security_master_keys", fk: "identity_id", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "user_identity", to: "stealth_schedule_config", fk: "identity_id", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "groups", to: "group_members", fk: "group_id", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "user_identity", to: "group_members", fk: "identity_id", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "organization", to: "user_org_map", fk: "org_id", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "user_identity", to: "user_org_map", fk: "identity_id", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "device", to: "device_pairing", fk: "device_a/b_id", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "device", to: "device_sharing", fk: "master/target_id", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "device", to: "device_policy_state", fk: "device_id", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "device", to: "sim", fk: "device_id", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "user_identity", to: "safe_zone", fk: "created_by", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "safe_zone", to: "safe_zone_user_map", fk: "zone_id", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "device", to: "butterfly_point", fk: "creator_device_id", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+  { from: "butterfly_point", to: "butterfly_point_device_map", fk: "point_id", card: "1:N", color: "#2563eb", marker: "url(#arrow-blue)" },
+
+  // Col 3 (SUB-MASTER) -> Col 4 (TX_REL): Sub-Master Anchored + Hybrid (Emerald & Amber)
+  { from: "group_members", to: "invitations", fk: "group_id + identity_id", card: "1:N", color: "#059669", marker: "url(#arrow-green)" },
+  { from: "device_sharing", to: "device_sharing_transactions", fk: "share_id", card: "1:N", color: "#059669", marker: "url(#arrow-green)" },
+  { from: "sim", to: "sim_transactions", fk: "sim_id", card: "1:N", color: "#059669", marker: "url(#arrow-green)" },
+  { from: "safe_zone_user_map", to: "geofence_event", fk: "zone_id + identity_id", card: "1:N", color: "#d97706", marker: "url(#arrow-amber)" },
+  { from: "user_identity", to: "alert_history", fk: "identity_id (Solo/Direct)", card: "1:N", color: "#0284c7", marker: "url(#arrow-sky)" },
+  { from: "safe_zone_user_map", to: "alert_history", fk: "zone_id (Optional)", card: "1:N", color: "#d97706", marker: "url(#arrow-amber)" },
+  { from: "butterfly_point_device_map", to: "butterfly_point_telemetry", fk: "point_id + device_id", card: "1:N", color: "#d97706", marker: "url(#arrow-amber)" },
+
+  // Col 4/3 -> Col 5 (ONLINE RTDB): Cloud Sync Reference Joins (Purple)
+  { from: "group_members", to: "rtdb_relationships", fk: "sync(group_id)", card: "1:1", color: "#7c3aed", marker: "url(#arrow-purple)" },
+  { from: "geofence_event", to: "rtdb_geofencing", fk: "sync(zone_id)", card: "N:1", color: "#7c3aed", marker: "url(#arrow-purple)" },
+  { from: "rtdb_devices_identity", to: "rtdb_devices_profile", fk: "agentId", card: "1:1", color: "#7c3aed", marker: "url(#arrow-purple)" },
+  { from: "rtdb_devices_identity", to: "rtdb_devices_telemetry", fk: "agentId", card: "1:1", color: "#7c3aed", marker: "url(#arrow-purple)" },
+  { from: "rtdb_devices_identity", to: "rtdb_devices_live", fk: "agentId", card: "1:1", color: "#7c3aed", marker: "url(#arrow-purple)" },
+  { from: "rtdb_devices_identity", to: "rtdb_relationships", fk: "device_ref", card: "1:N", color: "#7c3aed", marker: "url(#arrow-purple)" },
+  { from: "rtdb_geofencing", to: "rtdb_devices_live", fk: "current_safe_zone_id", card: "1:N", color: "#7c3aed", marker: "url(#arrow-purple)" }
+];
+
+const STORAGE_KEY = "jfindme_er_canvas_5col_v3";
+const stage = document.getElementById("stage");
+const viewport = document.getElementById("viewport");
+const linksSvg = document.getElementById("links-layer");
+const CARD_W = 235;
+const CARD_H_EST = 185;
+
+let positions = {};
+let layoutMode = "COLUMN";
+let scale = 0.50;
+let panX = 20;
+let panY = 20;
+let selectedId = null;
+let selectedLinkIdx = null;
+let currentLayer = "ALL";
+let searchQuery = "";
+let liveAvoidOverlap = true;
+let showFkLabels = true;
+const cardEls = new Map();
+
+function computeColumnFlowPositions() {
+  const pos = {};
+  const txCore = NODES.filter(n => n.layer === "TX_CORE");
+  const masters = NODES.filter(n => n.layer === "MASTER");
+  const subs = NODES.filter(n => n.layer === "SUB");
+  const txRel = NODES.filter(n => n.layer === "TX_REL");
+  const rtdbs = NODES.filter(n => n.layer === "RTDB");
+
+  // Col 1: TX_CORE (2 sub-cols x 5 rows)
+  txCore.forEach((n, i) => {
+    const c = Math.floor(i / 5), r = i % 5;
+    pos[n.id] = { x: 55 + c * 280, y: 90 + r * 245 };
+  });
+  // Col 2: MASTER (1 sub-col x 6 rows)
+  masters.forEach((n, i) => { pos[n.id] = { x: 685, y: 90 + i * 240 }; });
+  // Col 3: SUB-MASTER (2 sub-cols x 6 rows)
+  subs.forEach((n, i) => {
+    const c = Math.floor(i / 6), r = i % 6;
+    pos[n.id] = { x: 1020 + c * 280, y: 90 + r * 240 };
+  });
+  // Col 4: RELATIONAL TX (2 sub-cols x 4 rows)
+  txRel.forEach((n, i) => {
+    const c = Math.floor(i / 4), r = i % 4;
+    pos[n.id] = { x: 1645 + c * 280, y: 120 + r * 290 };
+  });
+  // Col 5: ONLINE RTDB (2 sub-cols x 3 rows)
+  rtdbs.forEach((n, i) => {
+    const c = Math.floor(i / 3), r = i % 3;
+    pos[n.id] = { x: 2270 + c * 280, y: 140 + r * 330 };
+  });
+  return pos;
+}
+
+function computeSpiderwebPositions() {
+  const cx = 1750, cy = 1150;
+  const pos = {};
+  pos["user_identity"] = { x: cx - 120, y: cy - 90 };
+  pos["device"] = { x: cx + 240, y: cy - 90 };
+  pos["user_profile"] = { x: cx - 440, y: cy - 230 };
+  pos["groups"] = { x: cx - 440, y: cy + 70 };
+  pos["organization"] = { x: cx - 760, y: cy + 210 };
+  pos["security_master_keys"] = { x: cx - 440, y: cy - 460 };
+
+  const subs = NODES.filter(n => n.layer === "SUB");
+  subs.forEach((n, i) => {
+    const angle = (-Math.PI * 0.85) + (i / subs.length) * (Math.PI * 1.9);
+    const r = 590;
+    pos[n.id] = { x: Math.round(cx + Math.cos(angle) * r - 115), y: Math.round(cy + Math.sin(angle) * (r * 0.74) - 80) };
+  });
+
+  const txs = NODES.filter(n => n.layer === "TX_CORE" || n.layer === "TX_REL");
+  txs.forEach((n, i) => {
+    const angle = (i / txs.length) * Math.PI * 2;
+    const rx = 1180, ry = 860;
+    pos[n.id] = { x: Math.round(cx + Math.cos(angle) * rx - 115), y: Math.round(cy + Math.sin(angle) * ry - 80) };
+  });
+
+  const rtdbs = NODES.filter(n => n.layer === "RTDB");
+  rtdbs.forEach((n, i) => {
+    pos[n.id] = { x: 2950 + (i % 2) * 320, y: 180 + Math.floor(i / 2) * 290 };
+  });
+  return resolveAllOverlaps(pos);
+}
+
+function resolveAllOverlaps(posMap, fixedId = null) {
+  const ids = Object.keys(posMap);
+  const pad = 26;
+  for (let iter = 0; iter < 18; iter++) {
+    let moved = false;
+    for (let i = 0; i < ids.length; i++) {
+      for (let j = i + 1; j < ids.length; j++) {
+        const aId = ids[i], bId = ids[j];
+        const aEl = cardEls.get(aId), bEl = cardEls.get(bId);
+        if (aEl?.classList.contains("hidden-layer") || bEl?.classList.contains("hidden-layer")) continue;
+        const a = posMap[aId], b = posMap[bId];
+        const aw = CARD_W + pad, ah = (aEl ? aEl.offsetHeight : CARD_H_EST) + pad;
+        const bw = CARD_W + pad, bh = (bEl ? bEl.offsetHeight : CARD_H_EST) + pad;
+        const dx = (a.x + aw / 2) - (b.x + bw / 2);
+        const dy = (a.y + ah / 2) - (b.y + bh / 2);
+        const overlapX = (aw + bw) / 2 - Math.abs(dx);
+        const overlapY = (ah + bh) / 2 - Math.abs(dy);
+        if (overlapX > 0 && overlapY > 0) {
+          moved = true;
+          if (overlapX < overlapY) {
+            const push = (dx >= 0 ? 1 : -1) * (overlapX / 2 + 2);
+            if (aId !== fixedId) a.x = Math.max(20, a.x + push);
+            if (bId !== fixedId) b.x = Math.max(20, b.x - push);
+          } else {
+            const push = (dy >= 0 ? 1 : -1) * (overlapY / 2 + 2);
+            if (aId !== fixedId) a.y = Math.max(20, a.y + push);
+            if (bId !== fixedId) b.y = Math.max(20, b.y - push);
+          }
+        }
+      }
+    }
+    if (!moved) break;
+  }
+  return posMap;
+}
+
+function renderCards() {
+  NODES.forEach(node => {
+    const card = document.createElement("div");
+    card.className = `table-card layer-${node.layer}`;
+    card.dataset.id = node.id;
+    const p = positions[node.id] || { x: 100, y: 100 };
+    card.style.left = p.x + "px";
+    card.style.top = p.y + "px";
+
+    const colsHtml = node.cols.map(c => {
+      const isPk = c.includes("(PK)");
+      const isFk = c.includes("(FK)");
+      const cls = isPk ? "pk" : (isFk ? "fk" : "");
+      const icon = isPk ? "🔑" : (isFk ? "🔗" : "•");
+      return `<div class="col-row ${cls}"><span class="col-key">${icon}</span><span class="col-name">${c}</span></div>`;
+    }).join("");
+
+    card.innerHTML = `
+      <div class="card-header">
+        <span class="card-title" title="${node.label}">${node.label}</span>
+        <span class="card-tag">${node.layer}</span>
+      </div>
+      <div class="card-body">${colsHtml}</div>
+    `;
+
+    card.addEventListener("pointerdown", e => startCardDrag(e, node.id));
+    card.addEventListener("click", e => { e.stopPropagation(); selectNode(node.id); });
+    stage.appendChild(card);
+    cardEls.set(node.id, card);
+  });
+}
+
+function renderRelationshipsTable() {
+  const tbody = document.querySelector("#relTable tbody");
+  tbody.innerHTML = "";
+  document.getElementById("relsTabBtn").textContent = `All Relationships (${LINKS.length})`;
+  LINKS.forEach((l, idx) => {
+    const tr = document.createElement("tr");
+    tr.dataset.idx = idx;
+    tr.innerHTML = `
+      <td><span style="color:${l.color};font-weight:700;">●</span> <code>${l.from}</code> → <code>${l.to}</code></td>
+      <td><code>${l.fk}</code></td>
+      <td><b>${l.card}</b></td>
+    `;
+    tr.addEventListener("click", () => highlightSingleLink(idx));
+    tbody.appendChild(tr);
+  });
+}
+
+function highlightSingleLink(idx) {
+  selectedLinkIdx = idx;
+  const link = LINKS[idx];
+  selectedId = null;
+  cardEls.forEach((el, nid) => {
+    const match = nid === link.from || nid === link.to;
+    el.classList.toggle("selected", match);
+    el.classList.toggle("dimmed", !match);
+  });
+  document.querySelectorAll("#relTable tbody tr").forEach(r => r.classList.toggle("active-row", Number(r.dataset.idx) === idx));
+  drawLinks();
+}
+
+function applyPositionsToDom() {
+  cardEls.forEach((el, id) => {
+    const p = positions[id];
+    if (p) { el.style.left = p.x + "px"; el.style.top = p.y + "px"; }
+  });
+  drawLinks();
+}
+
+function getCardBox(id) {
+  const el = cardEls.get(id);
+  const p = positions[id] || { x: 0, y: 0 };
+  const w = el ? el.offsetWidth : CARD_W;
+  const h = el ? el.offsetHeight : CARD_H_EST;
+  return { x: p.x, y: p.y, w, h, cx: p.x + w / 2, cy: p.y + h / 2 };
+}
+
+function bestAnchorPair(a, b) {
+  const dx = b.cx - a.cx;
+  const dy = b.cy - a.cy;
+  if (Math.abs(dx) > Math.abs(dy) * 0.75) {
+    return dx >= 0
+      ? [{ x: a.x + a.w, y: a.cy, dir: 1 }, { x: b.x, y: b.cy, dir: -1 }]
+      : [{ x: a.x, y: a.cy, dir: -1 }, { x: b.x + b.w, y: b.cy, dir: 1 }];
+  } else {
+    return dy >= 0
+      ? [{ x: a.cx, y: a.y + a.h, dir: 0, v: 1 }, { x: b.cx, y: b.y, dir: 0, v: -1 }]
+      : [{ x: a.cx, y: a.y, dir: 0, v: -1 }, { x: b.cx, y: b.y + b.h, dir: 0, v: 1 }];
+  }
+}
+
+function drawLinks() {
+  const defs = linksSvg.querySelector("defs");
+  linksSvg.innerHTML = "";
+  if (defs) linksSvg.appendChild(defs);
+
+  let visibleCount = 0;
+  LINKS.forEach((link, idx) => {
+    const fromEl = cardEls.get(link.from);
+    const toEl = cardEls.get(link.to);
+    if (!fromEl || !toEl) return;
+    if (fromEl.classList.contains("hidden-layer") || toEl.classList.contains("hidden-layer")) return;
+    visibleCount++;
+
+    const a = getCardBox(link.from);
+    const b = getCardBox(link.to);
+    const [p1, p2] = bestAnchorPair(a, b);
+    const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const bend = Math.min(130, Math.max(40, dist * 0.35));
+
+    const c1x = p1.dir !== 0 ? p1.x + p1.dir * bend : p1.x;
+    const c1y = p1.dir === 0 ? p1.y + p1.v * bend : p1.y;
+    const c2x = p2.dir !== 0 ? p2.x + p2.dir * bend : p2.x;
+    const c2y = p2.dir === 0 ? p2.y + p2.v * bend : p2.y;
+
+    const isHighlighted = (selectedLinkIdx === idx) || (selectedId && (link.from === selectedId || link.to === selectedId));
+    const isDimmed = (selectedLinkIdx !== null && selectedLinkIdx !== idx) || (selectedId && !isHighlighted);
+
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", `M ${p1.x} ${p1.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${p2.x} ${p2.y}`);
+    path.setAttribute("stroke", link.color);
+    path.setAttribute("marker-end", link.marker);
+    path.setAttribute("class", `rel-line ${isHighlighted ? "highlighted" : (isDimmed ? "dimmed" : "")}`);
+    path.addEventListener("click", e => { e.stopPropagation(); highlightSingleLink(idx); });
+    linksSvg.appendChild(path);
+
+    if (!isDimmed) {
+      const [cStart, cEnd] = link.card.split(":");
+      const t1 = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      t1.setAttribute("x", p1.x + (p1.dir * 11 || 6));
+      t1.setAttribute("y", p1.y + (p1.v ? p1.v * 12 : -5));
+      t1.setAttribute("class", "card-badge");
+      t1.textContent = cStart;
+      linksSvg.appendChild(t1);
+
+      const t2 = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      t2.setAttribute("x", p2.x + (p2.dir * 16 || 6));
+      t2.setAttribute("y", p2.y + (p2.v ? p2.v * 14 : -5));
+      t2.setAttribute("class", "card-badge");
+      t2.textContent = cEnd === "N" ? "∞" : cEnd;
+      linksSvg.appendChild(t2);
+
+      if (showFkLabels && (isHighlighted || scale >= 0.48)) {
+        const midX = (p1.x + p2.x) / 2;
+        const midY = (p1.y + p2.y) / 2 - 4;
+        const lbl = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        lbl.setAttribute("x", midX);
+        lbl.setAttribute("y", midY);
+        lbl.setAttribute("text-anchor", "middle");
+        lbl.setAttribute("class", "fk-label");
+        lbl.textContent = link.fk;
+        linksSvg.appendChild(lbl);
+      }
+    }
+  });
+  const visNodes = NODES.filter(n => !cardEls.get(n.id)?.classList.contains("hidden-layer")).length;
+  document.getElementById("statsBadge").textContent = `Nodes: ${visNodes} | Relationships: ${visibleCount}`;
+}
+
+function selectNode(id) {
+  selectedLinkIdx = null;
+  document.querySelectorAll("#relTable tbody tr").forEach(r => r.classList.remove("active-row"));
+  selectedId = (selectedId === id) ? null : id;
+  const connected = new Set();
+  if (selectedId) {
+    connected.add(selectedId);
+    LINKS.forEach(l => {
+      if (l.from === selectedId) connected.add(l.to);
+      if (l.to === selectedId) connected.add(l.from);
+    });
+  }
+
+  cardEls.forEach((el, nid) => {
+    el.classList.toggle("selected", nid === selectedId);
+    el.classList.toggle("dimmed", Boolean(selectedId && !connected.has(nid)));
+  });
+
+  if (selectedId) {
+    const node = NODES.find(n => n.id === selectedId);
+    document.getElementById("inspTitle").textContent = node.label;
+    document.getElementById("inspMeta").textContent = `Layer: ${node.layer} | Primary Key: ${node.pk}`;
+    document.getElementById("inspKeys").innerHTML =
+      `<li><strong>PK:</strong> <code>${node.pk}</code></li>` +
+      (node.fks.length ? node.fks.map(f => `<li><strong>FK:</strong> <code>${f}</code></li>`).join("") : "<li>No outbound FKs (Root Master)</li>");
+
+    const rels = LINKS.filter(l => l.from === selectedId || l.to === selectedId);
+    document.getElementById("inspLinks").innerHTML = rels.map(l =>
+      `<li><code>${l.from}</code> → <code>${l.to}</code> (${l.card}, via <b>${l.fk}</b>)</li>`
+    ).join("") || "<li>Isolated cache node</li>";
+
+    document.getElementById("inspDupNote").textContent = node.pruned;
+  } else {
+    document.getElementById("inspTitle").textContent = "5-Column Flow (Zero Crossover)";
+    document.getElementById("inspMeta").textContent = "Click any table card to isolate its PK→FK joins.";
+    document.getElementById("inspKeys").innerHTML = "<li>Select a table to inspect keys.</li>";
+    document.getElementById("inspLinks").innerHTML = "<li>Select a table to inspect joins.</li>";
+  }
+  drawLinks();
+}
+
+function startCardDrag(e, id) {
+  if (e.button !== 0) return;
+  e.stopPropagation();
+  const card = cardEls.get(id);
+  const startX = e.clientX, startY = e.clientY;
+  const orig = { ...positions[id] };
+  let moved = false;
+
+  card.setPointerCapture(e.pointerId);
+  const onMove = ev => {
+    const dx = (ev.clientX - startX) / scale;
+    const dy = (ev.clientY - startY) / scale;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+    positions[id].x = Math.max(10, Math.min(3900, Math.round(orig.x + dx)));
+    positions[id].y = Math.max(10, Math.min(2550, Math.round(orig.y + dy)));
+    if (liveAvoidOverlap) resolveAllOverlaps(positions, id);
+    applyPositionsToDom();
+  };
+  const onUp = ev => {
+    card.releasePointerCapture(ev.pointerId);
+    card.removeEventListener("pointermove", onMove);
+    card.removeEventListener("pointerup", onUp);
+    if (moved) localStorage.setItem(STORAGE_KEY, JSON.stringify(positions));
+  };
+  card.addEventListener("pointermove", onMove);
+  card.addEventListener("pointerup", onUp);
+}
+
+// Viewport Pan & Zoom
+let isPanning = false, panStartX = 0, panStartY = 0;
+viewport.addEventListener("pointerdown", e => {
+  if (e.target !== viewport && e.target !== stage && e.target !== linksSvg) return;
+  isPanning = true;
+  panStartX = e.clientX - panX;
+  panStartY = e.clientY - panY;
+  viewport.classList.add("panning");
+});
+window.addEventListener("pointermove", e => {
+  if (!isPanning) return;
+  panX = e.clientX - panStartX;
+  panY = e.clientY - panStartY;
+  updateTransform();
+});
+window.addEventListener("pointerup", () => {
+  if (isPanning) { isPanning = false; viewport.classList.remove("panning"); }
+});
+viewport.addEventListener("click", () => {
+  if (selectedId || selectedLinkIdx !== null) {
+    selectedId = null; selectedLinkIdx = null;
+    cardEls.forEach(el => el.classList.remove("selected", "dimmed"));
+    document.querySelectorAll("#relTable tbody tr").forEach(r => r.classList.remove("active-row"));
+    drawLinks();
+  }
+});
+
+viewport.addEventListener("wheel", e => {
+  e.preventDefault();
+  const rect = viewport.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  const factor = e.deltaY < 0 ? 1.1 : 0.9;
+  const nextScale = Math.min(1.6, Math.max(0.28, scale * factor));
+  panX = mx - (mx - panX) * (nextScale / scale);
+  panY = my - (my - panY) * (nextScale / scale);
+  scale = nextScale;
+  updateTransform();
+}, { passive: false });
+
+function updateTransform() {
+  stage.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+  document.getElementById("zoomLabel").textContent = Math.round(scale * 100) + "%";
+  drawLinks();
+}
+
+function updateLaneVisibility() {
+  ["TX_CORE", "MASTER", "SUB", "TX_REL", "RTDB"].forEach(l => {
+    const laneEl = document.getElementById("lane-" + l);
+    const show = layoutMode === "COLUMN" && (currentLayer === "ALL" || currentLayer === l);
+    laneEl.classList.toggle("lane-hidden", !show);
+  });
+}
+
+function fitToScreen() {
+  const vis = NODES.filter(n => !cardEls.get(n.id)?.classList.contains("hidden-layer"));
+  if (!vis.length) return;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  vis.forEach(n => {
+    const b = getCardBox(n.id);
+    minX = Math.min(minX, b.x - 30);
+    minY = Math.min(minY, b.y - 50);
+    maxX = Math.max(maxX, b.x + b.w + 30);
+    maxY = Math.max(maxY, b.y + b.h + 30);
+  });
+  const vw = viewport.clientWidth - 40, vh = viewport.clientHeight - 40;
+  scale = Math.min(1.05, Math.max(0.28, Math.min(vw / (maxX - minX), vh / (maxY - minY))));
+  panX = 20 - minX * scale + (vw - (maxX - minX) * scale) / 2;
+  panY = 20 - minY * scale + (vh - (maxY - minY) * scale) / 2;
+  updateTransform();
+}
+
+function applyFilters() {
+  NODES.forEach(n => {
+    const el = cardEls.get(n.id);
+    const matchLayer = currentLayer === "ALL" || n.layer === currentLayer;
+    const q = searchQuery.trim().toLowerCase();
+    const matchSearch = !q || n.label.toLowerCase().includes(q) || n.cols.some(c => c.toLowerCase().includes(q));
+    el.classList.toggle("hidden-layer", !(matchLayer && matchSearch));
+  });
+  updateLaneVisibility();
+  drawLinks();
+}
+
+document.querySelectorAll(".insp-tabs button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".insp-tabs button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    const tab = btn.dataset.tab;
+    document.getElementById("pane-node").classList.toggle("hidden", tab !== "node");
+    document.getElementById("pane-rels").classList.toggle("hidden", tab !== "rels");
+  });
+});
+
+document.querySelectorAll("#layerFilters button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#layerFilters button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    currentLayer = btn.dataset.layer;
+    applyFilters();
+    fitToScreen();
+  });
+});
+
+document.getElementById("searchInput").addEventListener("input", e => {
+  searchQuery = e.target.value;
+  applyFilters();
+});
+
+document.getElementById("btnColumnFlow").addEventListener("click", () => {
+  layoutMode = "COLUMN";
+  document.getElementById("btnColumnFlow").classList.add("active");
+  document.getElementById("btnSpiderweb").classList.remove("active");
+  positions = computeColumnFlowPositions();
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(positions));
+  updateLaneVisibility();
+  applyPositionsToDom();
+  fitToScreen();
+});
+
+document.getElementById("btnSpiderweb").addEventListener("click", () => {
+  layoutMode = "SPIDERWEB";
+  document.getElementById("btnSpiderweb").classList.add("active");
+  document.getElementById("btnColumnFlow").classList.remove("active");
+  positions = computeSpiderwebPositions();
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(positions));
+  updateLaneVisibility();
+  applyPositionsToDom();
+  fitToScreen();
+});
+
+document.getElementById("btnResolveOverlap").addEventListener("click", () => {
+  resolveAllOverlaps(positions);
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(positions));
+  applyPositionsToDom();
+});
+
+document.getElementById("btnAutoAvoid").addEventListener("click", e => {
+  liveAvoidOverlap = !liveAvoidOverlap;
+  e.target.classList.toggle("active", liveAvoidOverlap);
+  e.target.textContent = liveAvoidOverlap ? "🛡️ Live Anti-Overlap: ON" : "🛡️ Live Anti-Overlap: OFF";
+});
+
+document.getElementById("btnFkLabels").addEventListener("click", e => {
+  showFkLabels = !showFkLabels;
+  e.target.classList.toggle("active", showFkLabels);
+  drawLinks();
+});
+
+document.getElementById("btnFit").addEventListener("click", fitToScreen);
+document.getElementById("btnReset").addEventListener("click", () => {
+  localStorage.removeItem(STORAGE_KEY);
+  layoutMode = "COLUMN";
+  document.getElementById("btnColumnFlow").classList.add("active");
+  document.getElementById("btnSpiderweb").classList.remove("active");
+  positions = computeColumnFlowPositions();
+  updateLaneVisibility();
+  applyPositionsToDom();
+  fitToScreen();
+});
+
+document.getElementById("btnExport").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify({ layoutMode, positions, nodes: NODES.length, links: LINKS.length }, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "jfindme_er_canvas_5col_layout.json";
+  a.click();
+});
+
+document.getElementById("btnToggleInsp").addEventListener("click", e => {
+  const insp = document.getElementById("inspector");
+  insp.classList.toggle("collapsed");
+  e.target.classList.toggle("active", !insp.classList.contains("collapsed"));
+});
+
+document.getElementById("zoomIn").addEventListener("click", () => { scale = Math.min(1.6, scale * 1.15); updateTransform(); });
+document.getElementById("zoomOut").addEventListener("click", () => { scale = Math.max(0.28, scale / 1.15); updateTransform(); });
+
+// Init
+try {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  positions = saved ? JSON.parse(saved) : computeColumnFlowPositions();
+} catch (_) {
+  positions = computeColumnFlowPositions();
+}
+renderCards();
+renderRelationshipsTable();
+updateLaneVisibility();
+applyPositionsToDom();
+fitToScreen();
+</script>
+</body>
+</html>

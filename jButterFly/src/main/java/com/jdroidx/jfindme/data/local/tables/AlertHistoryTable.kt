@@ -46,6 +46,8 @@ object AlertHistoryTable {
         )
     """.trimIndent()
 
+    val CREATE_INDEX_AGENT_TS = "CREATE INDEX IF NOT EXISTS idx_alert_history_agent_ts ON $TABLE_NAME ($COL_AGENT_ID, $COL_TIMESTAMP DESC)"
+
     fun logAlert(
         db: SQLiteDatabase,
         agentId: String?,

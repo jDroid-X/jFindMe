@@ -385,19 +385,25 @@ public class HealthActivity extends BaseActivityJava {
 
     private void updateRemoteMetrics() {
         if (targetAgentId == null) return;
+        // [Variables] rootSnap, telemSnap, snapshot, bat, charging, net, mock, root, signal | [Constants] "telemetry", "device", "live" | [Dependencies] FirebaseComm | [Integration Points] HealthActivity Zero-Duplicity telemetry+live join
         com.jdroidx.jfindme.data.remote.FirebaseComm.getDevicesRef()
             .child(targetAgentId)
-            .child("device")
-            .child("live")
             .get()
-            .addOnSuccessListener(snapshot -> {
-                if (snapshot.exists()) {
-                    Long bat = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(snapshot.child("battery_level"));
-                    Boolean charging = snapshot.child("is_charging").getValue(Boolean.class);
-                    String net = snapshot.child("network_type").getValue(String.class);
+            .addOnSuccessListener(rootSnap -> {
+                com.google.firebase.database.DataSnapshot telemSnap = rootSnap.child("telemetry");
+                com.google.firebase.database.DataSnapshot snapshot = rootSnap.child("device").child("live");
+                if (telemSnap.exists() || snapshot.exists()) {
+                    Long bat = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(telemSnap.child("battery_pct"));
+                    if (bat == null) bat = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(telemSnap.child("battery_level"));
+                    if (bat == null) bat = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(snapshot.child("battery_level"));
+                    Boolean charging = telemSnap.child("is_charging").getValue(Boolean.class);
+                    if (charging == null) charging = snapshot.child("is_charging").getValue(Boolean.class);
+                    String net = telemSnap.child("network_type").getValue(String.class);
+                    if (net == null) net = snapshot.child("network_type").getValue(String.class);
                     Boolean mock = snapshot.child("is_mock_gps").getValue(Boolean.class);
                     Boolean root = snapshot.child("is_rooted").getValue(Boolean.class);
-                    Long signal = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(snapshot.child("signal_dbm"));
+                    Long signal = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(telemSnap.child("signal_dbm"));
+                    if (signal == null) signal = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(snapshot.child("signal_dbm"));
 
                     if (tvBattery != null && bat != null) {
                         tvBattery.setText(bat + "% " + (Boolean.TRUE.equals(charging) ? "(⚡ CHARGING)" : "(DISCHARGING)"));

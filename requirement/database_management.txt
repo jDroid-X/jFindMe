@@ -42,3 +42,19 @@
 
 - **Schema Parity (`BR12.1`)**: `valuebase_schema.json` and `SettingsModel` (Section 14) MUST include `pref_system_default_theme`, `pref_aesthetic_os_shade_sync`, `theme_id`, `stage_override`, `borders_enabled`, `radius_override_enabled`, `radius_mode`, and `ui_config_hash` stored in `system_registry` with audit logging to `sys_log` (`audit_log.theme_polarity_transitions`).
 - **Shadow Registry Cleanup**: Deprecate shadow standalone objects in `SettingsModel.kt` (`L401-495`) in favor of `RegistryManager` SSOT.
+
+================================================================================
+[2026-12-03] ZERO-DUPLICITY REFERENCE-JOIN & DATABASE ARCHITECTURE AUDIT (PHASE 2)
+================================================================================
+- Fixed Presence Sentinel 3-way duplication in FirebaseComm.setupPresenceSentinel():
+  Removed status/last_seen/last_heartbeat writes from device/live and is_online/last_seen
+  from relationships/{group}/members/{id}; telemetry/ is now SSOT for presence & heartbeats.
+- Fixed DevicePairingEngine.kt legacy groups/ + roster/ + profile/active_group duplication:
+  Aligned bootstrapNewGroup() & joinGroupViaToken() to canonical relationships/{groupId}/members/{id}
+  with device_ref ("devices/$id") and Identity/active_group, keeping read-only fallback for legacy groups/.
+- Fixed GeofenceBroadcastReceiver.kt liveUpdateMap: removed duplicate userName & avatar_id writes to device/live.
+- Fixed LocationRepository.kt missing telemetry reference-join (CRITICAL):
+  Added telemetry join in syncRemoteLocationsBatch() and live telemetryListeners in syncLocationsForUsers()
+  so MapActivity markers receive battery_pct, is_charging, is_sos, and last_heartbeat from devices/{id}/telemetry.
+- Pruned unused selfIdentity map in GroupViewModel.kt.
+- Verified with :jButterFly:compileDebugSources --no-daemon -> BUILD SUCCESSFUL (52s, 19-stage contracts PASS).

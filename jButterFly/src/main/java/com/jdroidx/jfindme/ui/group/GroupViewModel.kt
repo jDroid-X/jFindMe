@@ -8,6 +8,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.Query
@@ -21,6 +22,7 @@ import com.jdroidx.jfindme.utils.SystemLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 /**
  * 📦 Legacy Node Candidate DTO for Circle Reclamation
@@ -430,10 +432,29 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
                                 }
                             }
 
-                            // [Variables] memSnap, idSnap, profSnap, role, name, avatar, upper, isAdmin, isFriend | [Constants] "Member", "1" | [Dependencies] DataSnapshot, DeviceRepository | [Integration Points] syncCloudGroupToLocalDb multi-schema cloud sync
+                            // [Variables] memSnap, idSnap, profSnap, resolvedProfSnap, role, name, avatar, upper, isAdmin, isFriend | [Constants] "Member", "1" | [Dependencies] DataSnapshot, DeviceRepository, Tasks | [Integration Points] syncCloudGroupToLocalDb multi-schema + device_ref join
                             val memSnap = if (nodeSnap.hasChild("membership")) nodeSnap.child("membership") else null
                             val idSnap = if (nodeSnap.hasChild("identity")) nodeSnap.child("identity") else null
-                            val profSnap = if (nodeSnap.hasChild("profile")) nodeSnap.child("profile") else nodeSnap
+                            var profSnap = if (nodeSnap.hasChild("profile")) nodeSnap.child("profile") else nodeSnap
+
+                            val hasEmbeddedName = idSnap?.hasChild("name") == true || idSnap?.hasChild("full_name") == true ||
+                                nodeSnap.hasChild("name") || profSnap.hasChild("full_name") || profSnap.hasChild("display_name") || nodeSnap.hasChild("fullName")
+                            if (!hasEmbeddedName && (nodeSnap.hasChild("device_ref") || !nodeSnap.hasChild("profile"))) {
+                                try {
+                                    val devPath = nodeSnap.child("device_ref").getValue(String::class.java)
+                                    val targetId = if (!devPath.isNullOrBlank() && devPath.startsWith("devices/")) {
+                                        devPath.removePrefix("devices/").substringBefore("/")
+                                    } else cleanUid
+                                    val resolvedProfSnap = Tasks.await(
+                                        FirebaseComm.devicesRef.child(targetId).child("profile").get(),
+                                        localDb.getDynamicConfigLong("rtdb_ref_join_timeout_sec", 4L).coerceIn(1L, 15L),
+                                        TimeUnit.SECONDS
+                                    )
+                                    if (resolvedProfSnap != null && resolvedProfSnap.exists()) {
+                                        profSnap = resolvedProfSnap
+                                    }
+                                } catch (_: Exception) {}
+                            }
 
                             val role = memSnap?.child("role")?.getValue(String::class.java)
                                 ?: memSnap?.child("role_family")?.getValue(String::class.java)
@@ -752,12 +773,6 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
         FirebaseComm.relationshipsRef.child(targetGrp).child("group_info").setValue(groupInfo)
 
         val selfName = RegistryManager.getUserNickname(app)
-        val selfAvatar = RegistryManager.getEquippedAvatarId(app).toString()
-        val selfIdentity = hashMapOf<String, Any>(
-            "name" to selfName,
-            "full_name" to selfName,
-            "avatar_id" to selfAvatar
-        )
 
         val curRole = RegistryManager.getRoleFamily(app, "Guardian")
         val isAuthorizedAdmin = curRole.uppercase(Locale.US).contains("GUARDIAN") ||
@@ -767,6 +782,7 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
                 curRole.uppercase(Locale.US).contains("PARENT")
 
         val selfMembership = hashMapOf<String, Any>(
+            "device_ref" to "${FirebaseComm.NODE_DEVICES}/$safeAgentId",
             "role" to if (isAuthorizedAdmin) "ADMIN" else "MEMBER",
             "role_family" to curRole,
             "role_friend" to "None",
@@ -774,22 +790,15 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
             "ts_joined" to System.currentTimeMillis()
         )
 
-        FirebaseComm.relationshipsRef.child(targetGrp).child("devices").child(safeAgentId).child("identity").setValue(selfIdentity)
-        FirebaseComm.relationshipsRef.child(targetGrp).child("devices").child(safeAgentId).child("membership").setValue(selfMembership)
-
+        FirebaseComm.relationshipsRef.child(targetGrp).child("members").child(safeAgentId).updateChildren(selfMembership)
         FirebaseComm.getIdentityRef(safeAgentId).child("active_group").setValue(targetGrp)
-        FirebaseComm.getProfileRef(safeAgentId).child("active_group").setValue(targetGrp)
         FirebaseComm.getDatabaseRef().child("users").child(safeAgentId).child("joined_circles").child(targetGrp).setValue(true)
         RegistryManager.setActiveGroup(app, targetGrp)
 
         var count = 0
         for (node in selectedNodes) {
-            val nodeIdentity = hashMapOf<String, Any>(
-                "name" to node.name,
-                "full_name" to node.name,
-                "avatar_id" to node.avatarId
-            )
             val nodeMembership = hashMapOf<String, Any>(
+                "device_ref" to "${FirebaseComm.NODE_DEVICES}/${node.uid}",
                 "role" to node.role,
                 "role_family" to node.role,
                 "role_friend" to if (node.isFriend) "Friend" else "None",
@@ -797,13 +806,11 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
                 "ts_joined" to System.currentTimeMillis()
             )
 
-            FirebaseComm.relationshipsRef.child(targetGrp).child("devices").child(node.uid).child("identity").setValue(nodeIdentity)
-            FirebaseComm.relationshipsRef.child(targetGrp).child("devices").child(node.uid).child("membership").setValue(nodeMembership)
-            FirebaseComm.relationshipsRef.child(targetGrp).child("devices").child(safeAgentId).child("paired_with").child(node.uid).setValue(true)
-            FirebaseComm.relationshipsRef.child(targetGrp).child("devices").child(node.uid).child("paired_with").child(safeAgentId).setValue(true)
+            FirebaseComm.relationshipsRef.child(targetGrp).child("members").child(node.uid).updateChildren(nodeMembership)
+            FirebaseComm.relationshipsRef.child(targetGrp).child("direct_pairs").child(safeAgentId).child(node.uid).setValue(true)
+            FirebaseComm.relationshipsRef.child(targetGrp).child("direct_pairs").child(node.uid).child(safeAgentId).setValue(true)
 
             FirebaseComm.getIdentityRef(node.uid).child("active_group").setValue(targetGrp)
-            FirebaseComm.getProfileRef(node.uid).child("active_group").setValue(targetGrp)
             FirebaseComm.getDatabaseRef().child("users").child(node.uid).child("joined_circles").child(targetGrp).setValue(true)
 
             // Local SQLite Mirror with explicit role, isAdmin, and isFriend allocation

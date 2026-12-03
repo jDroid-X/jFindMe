@@ -23,8 +23,9 @@ import com.jdroidx.jfindme.utils.SystemLogger
 object DevicePairingEngine {
     private const val TAG = "DevicePairingEngine"
     
-    // Abstract Firebase Nodes explicitly mapping hardware
-    private val groupsEndpoint = FirebaseDatabase.getInstance().reference.child("groups")
+    // [Variables] relationshipsEndpoint, groupsEndpoint | [Constants] TAG | [Dependencies] FirebaseComm | [Integration Points] Circle QR Bootstrap & Join
+    private val relationshipsEndpoint = com.jdroidx.jfindme.data.remote.FirebaseComm.relationshipsRef
+    private val groupsEndpoint = FirebaseDatabase.getInstance().reference.child("groups") // Legacy read-only fallback
 
     /**
      * Initializes a brand-new master group tracking instance and generates a QR Bitmap.
@@ -35,54 +36,49 @@ object DevicePairingEngine {
         com.jdroidx.jfindme.data.remote.FirebaseComm.getIdentityRef(finalHostId).child("active_group").get().addOnSuccessListener { snapshot ->
             val existingGroupId = snapshot.getValue(String::class.java)
             if (!existingGroupId.isNullOrEmpty()) {
-                // Parent already has a group! Fetch its persistent invite code.
-                groupsEndpoint.child(existingGroupId).child("invite_code").get().addOnSuccessListener { codeSnap ->
+                // Parent already has a group! Fetch its persistent invite code from canonical relationships/{groupId}
+                relationshipsEndpoint.child(existingGroupId).child("invite_code").get().addOnSuccessListener { codeSnap ->
                     val recycledCode = codeSnap.getValue(String::class.java)
                     if (!recycledCode.isNullOrEmpty()) {
                         SystemLogger.i(TAG, "Reactivating existing Master Group ($existingGroupId). Code: $recycledCode")
                         val qrBitmap = constructQrGraphic(recycledCode)
                         onQrGenerated(qrBitmap, recycledCode)
                     } else {
-                        // The group exists but is corrupted (missing invite code). Overwrite it.
                         forgeNewPersistentGroup(finalHostId, groupName, onQrGenerated)
                     }
                 }
             } else {
-                // User has absolutely no group. Build a fresh one securely.
                 forgeNewPersistentGroup(finalHostId, groupName, onQrGenerated)
             }
         }.addOnFailureListener {
             SystemLogger.e(TAG, "Failed to verify host group legacy status.", it)
-            forgeNewPersistentGroup(finalHostId, groupName, onQrGenerated) // Failsafe fallback
+            forgeNewPersistentGroup(finalHostId, groupName, onQrGenerated)
         }
     }
 
     private fun forgeNewPersistentGroup(hostUid: String, groupName: String, onQrGenerated: (Bitmap?, String) -> Unit) {
         val inviteCode = generateSecureToken()
-        
-        val payload = mutableMapOf<String, Any>()
-        payload["group_name"] = groupName
-        payload["host"] = hostUid
-        payload["invite_code"] = inviteCode
-        payload["members/$hostUid"] = true
-
         val groupId = "GRP_${System.currentTimeMillis()}"
+        val now = System.currentTimeMillis()
 
-        groupsEndpoint.child(groupId).updateChildren(payload)
+        // Zero-Duplicity SSOT: Write group metadata & reference-based member under relationships/{groupId}
+        val payload = mutableMapOf<String, Any>(
+            "group_name" to groupName,
+            "host" to hostUid,
+            "invite_code" to inviteCode,
+            "members/$hostUid" to mapOf(
+                "device_ref" to "devices/$hostUid",
+                "role" to "GUARDIAN",
+                "role_family" to "GUARDIAN",
+                "role_friend" to "None",
+                "joined_at" to now
+            ),
+            "signals/refresh_roster" to now
+        )
+
+        relationshipsEndpoint.child(groupId).updateChildren(payload)
             .addOnSuccessListener {
                 com.jdroidx.jfindme.data.remote.FirebaseComm.getIdentityRef(hostUid).child("active_group").setValue(groupId)
-                com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(hostUid).child("active_group").setValue(groupId)
-                
-                // 🚀 Cross-Screen Roster Bridge: Register Host in relationships roster
-                val hostRosterMap = mapOf(
-                    "role" to "GUARDIAN",
-                    "role_family" to "GUARDIAN",
-                    "role_friend" to "None",
-                    "joined_at" to System.currentTimeMillis()
-                )
-                com.jdroidx.jfindme.data.remote.FirebaseComm.relationshipsRef.child(groupId).child("roster").child(hostUid).updateChildren(hostRosterMap)
-                com.jdroidx.jfindme.data.remote.FirebaseComm.relationshipsRef.child(groupId).child("signals").child("refresh_roster").setValue(System.currentTimeMillis())
-
                 val qrBitmap = constructQrGraphic(inviteCode)
                 onQrGenerated(qrBitmap, inviteCode)
                 SystemLogger.i(TAG, "Fresh Master Group Forged! Invite Code: $inviteCode")
@@ -95,36 +91,49 @@ object DevicePairingEngine {
 
     /**
      * The Child Device scans the QR Code or types the 6-Digit Text.
-     * Authenticates the token against Firebase and officially physical binds the devices together.
+     * Authenticates the token against Firebase and binds the device via reference under relationships/{groupId}/members.
      */
     fun joinGroupViaToken(inviteToken: String, onJoinStatus: (Boolean) -> Unit) {
         val finalChildId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(com.jdroidx.jfindme.JFindMeApplication.getContext())
 
-        // Search the groups endpoint for this exact token
-        groupsEndpoint.orderByChild("invite_code").equalTo(inviteToken).get()
-            .addOnSuccessListener { snapshot ->
-                if (snapshot.exists() && snapshot.children.iterator().hasNext()) {
-                    val targetGroup = snapshot.children.iterator().next()
-                    val groupId = targetGroup.key ?: return@addOnSuccessListener
-                    
-                    // Bind User to Group
-                    groupsEndpoint.child(groupId).child("members").child(finalChildId).setValue(true)
+        fun bindMemberToGroup(groupId: String) {
+            val now = System.currentTimeMillis()
+            val updates = mapOf<String, Any>(
+                "members/$finalChildId" to mapOf(
+                    "device_ref" to "devices/$finalChildId",
+                    "role" to "CHILD",
+                    "role_family" to "DEPENDENT_CHILD",
+                    "role_friend" to "None",
+                    "joined_at" to now
+                ),
+                "signals/refresh_roster" to now
+            )
+            relationshipsEndpoint.child(groupId).updateChildren(updates)
+                .addOnSuccessListener {
                     com.jdroidx.jfindme.data.remote.FirebaseComm.getIdentityRef(finalChildId).child("active_group").setValue(groupId)
-                    com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(finalChildId).child("active_group").setValue(groupId)
-
-                    val joinerRosterMap = mapOf(
-                        "role" to "CHILD",
-                        "role_family" to "DEPENDENT_CHILD",
-                        "role_friend" to "None",
-                        "joined_at" to System.currentTimeMillis()
-                    )
-                    com.jdroidx.jfindme.data.remote.FirebaseComm.relationshipsRef.child(groupId).child("roster").child(finalChildId).updateChildren(joinerRosterMap)
-                    com.jdroidx.jfindme.data.remote.FirebaseComm.relationshipsRef.child(groupId).child("signals").child("refresh_roster").setValue(System.currentTimeMillis())
-
                     SystemLogger.d(TAG, "Identity bound natively into Group: $groupId")
                     onJoinStatus(true)
+                }
+                .addOnFailureListener { onJoinStatus(false) }
+        }
+
+        relationshipsEndpoint.orderByChild("invite_code").equalTo(inviteToken).get()
+            .addOnSuccessListener { snapshot ->
+                if (snapshot.exists() && snapshot.children.iterator().hasNext()) {
+                    val groupId = snapshot.children.iterator().next().key ?: return@addOnSuccessListener
+                    bindMemberToGroup(groupId)
                 } else {
-                    onJoinStatus(false)
+                    // Legacy fallback for pre-migration groups/ invite codes
+                    groupsEndpoint.orderByChild("invite_code").equalTo(inviteToken).get()
+                        .addOnSuccessListener { legSnap ->
+                            if (legSnap.exists() && legSnap.children.iterator().hasNext()) {
+                                val groupId = legSnap.children.iterator().next().key ?: return@addOnSuccessListener
+                                bindMemberToGroup(groupId)
+                            } else {
+                                onJoinStatus(false)
+                            }
+                        }
+                        .addOnFailureListener { onJoinStatus(false) }
                 }
             }
             .addOnFailureListener { onJoinStatus(false) }
