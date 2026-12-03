@@ -217,7 +217,7 @@ class SystemUpdateViewModel(application: Application) : BaseViewModel(applicatio
         // Load Silent Update state and forensic timestamps via RegistryManager
         _isSilentMode.value = RegistryManager.isSilentUpdateEnabled(context)
 
-        val currentVer = "V${com.jdroidx.jfindme.BuildConfig.VERSION_NAME} (Build ${com.jdroidx.jfindme.BuildConfig.VERSION_CODE})"
+        val currentVer = "${com.jdroidx.jfindme.BuildConfigConstants.formatVersion(com.jdroidx.jfindme.BuildConfig.VERSION_NAME)} (Build ${com.jdroidx.jfindme.BuildConfig.VERSION_CODE})"
         val realInstallTs = try {
             val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
             SimpleDateFormat("dd-MM-yyyy HH:mm:ss", Locale.US).format(Date(pkg.lastUpdateTime))
@@ -454,7 +454,7 @@ class SystemUpdateViewModel(application: Application) : BaseViewModel(applicatio
 
             val link = _githubLink.value?.takeIf { it.isNotEmpty() } ?: RegistryManager.getGithubUpdateLink(context)
             val normalized = ApkInstallerHelper.resolveDirectDownloadUrl(link)
-            val currentVer = "V${com.jdroidx.jfindme.BuildConfig.VERSION_NAME} (Build ${com.jdroidx.jfindme.BuildConfig.VERSION_CODE})"
+            val currentVer = "${com.jdroidx.jfindme.BuildConfigConstants.formatVersion(com.jdroidx.jfindme.BuildConfig.VERSION_NAME)} (Build ${com.jdroidx.jfindme.BuildConfig.VERSION_CODE})"
             val sizeBytes = com.jdroidx.jfindme.data.remote.FirebaseComm.getInstalledPackageSizeBytes(context)
             val sizeFormatted = com.jdroidx.jfindme.data.remote.FirebaseComm.formatByteSize(sizeBytes)
             val curDeltaUrl = RegistryManager.getString(context, "latest_delta_patch_url", "")

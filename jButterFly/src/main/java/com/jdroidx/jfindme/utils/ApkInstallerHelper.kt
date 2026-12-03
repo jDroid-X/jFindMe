@@ -1136,7 +1136,7 @@ object ApkInstallerHelper {
      * Provides clear choices when Debug vs Release signature conflicts occur, including 1-click automatic app override.
      */
     fun showSignatureMismatchOverrideModal(activity: Activity, apkFile: File) {
-        val curVer = "V${com.jdroidx.jfindme.BuildConfig.VERSION_NAME} (Build ${com.jdroidx.jfindme.BuildConfig.VERSION_CODE})"
+        val curVer = "${com.jdroidx.jfindme.BuildConfigConstants.formatVersion(com.jdroidx.jfindme.BuildConfig.VERSION_NAME)} (Build ${com.jdroidx.jfindme.BuildConfig.VERSION_CODE})"
         RegistryManager.recordInstallFailure(
             activity,
             curVer,
@@ -1318,7 +1318,7 @@ object ApkInstallerHelper {
 
         } catch (e: Exception) {
             SystemLogger.e(TAG, "Install error", e)
-            RegistryManager.recordInstallFailure(activity, "V${com.jdroidx.jfindme.BuildConfig.VERSION_NAME}", e.message ?: "Installer Error")
+            RegistryManager.recordInstallFailure(activity, com.jdroidx.jfindme.BuildConfigConstants.formatVersion(com.jdroidx.jfindme.BuildConfig.VERSION_NAME), e.message ?: "Installer Error")
             Toast.makeText(activity, "Failed to launch package installer: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
@@ -1353,7 +1353,7 @@ object ApkInstallerHelper {
             activity.startActivity(installIntent)
         } catch (e: Exception) {
             SystemLogger.e(TAG, "Installer intent dispatch error", e)
-            RegistryManager.recordInstallFailure(activity, "V${com.jdroidx.jfindme.BuildConfig.VERSION_NAME}", "Dispatch Error: ${e.message}")
+            RegistryManager.recordInstallFailure(activity, com.jdroidx.jfindme.BuildConfigConstants.formatVersion(com.jdroidx.jfindme.BuildConfig.VERSION_NAME), "Dispatch Error: ${e.message}")
             Toast.makeText(activity, "Installer launch failed: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }

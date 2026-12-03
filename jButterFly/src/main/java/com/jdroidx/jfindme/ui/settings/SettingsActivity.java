@@ -2289,7 +2289,7 @@ public class SettingsActivity extends BaseActivityJava {
                 v -> showMaxAckFailuresDialog()
             ));
             content.addView(PreferenceViewFactory.createBoundSettingTile(
-                this, bindingBridge, "pref_failover_sms_target",
+                this, bindingBridge, RegistryManager.KEY_FAILOVER_SMS_TARGET,
                 "BASEBAND SOS SMS BEACON TARGET",
                 android.R.drawable.ic_dialog_email,
                 () -> {
