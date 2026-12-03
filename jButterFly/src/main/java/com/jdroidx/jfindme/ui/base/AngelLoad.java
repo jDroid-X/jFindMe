@@ -19,6 +19,14 @@ import com.airbnb.lottie.LottieDrawable;
  * Handles the "Butterfly Angel" lottie sequence across System Stage migrations.
  * Ensures the UX doesn't feel like a raw crash/restart during re-architecting.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "AngelLoad"
+ * [Dependencies]       : ObjectAnimator, Context, Color
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class AngelLoad {
 
     public static View createLoader(Context context, String message) {
@@ -48,7 +56,7 @@ public class AngelLoad {
             TextView tv = new TextView(context);
             tv.setText(message);
             tv.setTextColor(Color.WHITE);
-            tv.setTextSize(14f);
+            tv.setTextSize(UiArchitect.getResponsiveTextSize(context, "TEXT_BODY"));
             tv.setTypeface(null, Typeface.BOLD);
             tv.setGravity(Gravity.CENTER);
             tv.setPadding(0, 40, 0, 0);
@@ -73,10 +81,14 @@ public class AngelLoad {
         View loader = createLoader(activity, statusMessage);
         root.addView(loader, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Simulate "Architectural Re-indexing" transition
+        // Brief coalesced visual bridge so consecutive UI toggles never hang or miss safeRecreate()
         activity.getWindow().getDecorView().postDelayed(() -> {
-            root.removeView(loader);
+            try {
+                if (loader.getParent() != null) {
+                    root.removeView(loader);
+                }
+            } catch (Exception ignored) {}
             if (onComplete != null) onComplete.run();
-        }, 5000); // 5s sequence
+        }, 350);
     }
 }

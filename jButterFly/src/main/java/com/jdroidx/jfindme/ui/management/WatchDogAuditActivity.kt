@@ -20,6 +20,14 @@ import com.jdroidx.jfindme.ui.base.UiArchitect
  * off the main UI thread.
  * AUDIT FIX [AUD-020]: Replaced hardcoded textSize=14f with UiArchitect.applyText()
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "WatchDogAuditActivity"
+ * [Dependencies]       : Color, Typeface, Bundle
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 class WatchDogAuditActivity : BaseActivityJava() {
 
     private lateinit var viewModel: WatchDogViewModel

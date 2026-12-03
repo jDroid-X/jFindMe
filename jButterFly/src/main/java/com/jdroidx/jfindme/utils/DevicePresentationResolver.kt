@@ -190,13 +190,14 @@ object DevicePresentationResolver {
 
         // 3. Circle Host Device Check (Authority Master Anchor - Dynamic SSOT)
         val hostDeviceId = getCircleHostDeviceId(context)
-        if (canonicalDevId.equals(hostDeviceId, ignoreCase = true) || deviceId.equals(hostDeviceId, ignoreCase = true)) {
+        if (hostDeviceId.isNotBlank() && (canonicalDevId.equals(hostDeviceId, ignoreCase = true) || deviceId.equals(hostDeviceId, ignoreCase = true))) {
             val localDb = DatabaseHelper.getInstance(context)
             val ssot = localDb.getDeviceCentricName(hostDeviceId)
             if (!isPlaceholderName(ssot, false)) return ssot.trim()
             val hostName = RegistryManager.getCircleHostName(context)
             if (!isPlaceholderName(hostName, false)) return hostName.trim()
-            return RegistryManager.DEFAULT_CIRCLE_HOST_NAME
+            // 🛡️ No hardcoded "Master Guardian" display name fallback.
+            // Fall through to general SSOT database lookup (Step 4) to resolve actual device model/name.
         }
 
         // 4. Local Database SSOT Master Roster Lookup
@@ -245,8 +246,13 @@ object DevicePresentationResolver {
             }
         } catch (ignored: Exception) {}
 
-        // Disambiguated Fallback: Never display identical ambiguous "Device" for multiple peers!
-        val shortId = canonicalDevId.removePrefix("HW_").takeLast(4).uppercase()
+        // Disambiguated Fallback: Never display arbitrary Auth UIDs or ambiguous "Device" for multiple peers!
+        val cleanDev = canonicalDevId.removePrefix("HW_")
+        if (!com.jdroidx.jfindme.utils.DeviceIdentityHelper.isValidAgentId(cleanDev) ||
+            com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanDev)) {
+            return DEFAULT_DEVICE_NAME
+        }
+        val shortId = cleanDev.takeLast(4).uppercase()
         return if (shortId.isNotEmpty() && shortId != "VICE") "Device $shortId" else DEFAULT_DEVICE_NAME
     }
 
@@ -312,17 +318,15 @@ object DevicePresentationResolver {
             val isObsHost = isCircleHost(context, cleanObs)
             val isSelf = isSelfDevice(context, deviceId)
 
-            if (isHost && !isSelf) {
-                // To spouse, Host is Spouse; to child, Host is Master Guardian / Father; to friend, Host is Circle Host / Friend
-                if (cleanObs == "F8CAFC67") return "Spouse"
-                return "Master Guardian"
-            }
-
-            // 🧬 DYNAMIC RELATIVE PAIRWISE RESOLUTION (SSOT Variable Valuebase)
-            // Editable and configurable via Settings without hardcoding device IDs or roles
+            // 🧬 1. DYNAMIC RELATIVE PAIRWISE RESOLUTION (SSOT Variable Valuebase First!)
+            // Evaluated dynamically from Settings without hardcoding device IDs or roles
             val dynamicRole = RegistryManager.resolveConfiguredRelativeRole(context, cleanObs, cleanDev)
             if (!dynamicRole.isNullOrBlank()) {
                 return dynamicRole
+            }
+
+            if (isHost && !isSelf) {
+                return "Master Guardian"
             }
 
             try {

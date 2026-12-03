@@ -10,6 +10,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
  * MarkerClusterer: Manages marker clustering for efficient map rendering.
  * Main -> Map Visualization -> Map Engine -> MarkerClusterer
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "MarkerClusterer"
+ * [Dependencies]       : Context, GoogleMap, ClusterManager
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 class MarkerClusterer(private val context: Context, private val googleMap: GoogleMap) {
 
     private val clusterManager: ClusterManager<UserLocationClusterItem> by lazy {

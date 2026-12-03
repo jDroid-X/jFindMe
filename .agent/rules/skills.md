@@ -8,7 +8,7 @@ This file defines the technical capabilities, tools, and specialized skill sets 
 
 ## 🛠️ Universal Core Skills (Enforced Across ALL Agents)
 - **Agent Concurrency Control**: Adherence to $\le 4$ active agent ceiling and single workflow execution.
-- **Pre-Change Declaration Skill**: Mandatory declaration of `[Variables] | [Constants] | [Dependencies] | [Integration Points]` before any file edit.
+- **Pre-Change Declaration Skill**: Mandatory **Unified 7-Point Pre-Change Declaration** (`BASE_AGENT_KERNEL.md` / `EMR-29`) of `[Variables] | [Constants] | [Dependencies] | [Integration Points] | [OOPS based MVC Structure] | [Hardcode to Valuebase] | [Optimized Performance]` before any file edit.
 - **Dual-Module Parity Skill**: 100% byte/line synchronization between `app/` and `jButterFly/`.
 - **Build Quarantine Compliance**: Strict decoupling of code generation/auditing from build tasks (`./gradlew` strictly quarantined).
 - **Fast-Exit Context Guard**: Zero speculative repo crawling when target screen/module is absent in cold context.

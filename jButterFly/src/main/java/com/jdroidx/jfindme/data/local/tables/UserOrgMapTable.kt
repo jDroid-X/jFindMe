@@ -8,6 +8,14 @@ import com.jdroidx.jfindme.data.remote.FirebaseComm
  * Tier 1: Identity Core
  * 🧩 user_org_map: Relation between Users and Organizations
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "UserOrgMapTable"
+ * [Dependencies]       : ContentValues, SQLiteDatabase, FirebaseComm
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object UserOrgMapTable {
     const val TABLE_NAME = "user_org_map"
 

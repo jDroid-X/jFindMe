@@ -8,6 +8,14 @@ import java.util.concurrent.Executors
  * 🧠 ADVANCED UPGRADE: Predictive Preloader & Rule-Based AI Engine
  * Operates silently in the background of the Avatar Editor analyzing user behavior and GPS contexts.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "AvatarSmartEngine"
+ * [Dependencies]       : SpatialProcessor, SystemLogger, Executors
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object AvatarSmartEngine {
     private const val TAG = "AvatarSmartEngine"
     

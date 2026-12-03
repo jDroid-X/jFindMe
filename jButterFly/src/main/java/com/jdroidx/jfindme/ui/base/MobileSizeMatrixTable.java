@@ -11,6 +11,14 @@ import java.util.List;
  * hit the STANDARD (1.2x) multiplier instead of snapping to COMPACT (1.0x).
  * 🚀 L7 Architecture Sync: 120px Universal Icon Baseline Verified.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "MobileSizeMatrixTable"
+ * [Dependencies]       : SystemLogger, ArrayList, List
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class MobileSizeMatrixTable {
 
     public static final float BASELINE_DP = 400.0f;

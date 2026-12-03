@@ -28,6 +28,14 @@ import java.util.Set;
  * Objective: High-fidelity spreadsheet with Sequence-Correct Back Navigation.
  * Enhancement: Universal Back-Hook to Forensic Console.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "FirebaseCloudMatrixActivity"
+ * [Dependencies]       : Color, Typeface, Bundle
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class FirebaseCloudMatrixActivity extends BaseActivityJava {
 
     private LinearLayout contentMatrix;
@@ -59,8 +67,9 @@ public class FirebaseCloudMatrixActivity extends BaseActivityJava {
         ImageView backBtn = new ImageView(this);
         backBtn.setImageResource(android.R.drawable.ic_menu_revert); 
         backBtn.setColorFilter(getGradientOverlayText());
-        int bSize = scale(120);
-        backBtn.setPadding(scale(20), scale(20), scale(20), scale(20));
+        int bSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int bPad = Math.max(4, bSize / 6);
+        backBtn.setPadding(bPad, bPad, bPad, bPad);
         backBtn.setOnClickListener(v -> finish());
         header.addView(backBtn, new LinearLayout.LayoutParams(bSize, bSize));
 
@@ -252,10 +261,10 @@ public class FirebaseCloudMatrixActivity extends BaseActivityJava {
         if (isHeader) {
             tv.setTextColor(getGradientOverlayText());
             tv.setTypeface(null, Typeface.BOLD);
-            tv.setTextSize(10f);
+            tv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         } else {
             tv.setTextColor(getSecondaryTextColor()); 
-            tv.setTextSize(12f);
+            tv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
         }
         return tv;
     }

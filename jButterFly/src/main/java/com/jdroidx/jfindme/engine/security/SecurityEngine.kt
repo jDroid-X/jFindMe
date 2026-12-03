@@ -11,6 +11,14 @@ import java.io.File
  * SecurityEngine: Detects device manipulation and security risks.
  * Rule 5: Security Agent Implementation.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "SecurityEngine"
+ * [Dependencies]       : Context, Location, Build
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object SecurityEngine {
     private const val TAG = "SecurityEngine"
 

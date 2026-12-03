@@ -18,6 +18,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
  * Generates an optimized, dynamically updating UI thermal overlay on top of the 2D Native Map.
  * Shows where massive clusters of Multiplayer Avatars are currently interacting natively.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "HeatmapEngine"
+ * [Dependencies]       : Color, GoogleMap, LatLng
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object HeatmapEngine {
 
     private const val TAG = "AvatarHeatmapEngine"

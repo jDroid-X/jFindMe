@@ -40,6 +40,14 @@ object RegistryManager {
 
     // UI Configuration
     const val KEY_THEME_ID           = "theme_id"
+    const val KEY_SYSTEM_DEFAULT_THEME = "pref_system_default_theme"
+    const val KEY_AESTHETIC_OS_SHADE_SYNC = "pref_aesthetic_os_shade_sync"
+    const val KEY_BORDERS_ENABLED    = "borders_enabled"
+    const val KEY_RADIUS_OVERRIDE_ENABLED = "radius_override_enabled"
+    const val KEY_RADIUS_MODE        = "radius_mode"
+    const val KEY_CUSTOM_GEOMETRY_RADIUS = "custom_geometry_radius"
+    const val KEY_CUSTOM_UI_PADDING  = "custom_ui_padding"
+    const val KEY_CUSTOM_ICON_BOUNDS = "custom_icon_bounds"
     const val KEY_UI_CONFIG_HASH     = "ui_config_hash"
     const val KEY_STAGE_OVERRIDE     = "stage_override"
     const val KEY_CUSTOM_WIDGET_TINT = "custom_widget_tint"
@@ -115,6 +123,7 @@ object RegistryManager {
     const val KEY_GEOFENCE_LOCAL_NOTIF_ENABLED = "pref_geofence_local_notif_enabled"
     const val KEY_GEOFENCE_FCM_RELAY_ENABLED   = "pref_geofence_fcm_relay_enabled"
     const val KEY_GEOFENCE_SNAP_CENTER_ENABLED = "pref_geofence_snap_center_enabled"
+    const val KEY_SAFE_ZONE_DWELL_RELAXATION   = "pref_safe_zone_dwell_relaxation"
     // 📡 Radar & Remote Locate Sentinel Keys
     const val KEY_RADAR_PROXIMITY_RADIUS_METERS = "pref_radar_proximity_radius_meters"
     const val KEY_REMOTE_LOCATE_TIMEOUT_MS      = "pref_remote_locate_timeout_ms"
@@ -154,23 +163,23 @@ object RegistryManager {
 
     const val DEFAULT_CLOSED_LOOP_ACK_TIMEOUT_MS = 5000L
     const val DEFAULT_MAX_ACK_FAILURES           = 2
-    const val DEFAULT_FAILOVER_SMS_TARGET        = "7891484950"
+    const val DEFAULT_FAILOVER_SMS_TARGET        = ""
     const val KEY_FAILOVER_SMS_ENABLED           = "pref_failover_sms_enabled"
-    const val DEFAULT_FAILOVER_SMS_ENABLED       = true
+    const val DEFAULT_FAILOVER_SMS_ENABLED       = false
     // [Variables] None | [Constants] DEFAULT_DEVICE_SHARING_TIMEOUT_MS, DEFAULT_DECOMMISSIONED_AGENT_IDS | [Dependencies] SharedPreferences | [Integration Points] PairingRepository, LocationRepository
     const val DEFAULT_DEVICE_SHARING_TIMEOUT_MS  = 45000L // GAP-10: Extended from 15s to 45s for cellular Doze wakeup windows
 
     // 🛡️ Decommissioned & Orphan Fleet Sentinel
     const val KEY_DECOMMISSIONED_AGENT_IDS       = "pref_decommissioned_agent_ids"
-    const val DEFAULT_DECOMMISSIONED_AGENT_IDS   = "A7D5968D" // GAP-09: Known decommissioned ghost node default filter
+    const val DEFAULT_DECOMMISSIONED_AGENT_IDS   = "A7D5968D,B1108B1A,UNKNOWN0,FK6L,FVI1,fK6ln4idkPbAlRY1wtRG8BqTFvi1" // GAP-09: Dynamic decommissioned ghost node default filter
 
-    // 🛡️ Dynamic Fleet Hardware Silicon Roster Mapping (Replaces all hardcoded hardware IDs)
+    // 🛡️ Dynamic Fleet Hardware Silicon Roster Mapping (Zero Hardcode Standard: Dynamic valuebase)
     const val KEY_FLEET_HARDWARE_MAP             = "pref_fleet_hardware_map"
-    const val DEFAULT_FLEET_HARDWARE_MAP         = "VIOLET:2T929153,WHYRED:2C811042,SWEET:F8CAFC67,RIDDHI:4379A761,CATTAIL:2D113789,M2006C3MII:2D113789"
+    const val DEFAULT_FLEET_HARDWARE_MAP         = ""
 
-    // 🏃 Hardware Motion & Activity Recognition Sentinel
+    // 🏃 Hardware Motion & Activity Recognition Sentinel (Zero Hardcode Standard: Empty by default)
     const val KEY_RELATIVE_ROLES_MAP           = "pref_relative_roles_map"
-    const val DEFAULT_RELATIVE_ROLES_MAP        = "2T929153>2C811042:Friend;2T929153>2D113789:Friend;2T929153>F8CAFC67:Spouse;2T929153>4379A761:Child;2C811042>2T929153:Friend;2C811042>F8CAFC67:Friend;2C811042>2D113789:Friend;2C811042>4379A761:Ward / Child;F8CAFC67>2T929153:Spouse;F8CAFC67>2C811042:Friend;F8CAFC67>2D113789:Friend;F8CAFC67>4379A761:Child;4379A761>2T929153:Master Guardian;4379A761>2C811042:Co-Guardian;4379A761>F8CAFC67:Parent / Spouse;4379A761>2D113789:Friend"
+    const val DEFAULT_RELATIVE_ROLES_MAP        = ""
 
     @JvmStatic
     fun getRelativeRolesMap(context: Context): String {
@@ -206,10 +215,11 @@ object RegistryManager {
     }
 
     // 🏃 Hardware Motion & Activity Recognition Sentinel
-    const val KEY_ACTIVITY_RECOGNITION_ENABLED = "pref_activity_recognition_enabled"
-    const val KEY_MOTION_STILL_INTERVAL_MS      = "pref_motion_still_interval_ms"
-    const val KEY_MOTION_VEHICLE_INTERVAL_MS    = "pref_motion_vehicle_interval_ms"
-    const val KEY_MOTION_WALKING_INTERVAL_MS    = "pref_motion_walking_interval_ms"
+    const val KEY_ACTIVITY_RECOGNITION_ENABLED  = "pref_activity_recognition_enabled"
+    const val KEY_IN_VEHICLE_HIGH_FREQUENCY      = "pref_in_vehicle_high_frequency_enabled"
+    const val KEY_MOTION_STILL_INTERVAL_MS       = "pref_motion_still_interval_ms"
+    const val KEY_MOTION_VEHICLE_INTERVAL_MS     = "pref_motion_vehicle_interval_ms"
+    const val KEY_MOTION_WALKING_INTERVAL_MS     = "pref_motion_walking_interval_ms"
 
     // 🛣️ Road Smoothing & Kalman Filter Engine
     const val KEY_ROAD_SMOOTHING_ENABLED        = "pref_road_smoothing_enabled"
@@ -240,19 +250,39 @@ object RegistryManager {
     const val DEFAULT_DEVICE_CORRESPONDING_GROUP = ""
 
     const val KEY_PRIME_TARGET_DEVICE_ID        = "pref_prime_target_device_id"
-    const val DEFAULT_PRIME_TARGET_ID           = "4379A761"
+    const val DEFAULT_PRIME_TARGET_ID           = ""
     const val KEY_PRIME_TARGET_NAME             = "pref_prime_target_name"
-    const val DEFAULT_PRIME_TARGET_NAME         = "RIDDHI"
+    const val DEFAULT_PRIME_TARGET_NAME         = ""
 
     // 👑 Dynamic Circle Host (Master Guardian) Parameterization (Replaces hardcoded Host ID/Name)
     const val KEY_CIRCLE_HOST_DEVICE_ID         = "pref_circle_host_device_id"
-    const val DEFAULT_CIRCLE_HOST_DEVICE_ID     = "2T929153"
+    const val DEFAULT_CIRCLE_HOST_DEVICE_ID     = ""
     const val KEY_CIRCLE_HOST_NAME              = "pref_circle_host_name"
-    const val DEFAULT_CIRCLE_HOST_NAME          = "JEET"
+    const val DEFAULT_CIRCLE_HOST_NAME          = "Master Guardian"
+
+    // 🔋 Multi-Brand OEM & Power Whitelist Dynamic Controls (Zero Hardcode Standard)
+    const val KEY_OEM_WHITELIST_CUSTOM_INTENTS   = "pref_oem_whitelist_custom_intents"
+    const val DEFAULT_OEM_WHITELIST_CUSTOM_INTENTS = "com.transsion.phonecleaner:com.transsion.phonecleaner.AutoRunActivity;com.lenovo.safecenter:com.lenovo.safecenter.permission.startup.StartupAppListActivity;com.evenwell.powersaving.g3:com.evenwell.powersaving.g3.PowerSavingMainActivity"
+    const val KEY_OEM_ACTIVE_VERIFICATION_ENABLED = "pref_oem_active_verification_enabled"
+    const val DEFAULT_OEM_ACTIVE_VERIFICATION_ENABLED = true
+    const val KEY_SENSOR_FAILOVER_TIMEOUT_MS     = "pref_sensor_failover_timeout_ms"
+    const val DEFAULT_SENSOR_FAILOVER_TIMEOUT_MS = 20000L
+    const val KEY_CROSS_PLATFORM_IOS_SYNC_ENABLED = "pref_cross_platform_ios_sync_enabled"
+    const val DEFAULT_CROSS_PLATFORM_IOS_SYNC_ENABLED = true
 
     // 🛡️ UNIFIED DEVICE ID RTDB ARCHITECTURE
     // Default is true (Canonical single-path egress, zero HW_ duplication)
-    const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
+    const val KEY_GUARDIAN_ROLE_KEYWORDS          = "pref_guardian_role_keywords"
+const val DEFAULT_GUARDIAN_ROLE_KEYWORDS      = "Guardian,Parent,Father,Mother,Co-Parent,Root,Admin,Elder Care"
+const val KEY_CHILD_ROLE_KEYWORDS             = "pref_child_role_keywords"
+const val DEFAULT_CHILD_ROLE_KEYWORDS         = "Child,Daughter,Son,Ward,Dependent,Kid"
+const val KEY_DEFAULT_SHARING_GPS             = "pref_default_sharing_gps"
+const val DEFAULT_SHARING_GPS                 = false
+const val KEY_DEFAULT_SHARING_SOS             = "pref_default_sharing_sos"
+const val DEFAULT_SHARING_SOS                 = false
+const val KEY_UNLINK_GUARDIAN_PIN_REQUIRED    = "pref_unlink_guardian_pin_required"
+const val DEFAULT_UNLINK_GUARDIAN_PIN_REQUIRED = true
+const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
     const val DEFAULT_UNIFIED_DEVICE_ID_SYNC     = true
 
     // Firebase Spark Plan Defaults
@@ -408,7 +438,7 @@ object RegistryManager {
         return DeviceIdentityHelper.getOrGenerateAgentId(context)
     }
     @JvmStatic fun getUserNickname(context: Context): String = getString(context, KEY_USER_NICKNAME, "Active Tracker")
-    @JvmStatic fun getThemeId(context: Context): Int = getInt(context, KEY_THEME_ID, 0)
+    @JvmStatic fun getThemeId(context: Context): Int = getInt(context, KEY_THEME_ID, com.jdroidx.jfindme.ui.base.ThemeManager.THEME_SILVER_SLATE)
     @JvmStatic fun getTrackingInterval(context: Context): Long = getLong(context, KEY_TRACKING_INTERVAL, 300000L)
     @JvmStatic fun isServiceHalted(context: Context): Boolean = getBoolean(context, KEY_SERVICE_HALTED, false)
     @JvmStatic fun isAutoLoginEnabled(context: Context): Boolean = getBoolean(context, KEY_AUTO_LOGIN, false)
@@ -601,13 +631,13 @@ object RegistryManager {
         getString(context, KEY_GUARDIAN_PIN, "")
 
     @JvmStatic fun setGuardianPin(context: Context, pin: String) {
-        putString(context, KEY_GUARDIAN_PIN, pin)
+        putString(context, KEY_GUARDIAN_PIN, pin.trim())
     }
 
     @JvmStatic fun verifyMasterPin(context: Context, candidatePin: String): Boolean {
         if (candidatePin.isBlank()) return false
         val cleanCandidate = candidatePin.trim()
-        val storedPin = getGuardianPin(context)
+        val storedPin = getGuardianPin(context).trim()
         if (storedPin.isBlank()) {
             return verifyAndUpgradePurgePhrase(context, cleanCandidate)
         }
@@ -636,6 +666,14 @@ object RegistryManager {
 
     @JvmStatic fun setGeofenceLocalNotifEnabled(context: Context, enabled: Boolean) {
         putBoolean(context, KEY_GEOFENCE_LOCAL_NOTIF_ENABLED, enabled)
+    }
+
+    // [Variables] enabled | [Constants] KEY_SAFE_ZONE_DWELL_RELAXATION | [Dependencies] Context, SharedPreferences | [Integration Points] TrackingService, GisSpatialEngine, SettingsActivity
+    @JvmStatic fun isSafeZoneDwellRelaxationEnabled(context: Context): Boolean =
+        getBoolean(context, KEY_SAFE_ZONE_DWELL_RELAXATION, true)
+
+    @JvmStatic fun setSafeZoneDwellRelaxationEnabled(context: Context, enabled: Boolean) {
+        putBoolean(context, KEY_SAFE_ZONE_DWELL_RELAXATION, enabled)
     }
 
     @JvmStatic fun isGeofenceFcmRelayEnabled(context: Context): Boolean =
@@ -1115,6 +1153,13 @@ object RegistryManager {
     @JvmStatic fun setActivityRecognitionEnabled(context: Context, enabled: Boolean) =
         putBoolean(context, KEY_ACTIVITY_RECOGNITION_ENABLED, enabled)
 
+    // [Variables] enabled | [Constants] KEY_IN_VEHICLE_HIGH_FREQUENCY | [Dependencies] Context, SharedPreferences | [Integration Points] GisSpatialEngine, LocationEngine, SettingsActivity
+    @JvmStatic fun isInVehicleHighFrequencyEnabled(context: Context): Boolean =
+        getBoolean(context, KEY_IN_VEHICLE_HIGH_FREQUENCY, false)
+
+    @JvmStatic fun setInVehicleHighFrequencyEnabled(context: Context, enabled: Boolean) =
+        putBoolean(context, KEY_IN_VEHICLE_HIGH_FREQUENCY, enabled)
+
     @JvmStatic fun getMotionStillIntervalMs(context: Context): Long =
         getLong(context, KEY_MOTION_STILL_INTERVAL_MS, DEFAULT_MOTION_STILL_INTERVAL_MS)
 
@@ -1458,23 +1503,23 @@ object RegistryManager {
     @JvmStatic
     fun getPrimeTargetDeviceId(context: Context): String {
         val configured = getString(context, KEY_PRIME_TARGET_DEVICE_ID, "").trim()
-        if (configured.isNotEmpty() && com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(configured)) {
+        if (configured.isNotEmpty() && com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(configured) && !isAgentIdDecommissioned(context, configured)) {
             return configured
         }
         // Dynamic fallback: Query SQLite roster for role child/ward
         try {
             val dynamicWardId = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).getPrimaryWardDeviceId()
-            if (!dynamicWardId.isNullOrBlank() && com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(dynamicWardId)) {
+            if (!dynamicWardId.isNullOrBlank() && com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(dynamicWardId) && !isAgentIdDecommissioned(context, dynamicWardId)) {
                 return dynamicWardId
             }
         } catch (_: Exception) {}
-        return DEFAULT_PRIME_TARGET_ID
+        return ""
     }
 
     @JvmStatic
     fun setPrimeTargetDeviceId(context: Context, deviceId: String) {
         val clean = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(deviceId).trim()
-        val finalTarget = if (clean.isNotEmpty()) clean else DEFAULT_PRIME_TARGET_ID
+        val finalTarget = if (clean.isNotEmpty() && !isAgentIdDecommissioned(context, clean)) clean else ""
         putString(context, KEY_PRIME_TARGET_DEVICE_ID, finalTarget)
         try {
             com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).setDynamicConfig("prime_target_device_id", finalTarget, "Primary child/ward target device ID")
@@ -1523,6 +1568,8 @@ object RegistryManager {
             val canon = DeviceIdentityHelper.toCanonicalAgentId(candidate)
             if (canon.length in 6..12) return canon
         }
+        val selfAgent = DeviceIdentityHelper.getOrGenerateAgentId(context)
+        if (selfAgent.isNotBlank()) return selfAgent
         return DEFAULT_CIRCLE_HOST_DEVICE_ID
     }
 
@@ -1536,14 +1583,14 @@ object RegistryManager {
     @JvmStatic
     fun getCircleHostName(context: Context): String {
         val configured = getString(context, KEY_CIRCLE_HOST_NAME, "").trim()
-        if (configured.isNotEmpty()) return configured
-        return DEFAULT_CIRCLE_HOST_NAME
+        if (configured.isNotEmpty() && configured != DEFAULT_CIRCLE_HOST_NAME) return configured
+        return "" // No hardcoded "Master Guardian" fallback; let presentation layer resolve dynamically from DB/model
     }
 
     @JvmStatic
     fun setCircleHostName(context: Context, name: String) {
         val clean = name.trim()
-        val finalName = if (clean.isNotEmpty()) clean else DEFAULT_CIRCLE_HOST_NAME
+        val finalName = if (clean.isNotEmpty() && clean != DEFAULT_CIRCLE_HOST_NAME) clean else ""
         putString(context, KEY_CIRCLE_HOST_NAME, finalName)
     }
 
@@ -1570,7 +1617,57 @@ object RegistryManager {
     // ─── EXTENDED REGISTRY ACCESSORS (Two-Tab Control Hub Standard) ───────────
 
     @JvmStatic fun setThemeId(context: Context, themeId: Int) {
-        putInt(context, "theme_id", themeId)
+        putInt(context, KEY_THEME_ID, themeId)
+    }
+
+    @JvmStatic fun isSystemDefaultThemeEnabled(context: Context): Boolean =
+        getBoolean(context, KEY_SYSTEM_DEFAULT_THEME, false)
+
+    @JvmStatic fun setSystemDefaultThemeEnabled(context: Context, enabled: Boolean) {
+        if (enabled) {
+            com.jdroidx.jfindme.ui.base.ThemeManager.setSystemDefaultMode(context)
+        } else {
+            com.jdroidx.jfindme.ui.base.ThemeManager.setGlobalAestheticMode(context, true)
+        }
+    }
+
+    @JvmStatic fun isAestheticOsShadeSyncEnabled(context: Context): Boolean =
+        !isSystemDefaultThemeEnabled(context)
+
+    @JvmStatic fun setAestheticOsShadeSyncEnabled(context: Context, enabled: Boolean) {
+        if (enabled) {
+            com.jdroidx.jfindme.ui.base.ThemeManager.setGlobalAestheticMode(context, true)
+        } else {
+            com.jdroidx.jfindme.ui.base.ThemeManager.setSystemDefaultMode(context)
+        }
+    }
+
+    @JvmStatic fun getStageOverride(context: Context): Int =
+        getInt(context, KEY_STAGE_OVERRIDE, -1)
+
+    @JvmStatic fun setStageOverride(context: Context, stage: Int) {
+        putInt(context, KEY_STAGE_OVERRIDE, stage)
+    }
+
+    @JvmStatic fun isBordersEnabled(context: Context): Boolean =
+        getBoolean(context, KEY_BORDERS_ENABLED, true)
+
+    @JvmStatic fun setBordersEnabled(context: Context, enabled: Boolean) {
+        putBoolean(context, KEY_BORDERS_ENABLED, enabled)
+    }
+
+    @JvmStatic fun isRadiusOverrideEnabled(context: Context): Boolean =
+        getBoolean(context, KEY_RADIUS_OVERRIDE_ENABLED, false)
+
+    @JvmStatic fun setRadiusOverrideEnabled(context: Context, enabled: Boolean) {
+        putBoolean(context, KEY_RADIUS_OVERRIDE_ENABLED, enabled)
+    }
+
+    @JvmStatic fun getRadiusMode(context: Context): Int =
+        getInt(context, KEY_RADIUS_MODE, 1)
+
+    @JvmStatic fun setRadiusMode(context: Context, mode: Int) {
+        putInt(context, KEY_RADIUS_MODE, mode)
     }
 
     @JvmStatic fun setTrackingInterval(context: Context, intervalMs: Long) {
@@ -1890,12 +1987,6 @@ object RegistryManager {
         putString(context, KEY_FAILOVER_SMS_TARGET, target)
 
     @JvmStatic fun isFailoverSmsEnabled(context: Context): Boolean {
-        val selfId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(getAgentId(context))
-        val primeTarget = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(getPrimeTargetDeviceId(context))
-        // Gate 1 Protected Minor Child Device is ALWAYS enabled for SMS failover
-        if (selfId == primeTarget || selfId == "4379A761" || getRoleFamily(context, "").equals("Child", true)) {
-            return true
-        }
         return getBoolean(context, KEY_FAILOVER_SMS_ENABLED, DEFAULT_FAILOVER_SMS_ENABLED)
     }
 
@@ -1953,19 +2044,18 @@ object RegistryManager {
     // [Variables] raw, clean, cleanNorm, decomSet, current, primeTarget, hostId, selfId | [Constants] KEY_DECOMMISSIONED_AGENT_IDS, DEFAULT_DECOMMISSIONED_AGENT_IDS, DEFAULT_PRIME_TARGET_ID, DEFAULT_CIRCLE_HOST_DEVICE_ID | [Dependencies] DatabaseHelper, Context, SystemLogger, DeviceIdentityHelper | [Integration Points] LocationRepository, SettingsActivity, Gate 1 Minor Protection
     @JvmStatic fun getDecommissionedAgentIds(context: Context): Set<String> {
         val raw = getString(context, KEY_DECOMMISSIONED_AGENT_IDS, DEFAULT_DECOMMISSIONED_AGENT_IDS)
-        val primeTarget = getPrimeTargetDeviceId(context).trim().uppercase().removePrefix("HW_")
-        val hostId = getCircleHostDeviceId(context).trim().uppercase().removePrefix("HW_")
+        val selfId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context).uppercase().removePrefix("HW_")
+        val canonicalFleet = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getCanonicalRosterIds(context)
         return raw.split(",")
             .map { it.trim().uppercase() }
-            .filter { it.isNotEmpty() && it != primeTarget && it != DEFAULT_PRIME_TARGET_ID && it != hostId && it != DEFAULT_CIRCLE_HOST_DEVICE_ID }
+            .filter { it.isNotEmpty() && it != selfId && it != "SELF_USER" && it != "YOU" && !canonicalFleet.contains(it) }
             .toSet()
     }
 
     @JvmStatic fun setDecommissionedAgentIds(context: Context, ids: Set<String>) {
-        val primeTarget = getPrimeTargetDeviceId(context).trim().uppercase().removePrefix("HW_")
-        val hostId = getCircleHostDeviceId(context).trim().uppercase().removePrefix("HW_")
+        val selfId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context).uppercase().removePrefix("HW_")
         val raw = ids.map { it.trim().uppercase() }
-            .filter { it.isNotEmpty() && it != primeTarget && it != DEFAULT_PRIME_TARGET_ID && it != hostId && it != DEFAULT_CIRCLE_HOST_DEVICE_ID }
+            .filter { it.isNotEmpty() && it != selfId && it != "SELF_USER" && it != "YOU" }
             .joinToString(",")
         putString(context, KEY_DECOMMISSIONED_AGENT_IDS, raw)
         try {
@@ -1978,18 +2068,16 @@ object RegistryManager {
         val cleanId = id.trim().uppercase().removePrefix("HW_")
         val selfId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context).uppercase().removePrefix("HW_")
         val primeTarget = getPrimeTargetDeviceId(context).trim().uppercase().removePrefix("HW_")
-        val hostId = getCircleHostDeviceId(context).trim().uppercase().removePrefix("HW_")
 
         if (cleanId.isNotBlank() && (cleanId == selfId || cleanId == "SELF_USER" || cleanId == "YOU")) {
             SystemLogger.w("RegistryManager", "Rejected self-decommissioning of host device: $id")
             return
         }
-        if (cleanId.isNotBlank() && (cleanId == primeTarget || cleanId == DEFAULT_PRIME_TARGET_ID || cleanId == hostId || cleanId == DEFAULT_CIRCLE_HOST_DEVICE_ID)) {
-            SystemLogger.w("RegistryManager", "Gate 1 Minor / Host Protection: Rejected decommissioning of critical node: $id")
-            return
+        if (cleanId.isNotBlank() && primeTarget.isNotBlank() && cleanId == primeTarget) {
+            setPrimeTargetDeviceId(context, "")
         }
         val current = getDecommissionedAgentIds(context).toMutableSet()
-        current.add(id.trim().uppercase())
+        current.add(cleanId)
         setDecommissionedAgentIds(context, current)
     }
 
@@ -2020,14 +2108,17 @@ object RegistryManager {
         if (cleanNorm.isNotBlank() && (cleanNorm == selfId || clean == selfId || clean == "SELF_USER" || clean == "YOU")) {
             return false // Host self device is NEVER decommissioned!
         }
-        val primeTarget = getPrimeTargetDeviceId(context).trim().uppercase().removePrefix("HW_")
-        val hostId = getCircleHostDeviceId(context).trim().uppercase().removePrefix("HW_")
-        if (cleanNorm.isNotBlank() && (cleanNorm == primeTarget || clean == primeTarget || cleanNorm == DEFAULT_PRIME_TARGET_ID || clean == DEFAULT_PRIME_TARGET_ID ||
-            cleanNorm == hostId || clean == hostId || cleanNorm == DEFAULT_CIRCLE_HOST_DEVICE_ID || clean == DEFAULT_CIRCLE_HOST_DEVICE_ID)) {
-            return false // Gate 1 Minor Ward and Circle Host are NEVER decommissioned!
+        val canonicalFleet = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getCanonicalRosterIds(context)
+        if (canonicalFleet.contains(cleanNorm) || canonicalFleet.contains(clean)) {
+            return false // Active canonical family & fleet members are NEVER decommissioned!
         }
         val decomSet = getDecommissionedAgentIds(context)
-        return decomSet.contains(clean) || decomSet.contains(cleanNorm) || decomSet.any { cleanNorm == it || clean == it }
+        return decomSet.any { pattern ->
+            if (pattern.isBlank()) false
+            else clean.equals(pattern, ignoreCase = true) ||
+                 cleanNorm.equals(pattern, ignoreCase = true) ||
+                 (pattern.length >= 4 && (clean.contains(pattern, ignoreCase = true) || cleanNorm.contains(pattern, ignoreCase = true)))
+        }
     }
 
     // ─── DYNAMIC FLEET HARDWARE SILICON ROSTER MAPPING ──────────────────────────────
@@ -2054,5 +2145,77 @@ object RegistryManager {
             com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
                 .setDynamicConfig("fleet_hardware_map", raw, "Dynamic Hardware to Agent ID Fleet Mapping")
         } catch (_: Exception) {}
+    }
+
+    // ─── DYNAMIC MULTI-BRAND OEM & CROSS-PLATFORM SETTINGS (SSOT) ────────────────
+    @JvmStatic fun getCustomOemIntents(context: Context): String =
+        getString(context, KEY_OEM_WHITELIST_CUSTOM_INTENTS, DEFAULT_OEM_WHITELIST_CUSTOM_INTENTS)
+
+    @JvmStatic fun setCustomOemIntents(context: Context, intents: String) {
+        putString(context, KEY_OEM_WHITELIST_CUSTOM_INTENTS, intents)
+        try {
+            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
+                .setDynamicConfig("oem_whitelist_custom_intents", intents, "Custom OEM Whitelist Intents")
+        } catch (_: Exception) {}
+    }
+
+    @JvmStatic fun isOemActiveVerificationEnabled(context: Context): Boolean =
+        getBoolean(context, KEY_OEM_ACTIVE_VERIFICATION_ENABLED, DEFAULT_OEM_ACTIVE_VERIFICATION_ENABLED)
+
+    @JvmStatic fun setOemActiveVerificationEnabled(context: Context, enabled: Boolean) {
+        putBoolean(context, KEY_OEM_ACTIVE_VERIFICATION_ENABLED, enabled)
+    }
+
+    @JvmStatic fun getSensorFailoverTimeoutMs(context: Context): Long =
+        getLong(context, KEY_SENSOR_FAILOVER_TIMEOUT_MS, DEFAULT_SENSOR_FAILOVER_TIMEOUT_MS)
+
+    @JvmStatic fun setSensorFailoverTimeoutMs(context: Context, timeoutMs: Long) {
+        putLong(context, KEY_SENSOR_FAILOVER_TIMEOUT_MS, timeoutMs)
+    }
+
+    @JvmStatic fun isCrossPlatformIosSyncEnabled(context: Context): Boolean =
+        getBoolean(context, KEY_CROSS_PLATFORM_IOS_SYNC_ENABLED, DEFAULT_CROSS_PLATFORM_IOS_SYNC_ENABLED)
+
+    @JvmStatic fun setCrossPlatformIosSyncEnabled(context: Context, enabled: Boolean) {
+        putBoolean(context, KEY_CROSS_PLATFORM_IOS_SYNC_ENABLED, enabled)
+    }
+
+    // =========================================================================
+    // 🛡️ DYNAMIC ROLE KEYWORDS & SHARING PREFERENCES (Zero-Hardcode SSOT)
+    // =========================================================================
+
+    @JvmStatic fun getGuardianRoleKeywords(context: Context): String =
+        getString(context, KEY_GUARDIAN_ROLE_KEYWORDS, DEFAULT_GUARDIAN_ROLE_KEYWORDS)
+
+    @JvmStatic fun setGuardianRoleKeywords(context: Context, keywords: String) {
+        putString(context, KEY_GUARDIAN_ROLE_KEYWORDS, keywords.trim())
+    }
+
+    @JvmStatic fun getChildRoleKeywords(context: Context): String =
+        getString(context, KEY_CHILD_ROLE_KEYWORDS, DEFAULT_CHILD_ROLE_KEYWORDS)
+
+    @JvmStatic fun setChildRoleKeywords(context: Context, keywords: String) {
+        putString(context, KEY_CHILD_ROLE_KEYWORDS, keywords.trim())
+    }
+
+    @JvmStatic fun getDefaultSharingGps(context: Context): Boolean =
+        getBoolean(context, KEY_DEFAULT_SHARING_GPS, DEFAULT_SHARING_GPS)
+
+    @JvmStatic fun setDefaultSharingGps(context: Context, enabled: Boolean) {
+        putBoolean(context, KEY_DEFAULT_SHARING_GPS, enabled)
+    }
+
+    @JvmStatic fun getDefaultSharingSos(context: Context): Boolean =
+        getBoolean(context, KEY_DEFAULT_SHARING_SOS, DEFAULT_SHARING_SOS)
+
+    @JvmStatic fun setDefaultSharingSos(context: Context, enabled: Boolean) {
+        putBoolean(context, KEY_DEFAULT_SHARING_SOS, enabled)
+    }
+
+    @JvmStatic fun isUnlinkGuardianPinRequired(context: Context): Boolean =
+        getBoolean(context, KEY_UNLINK_GUARDIAN_PIN_REQUIRED, DEFAULT_UNLINK_GUARDIAN_PIN_REQUIRED)
+
+    @JvmStatic fun setUnlinkGuardianPinRequired(context: Context, required: Boolean) {
+        putBoolean(context, KEY_UNLINK_GUARDIAN_PIN_REQUIRED, required)
     }
 }

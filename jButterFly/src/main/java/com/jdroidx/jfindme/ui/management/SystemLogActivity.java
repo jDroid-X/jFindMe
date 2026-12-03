@@ -37,6 +37,14 @@ import java.io.File;
  *
  * NAVIGATION: Accessible from SettingsActivity → "Audit Logs" menu item.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "SystemLogActivity"
+ * [Dependencies]       : Intent, Typeface, Uri
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class SystemLogActivity extends BaseActivityJava {
 
     private static final String TAG = "SystemLogActivity";
@@ -253,6 +261,19 @@ public class SystemLogActivity extends BaseActivityJava {
             pill.setTextColor(getTextColor());
             pill.setTypeface(null, Typeface.NORMAL);
         }
+    }
+
+    @Override
+    protected void onSaveCurrentState(Bundle outState) {
+        if (outState == null) return;
+        outState.putString("SAVED_LOG_FILTER", currentFilter);
+    }
+
+    @Override
+    protected void onUiRebuilt(Bundle savedState) {
+        if (savedState == null) return;
+        currentFilter = savedState.getString("SAVED_LOG_FILTER", "ALL");
+        applyFilter();
     }
 
     @Override

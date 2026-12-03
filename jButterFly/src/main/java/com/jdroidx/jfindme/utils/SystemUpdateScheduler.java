@@ -14,6 +14,14 @@ import java.util.concurrent.TimeUnit;
  * Utility to manage the scheduling of silent system updates and maintenance window.
  * Default maintenance schedule: 02:39 AM daily with 10-15 minute execution limit.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "SystemUpdateScheduler"
+ * [Dependencies]       : Context, SharedPreferences, Constraints
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class SystemUpdateScheduler {
 
     public static final int MAINTENANCE_HOUR = 2;

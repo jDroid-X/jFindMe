@@ -17,6 +17,14 @@ import kotlin.math.*
  * 4. Micro-Step Geodesic Interpolation (60 FPS smooth marker road transitions).
  * 5. Dynamic Parameter Loading via RegistryManager (User-configurable via Settings).
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "RoadSmoothingEngine"
+ * [Dependencies]       : Context, LatLng, SphericalUtil
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object RoadSmoothingEngine {
 
     private const val TAG = "RoadSmoothingEngine"

@@ -24,6 +24,14 @@ import java.util.Map;
  * ≡ƒææ GLOBAL UI ARCHITECT: Waterfall MVVM Implementation (L6)
  * Diagnostics & Management Hub for the Enterprise UI Matrix.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "UiConfigActivity"
+ * [Dependencies]       : Color, Typeface, Gravity
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class UiConfigActivity extends BaseActivityJava {
 
     private UiConfigViewModel viewModel;
@@ -100,19 +108,11 @@ public class UiConfigActivity extends BaseActivityJava {
         // --- LAYER 0.2: UNIFIED PADDING MATRIX (LIVE DIAGNOSTICS) ---
         renderUnifiedPaddingMatrix();
 
-        // ≡ƒÜÇ QA Fix: Dynamic Diagnostic Routing (Shadow Depth vs. Forensic Edge)
-        boolean bordersEnabled = prefs.getBoolean("borders_enabled", true);
-        if (!bordersEnabled) {
-            // --- LAYER 0.3: SHADOW ELEVATION MATRIX (DEPTH STATS) ---
-            renderShadowMatrixMonitor();
-        
-        // --- LAYER 0.3.5: SHADOW VISIBILITY LAB & SHADOW DECK MATTRESS (QA DEPTH) ---
+        // --- LAYER 0.3 & 0.4: SHADOW ELEVATION MATRIX & DEPTH LAB (Always visible; reflects active border/shadow state) ---
+        renderShadowMatrixMonitor();
         renderShadowVisibilityLab();
         renderShadowDeckMattress();
-
-            // --- LAYER 0.4: ARCHITECTURAL SCALING AWARENESS (RULES) ---
-            renderScalingAwarenessMonitor();
-        }
+        renderScalingAwarenessMonitor();
         
         // --- LAYER 0.5: HEADER ARCHITECTURE (PANEL HEIGHT) ---
         renderHeaderArchitectureMonitor();
@@ -652,14 +652,14 @@ public class UiConfigActivity extends BaseActivityJava {
 
             TextView valTxt = new TextView(this);
             valTxt.setText(values[i] + "px");
-            valTxt.setTextColor(isActive ? Color.WHITE : getGradientStart());
+            valTxt.setTextColor(isActive ? getGradientOverlayText() : getGradientStart());
             valTxt.setTextSize(18f);
             valTxt.setTypeface(null, Typeface.BOLD);
             tile.addView(valTxt);
 
             TextView nameTxt = new TextView(this);
             nameTxt.setText(names[i]);
-            nameTxt.setTextColor(isActive ? Color.WHITE : getTextColor());
+            nameTxt.setTextColor(isActive ? getGradientOverlayText() : getTextColor());
             nameTxt.setTextSize(10f);
             nameTxt.setAlpha(isActive ? 1.0f : 0.7f);
             nameTxt.setPadding(0, 10, 0, 0);
@@ -789,68 +789,164 @@ public class UiConfigActivity extends BaseActivityJava {
         label.setPadding(0, 0, 0, 16);
         container.addView(label);
 
-        // --- 🌓 SYSTEM THEME DEFAULT TOGGLE SWITCH & TICK BOX ---
-        boolean isSystemThemeActive = (currentThemeId == 8);
+        // --- 🌓 MUTUALLY EXCLUSIVE THEME MODE SELECTOR (SYSTEM DEFAULT VS GLOBAL AESTHETIC) ---
+        com.jdroidx.jfindme.ui.base.ThemeManager.syncOsDynamicPalette(this);
+        boolean isSystemThemeActive = prefs.getBoolean("pref_system_default_theme", false);
+        int selectedBaseTheme = com.jdroidx.jfindme.ui.base.ThemeManager.getSelectedBaseThemeId(this);
+        int nightMode = getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        boolean isOsDark = (nightMode == android.content.res.Configuration.UI_MODE_NIGHT_YES);
+        String currentDetected = isOsDark ? "Dark Mode" : "Light Mode";
+
+        int osPreviewThemeId = isOsDark ? com.jdroidx.jfindme.ui.base.ThemeManager.THEME_OS_DARK : com.jdroidx.jfindme.ui.base.ThemeManager.THEME_OS_LIGHT;
+        int osStartColor = com.jdroidx.jfindme.ui.base.ThemeManager.getGradientStart(osPreviewThemeId);
+        int osEndColor = com.jdroidx.jfindme.ui.base.ThemeManager.getGradientEnd(osPreviewThemeId);
+        String osComboHex = com.jdroidx.jfindme.ui.base.ThemeManager.formatColorHex(osStartColor)
+                + " → " + com.jdroidx.jfindme.ui.base.ThemeManager.formatColorHex(osEndColor);
+
+        int gaStartColor = com.jdroidx.jfindme.ui.base.ThemeManager.getGradientStart(selectedBaseTheme);
+        int gaEndColor = com.jdroidx.jfindme.ui.base.ThemeManager.getGradientEnd(selectedBaseTheme);
+        String gaName = com.jdroidx.jfindme.ui.base.ThemeManager.THEME_NAMES[selectedBaseTheme];
+        if (selectedBaseTheme == com.jdroidx.jfindme.ui.base.ThemeManager.THEME_SILVER_SLATE) {
+            gaName = gaName + " (Default)";
+        }
+
+        int stPad = Math.max(scale(3), 12);
+        int swSz = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+
+        // OPTION 1: System Default (ON => Global Aesthetic OFF -> Android OS Color Schema + Light/Dark)
         LinearLayout systemThemeCard = new LinearLayout(this);
         systemThemeCard.setOrientation(LinearLayout.HORIZONTAL);
         systemThemeCard.setGravity(Gravity.CENTER_VERTICAL);
-        int stPad = Math.max(scale(3), 12);
         systemThemeCard.setPadding(stPad, stPad, stPad, stPad);
-        
+
         android.graphics.drawable.GradientDrawable stBg = new android.graphics.drawable.GradientDrawable();
-        stBg.setColor(isSystemThemeActive ? Color.argb(40, Color.red(getGradientStart()), Color.green(getGradientStart()), Color.blue(getGradientStart())) : Color.argb(20, 128, 128, 128));
+        stBg.setColor(isSystemThemeActive ? Color.argb(40, Color.red(osStartColor), Color.green(osStartColor), Color.blue(osStartColor)) : Color.argb(20, 128, 128, 128));
         stBg.setCornerRadius(16f);
-        stBg.setStroke(isSystemThemeActive ? 3 : 1, isSystemThemeActive ? getGradientStart() : Color.argb(60, 128, 128, 128));
+        stBg.setStroke(isSystemThemeActive ? 3 : 1, isSystemThemeActive ? osStartColor : Color.argb(60, 128, 128, 128));
         systemThemeCard.setBackground(stBg);
-        
-        android.widget.CheckBox cbSystemTheme = new android.widget.CheckBox(this);
-        cbSystemTheme.setChecked(isSystemThemeActive);
+
+        android.widget.RadioButton rbSystemTheme = new android.widget.RadioButton(this);
+        rbSystemTheme.setChecked(isSystemThemeActive);
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
-            cbSystemTheme.setButtonTintList(android.content.res.ColorStateList.valueOf(getGradientStart()));
+            rbSystemTheme.setButtonTintList(android.content.res.ColorStateList.valueOf(isSystemThemeActive ? osStartColor : getGradientStart()));
         }
-        systemThemeCard.addView(cbSystemTheme);
+        systemThemeCard.addView(rbSystemTheme);
 
         LinearLayout textLayout = new LinearLayout(this);
         textLayout.setOrientation(LinearLayout.VERTICAL);
-        textLayout.setPadding(12, 0, 0, 0);
-        
+        textLayout.setPadding(12, 0, 8, 0);
+
         TextView tvSystemTitle = new TextView(this);
-        tvSystemTitle.setText("System Default Theme (Auto OS Light / Dark)");
+        tvSystemTitle.setText("System Default (Android OS Theme)");
         tvSystemTitle.setTextColor(getTextColor());
         tvSystemTitle.setTextSize(12f);
         tvSystemTitle.setTypeface(null, Typeface.BOLD);
         textLayout.addView(tvSystemTitle);
 
         TextView tvSystemSub = new TextView(this);
-        int nightMode = getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
-        String currentDetected = (nightMode == android.content.res.Configuration.UI_MODE_NIGHT_YES) ? "Dark Mode Active" : "Light Mode Active";
-        tvSystemSub.setText(isSystemThemeActive ? "Active: Automatically matching OS theme (" + currentDetected + ")" : "Disabled: Manual Palette Selected");
+        tvSystemSub.setText(isSystemThemeActive
+                ? "ON (Global Aesthetic OFF) • " + currentDetected + " • OS Combo (" + osComboHex + ")"
+                : "Resets to Android OS Light/Dark + OS Combo (" + osComboHex + ")");
         tvSystemSub.setTextColor(getSecondaryTextColor());
         tvSystemSub.setTextSize(10f);
         textLayout.addView(tvSystemSub);
 
         systemThemeCard.addView(textLayout, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
-        View.OnClickListener toggleSystemTheme = v -> {
-            boolean nextState = !cbSystemTheme.isChecked();
-            cbSystemTheme.setChecked(nextState);
-            prefs.edit().putBoolean("pref_system_default_theme", nextState).apply();
-            String msg = nextState ? "APPLYING OS SYSTEM DEFAULT THEME..." : "DISABLING SYSTEM DEFAULT THEME...";
-            AngelLoad.engage(this, msg, () -> {
-                safeRecreate();
-            });
-        };
-        systemThemeCard.setOnClickListener(toggleSystemTheme);
-        cbSystemTheme.setOnClickListener(toggleSystemTheme);
+        View osSwatch = new View(this);
+        android.graphics.drawable.GradientDrawable osGd = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                new int[]{osStartColor, osEndColor});
+        osGd.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        if (isSystemThemeActive) osGd.setStroke(4, getTextColor());
+        osSwatch.setBackground(osGd);
+        systemThemeCard.addView(osSwatch, new LinearLayout.LayoutParams(swSz, swSz));
 
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        stLp.setMargins(0, 0, 0, 20);
+        stLp.setMargins(0, 0, 0, 12);
         container.addView(systemThemeCard, stLp);
+
+        // OPTION 2: Global Aesthetic (ON => System Default OFF, defaults to Silver Slate + OS Light/Dark shade)
+        LinearLayout aestheticSyncCard = new LinearLayout(this);
+        aestheticSyncCard.setOrientation(LinearLayout.HORIZONTAL);
+        aestheticSyncCard.setGravity(Gravity.CENTER_VERTICAL);
+        aestheticSyncCard.setPadding(stPad, stPad, stPad, stPad);
+
+        android.graphics.drawable.GradientDrawable asBg = new android.graphics.drawable.GradientDrawable();
+        asBg.setColor(!isSystemThemeActive
+                ? Color.argb(40, Color.red(gaStartColor), Color.green(gaStartColor), Color.blue(gaStartColor))
+                : Color.argb(20, 128, 128, 128));
+        asBg.setCornerRadius(16f);
+        asBg.setStroke(!isSystemThemeActive ? 3 : 1,
+                !isSystemThemeActive ? gaStartColor : Color.argb(60, 128, 128, 128));
+        aestheticSyncCard.setBackground(asBg);
+
+        android.widget.RadioButton rbGlobalAesthetic = new android.widget.RadioButton(this);
+        rbGlobalAesthetic.setChecked(!isSystemThemeActive);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
+            rbGlobalAesthetic.setButtonTintList(android.content.res.ColorStateList.valueOf(!isSystemThemeActive ? gaStartColor : getGradientStart()));
+        }
+        aestheticSyncCard.addView(rbGlobalAesthetic);
+
+        LinearLayout asTextLayout = new LinearLayout(this);
+        asTextLayout.setOrientation(LinearLayout.VERTICAL);
+        asTextLayout.setPadding(12, 0, 8, 0);
+
+        TextView tvAsTitle = new TextView(this);
+        tvAsTitle.setText("Global Aesthetic (Default: Silver Slate)");
+        tvAsTitle.setTextColor(getTextColor());
+        tvAsTitle.setTextSize(12f);
+        tvAsTitle.setTypeface(null, Typeface.BOLD);
+        asTextLayout.addView(tvAsTitle);
+
+        TextView tvAsSub = new TextView(this);
+        tvAsSub.setText(!isSystemThemeActive
+                ? "ON (System Default OFF) • " + gaName + " • Following Android " + currentDetected
+                : "Selects Silver Slate Default • Shading follows Android " + currentDetected);
+        tvAsSub.setTextColor(getSecondaryTextColor());
+        tvAsSub.setTextSize(10f);
+        asTextLayout.addView(tvAsSub);
+
+        aestheticSyncCard.addView(asTextLayout, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+
+        View gaSwatch = new View(this);
+        android.graphics.drawable.GradientDrawable gaGd = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                new int[]{gaStartColor, gaEndColor});
+        gaGd.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        if (!isSystemThemeActive) gaGd.setStroke(4, getTextColor());
+        gaSwatch.setBackground(gaGd);
+        aestheticSyncCard.addView(gaSwatch, new LinearLayout.LayoutParams(swSz, swSz));
+
+        View.OnClickListener selectSystemDefault = v -> {
+            if (isSystemThemeActive) return;
+            rbSystemTheme.setChecked(true);
+            rbGlobalAesthetic.setChecked(false);
+            com.jdroidx.jfindme.ui.base.ThemeManager.setSystemDefaultMode(this);
+            AngelLoad.engage(this, "RESETTING TO ANDROID OS DEFAULT THEME...", this::safeRecreate);
+        };
+        systemThemeCard.setOnClickListener(selectSystemDefault);
+        rbSystemTheme.setOnClickListener(selectSystemDefault);
+
+        View.OnClickListener selectGlobalAesthetic = v -> {
+            if (!isSystemThemeActive && selectedBaseTheme == com.jdroidx.jfindme.ui.base.ThemeManager.THEME_SILVER_SLATE) return;
+            rbGlobalAesthetic.setChecked(true);
+            rbSystemTheme.setChecked(false);
+            com.jdroidx.jfindme.ui.base.ThemeManager.setGlobalAestheticMode(this, true);
+            AngelLoad.engage(this, "APPLYING SILVER SLATE GLOBAL AESTHETIC...", this::safeRecreate);
+        };
+        aestheticSyncCard.setOnClickListener(selectGlobalAesthetic);
+        rbGlobalAesthetic.setOnClickListener(selectGlobalAesthetic);
+
+        LinearLayout.LayoutParams asLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        asLp.setMargins(0, 0, 0, 20);
+        container.addView(aestheticSyncCard, asLp);
 
         // --- THEME SYNC MATRIX (WRAPPING GRID) ---
         android.widget.GridLayout themeGrid = new android.widget.GridLayout(this);
         themeGrid.setColumnCount(4);
         themeGrid.setPadding(0, 4, 0, 16);
+        themeGrid.setAlpha(isSystemThemeActive ? 0.55f : 1.0f);
 
         String[] themeNames = com.jdroidx.jfindme.ui.base.ThemeManager.THEME_NAMES;
         int tSize = UiArchitect.getResponsiveIconSize(this, "ICON_SMALL");
@@ -876,8 +972,8 @@ public class UiConfigActivity extends BaseActivityJava {
             gd.setColors(new int[]{s, e});
             gd.setOrientation(android.graphics.drawable.GradientDrawable.Orientation.TL_BR);
             
-            if (currentThemeId == i && !isSystemThemeActive) {
-                gd.setStroke(8, getGradientStart()); // Highlight Selected Theme
+            if (selectedBaseTheme == i && !isSystemThemeActive) {
+                gd.setStroke(8, getGradientStart()); // Highlight Selected Global Aesthetic Family
             }
             circle.setBackground(gd);
             LinearLayout.LayoutParams circleLp = new LinearLayout.LayoutParams(tSize, tSize);
@@ -896,7 +992,6 @@ public class UiConfigActivity extends BaseActivityJava {
             themeItem.setOnClickListener(v -> {
                 String msg = "APPLYING [" + themeNames[themeIndex].toUpperCase() + "] AESTHETIC...";
                 AngelLoad.engage(this, msg, () -> {
-                    prefs.edit().putBoolean("pref_system_default_theme", false).apply();
                     viewModel.updateTheme(themeIndex);
                     // 🚀 QA Fix: Stay on Screen! Instant repaint of the current hub.
                     safeRecreate();
@@ -1231,7 +1326,6 @@ public class UiConfigActivity extends BaseActivityJava {
         LinearLayout scrollWrapper = new LinearLayout(this);
         scrollWrapper.setOrientation(LinearLayout.VERTICAL);
         UiArchitect.applyCard(this, scrollWrapper, "CARD_STANDARD");
-        UiArchitect.applyCard(this, scrollWrapper, "CARD_STANDARD");
 
         boolean first = true;
         for (String key : registry.keySet()) {
@@ -1298,13 +1392,13 @@ public class UiConfigActivity extends BaseActivityJava {
         container.addView(tableHeader);
 
         String[][] tiers = {
-            {"TEXT_HEADER", "22.0f", "Header", "Bold, Hero Zones"},
-            {"TEXT_TITLE",  "18.0f", "Header", "Semi-Bold, Section"},
-            {"TEXT_BODY",   "12.0f / 16.0f", "Body", "Standard Dossier"},
-            {"TEXT_SUB",    "12.0f / 13.0f", "Body", "Metadata, History"},
-            {"TEXT_MINI",   "11.5f", "Body", "Telemetry labels"},
-            {"TEXT_LABEL",  "11.0f", "Body", "All-Caps Bold"},
-            {"BUTTON_TEXT", "12.0f", "Body", "Opt. Grid CTAs"}
+            {"TEXT_HEADER", "17.5f", "Header", "Bold, Hero Zones"},
+            {"TEXT_TITLE",  "15.0f", "Header", "Bold, Section Titles"},
+            {"TEXT_BODY",   "13.5f", "Body",   "Standard Dossier"},
+            {"TEXT_SUB",    "11.5f", "Body",   "Metadata, History"},
+            {"TEXT_MINI",   "10.0f", "Body",   "Telemetry labels"},
+            {"TEXT_LABEL",  "12.0f", "Header", "All-Caps Bold"},
+            {"BUTTON_TEXT", "13.0f", "Header", "Opt. Grid CTAs"}
         };
 
         for (int i = 0; i < tiers.length; i++) {

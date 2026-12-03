@@ -9,9 +9,10 @@
         <item name="colorSecondary">@color/teal_200</item>
         <item name="colorSecondaryVariant">@color/teal_700</item>
         <item name="colorOnSecondary">@color/black</item>
-        <!-- Status bar and background. -->
-        <item name="android:statusBarColor">#080C14</item>
-        <item name="android:windowBackground">#080C14</item>
+        <!-- Status bar and daylight ceramic background (eliminates dark boot flash on Light themes). -->
+        <item name="android:statusBarColor">#FDF6F4</item>
+        <item name="android:windowBackground">#FDF6F4</item>
+        <item name="android:windowLightStatusBar" tools:targetApi="m">true</item>
         <item name="android:windowDisablePreview">true</item>
         <!-- 🚀 Universal OEM Shield: Block arbitrary vendor Force Dark distortion across Android 10+ (API 29+) -->
         <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>

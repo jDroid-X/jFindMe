@@ -10,6 +10,14 @@ import java.io.File
 /**
  * 🎨 Avatar & Cropping Domain Controllers (Screen 04, 08)
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "ActivityDomainFacades"
+ * [Dependencies]       : Context, *, View
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object VectorAvatarRenderEngine {
     fun render(canvas: Canvas, avatarId: Int, colorHex: String) {}
 }

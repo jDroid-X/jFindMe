@@ -14,6 +14,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
  * GeofenceHelper: Orchestrates Google Geofencing API registrations.
  * Level 4: Spatial Interaction Engine.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "GeofenceHelper"
+ * [Dependencies]       : PendingIntent, Context, Intent
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 class GeofenceHelper(private val context: Context) {
     private val TAG = "GeofenceHelper"
     private val geofencingClient = LocationServices.getGeofencingClient(context)

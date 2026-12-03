@@ -26,6 +26,14 @@ import com.jdroidx.jfindme.utils.SystemLogger;
  * DO NOT add any logic back to this file.
  * ============================================================
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "GroupActivity"
+ * [Dependencies]       : Intent, Bundle, View
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class GroupActivity extends BaseActivityJava {
 
     private static final String TAG = "GroupActivity[REDIRECT]";

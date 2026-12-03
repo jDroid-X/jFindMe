@@ -13,6 +13,12 @@ import com.jdroidx.jfindme.data.model.UserLocation
 import com.jdroidx.jfindme.utils.SystemLogger
 
 /**
+ * ============================================================================
+ * [Variables]          : avatarCache, markers, googleMap, context
+ * [Constants]          : None
+ * [Dependencies]       : GoogleMap, LatLng, Marker, UserLocation
+ * [Integration Points] : MapActivity, MultiMarkerEngine, LocationRepository
+ * ============================================================================
  * MapEngine handles Google Maps rendering, marker clustering, and avatar interpolation.
  * Performance Constraint: ≤50 visible markers, animated movement ≤1 second.
  */

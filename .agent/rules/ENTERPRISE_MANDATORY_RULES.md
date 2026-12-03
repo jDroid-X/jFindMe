@@ -485,7 +485,7 @@
   - Primary Agents: `03 Enterprise Architect` (Squad 2 Lead), `18 UI/UX Pro Max` (Squad 1 Lead), `04 Database Architect` (Squad 3 Lead), `10 QA Lead` (Squad 4 Lead).
 - **Non-Applicable Conditions:**
   - Pure non-code markdown documentation, static text files, and standalone viewer-only HTML files.
-- **Evidence / Verification:** Unified 5-Point Pre-Change Declaration logged in turn output; zero raw platform SDK calls in View layer; verified single-entry Controller; call-by-reference refactoring proof (`[[PROOF]]`).
+- **Evidence / Verification:** Unified 7-Point Pre-Change Declaration logged in turn output; zero raw platform SDK calls in View layer; verified single-entry Controller; call-by-reference refactoring proof (`[[PROOF]]`).
 
 ---
 

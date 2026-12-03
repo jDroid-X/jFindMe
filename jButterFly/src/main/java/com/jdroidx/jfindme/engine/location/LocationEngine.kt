@@ -15,6 +15,12 @@ import com.jdroidx.jfindme.utils.RegistryManager
 import com.jdroidx.jfindme.utils.SystemLogger
 
 /**
+ * ============================================================================
+ * [Variables]          : fusedLocationProviderClient, trackingPriority, updateInterval
+ * [Constants]          : TAG = "LocationEngine", ACTION_REQUEST_PRECISE_DRIVING
+ * [Dependencies]       : FusedLocationProviderClient, LocationServices, RegistryManager
+ * [Integration Points] : MapActivity, TrackingService, LocationReceiver
+ * ============================================================================
  * LocationEngine - Adaptive GPS tracking with Dual Foreground Callback + OS PendingIntent Sentinel.
  */
 class LocationEngine(private val context: Context, private val onLocationChanged: (Location) -> Unit) {
@@ -25,8 +31,21 @@ class LocationEngine(private val context: Context, private val onLocationChanged
         LocationServices.getFusedLocationProviderClient(context)
     }
 
-    private var trackingPriority = PRIORITY_HIGH_ACCURACY
+    private var trackingPriority = Priority.PRIORITY_BALANCED_POWER_ACCURACY
     private var updateInterval = 60000L
+
+    companion object {
+        const val ACTION_REQUEST_PRECISE_DRIVING = "com.jdroidx.jfindme.ACTION_REQUEST_PRECISE_DRIVING"
+    }
+
+    private fun resolveEffectivePriority(desired: Int): Int {
+        return if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasPreciseLocationPermission(context)) {
+            desired
+        } else {
+            if (desired == Priority.PRIORITY_LOW_POWER) Priority.PRIORITY_LOW_POWER
+            else Priority.PRIORITY_BALANCED_POWER_ACCURACY
+        }
+    }
 
     private val HEARTBEAT_INTERVAL_MS = EngineRegistry.getHeartbeatInterval(EngineRegistry.ENGINE_LOCATION)
 
@@ -42,6 +61,26 @@ class LocationEngine(private val context: Context, private val onLocationChanged
         PendingIntent.getBroadcast(context, 1001, intent, flags)
     }
 
+    private var isTrackingStarted = false
+    private var nativeLocationManager: android.location.LocationManager? = null
+    private var nativeLocationListener: android.location.LocationListener? = null
+
+    private val locationCallback = object : LocationCallback() {
+        override fun onLocationResult(locationResult: LocationResult) {
+            val loc = locationResult.lastLocation ?: locationResult.locations.lastOrNull()
+            loc?.let {
+                // Backup driving detector: if speed >= 5.5 m/s (~20 km/h) and precise GPS is missing, notify UI
+                if (it.hasSpeed() && it.speed >= 5.5f &&
+                    !com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasPreciseLocationPermission(context)) {
+                    try {
+                        context.sendBroadcast(Intent(ACTION_REQUEST_PRECISE_DRIVING).setPackage(context.packageName))
+                    } catch (_: Exception) {}
+                }
+                onLocationChanged(it)
+            }
+        }
+    }
+
     init {
         updateInterval = RegistryManager.getTrackingInterval(context)
 
@@ -49,7 +88,10 @@ class LocationEngine(private val context: Context, private val onLocationChanged
             when (mode) {
                 EngineRegistry.EngineMode.ACTIVE -> {
                     updateInterval = RegistryManager.getTrackingInterval(context)
-                    trackingPriority = PRIORITY_HIGH_ACCURACY
+                    // 🛡️ FORENSIC FIX: Default to BALANCED_POWER_ACCURACY to prevent Android system from repeatedly
+                    // displaying the "Searching for GPS" pulsing notification in the status bar.
+                    // Precise GPS (PRIORITY_HIGH_ACCURACY) is engaged only during explicit navigation/driving requests.
+                    trackingPriority = Priority.PRIORITY_BALANCED_POWER_ACCURACY
                     updateTrackingParams()
                     SystemLogger.d(TAG, "Mode -> ACTIVE  (interval: " + updateInterval + "ms)")
                 }
@@ -77,9 +119,9 @@ class LocationEngine(private val context: Context, private val onLocationChanged
             when (mode) {
                 TelemetryMode.FOREGROUND_HIGH_GPS -> {
                     updateInterval = RegistryManager.getTrackingInterval(context)
-                    trackingPriority = PRIORITY_HIGH_ACCURACY
+                    trackingPriority = resolveEffectivePriority(PRIORITY_HIGH_ACCURACY)
                     updateTrackingParams()
-                    SystemLogger.i(TAG, "Lifecycle -> Foreground High GPS ($updateInterval ms)")
+                    SystemLogger.i(TAG, "Lifecycle -> Foreground High GPS ($updateInterval ms, priority=$trackingPriority)")
                 }
                 TelemetryMode.FOREGROUND_BALANCED_GPS -> {
                     updateInterval = maxOf(30000L, RegistryManager.getTrackingInterval(context))
@@ -106,68 +148,82 @@ class LocationEngine(private val context: Context, private val onLocationChanged
 
     private fun buildLocationRequest(): LocationRequest {
         val configuredDisplacement = RegistryManager.getMinDisplacementMeters(context)
-        val isHeartbeat = trackingPriority == Priority.PRIORITY_BALANCED_POWER_ACCURACY
-        // 🔋 In heartbeat/background mode, enforce at least 25m displacement to avoid waking CPU while device is stationary
-        val minDisplacement = if (isHeartbeat) maxOf(25.0f, configuredDisplacement) else configuredDisplacement
-        val waitAccurate = if (isHeartbeat) false else RegistryManager.isStrictAccuracyWait(context)
+        val effectivePriority = resolveEffectivePriority(trackingPriority)
+        val isLowPrecision = effectivePriority != PRIORITY_HIGH_ACCURACY
+        // 🔋 In low-precision/balanced mode, enforce at least 25m displacement to conserve battery
+        val minDisplacement = if (isLowPrecision) maxOf(25.0f, configuredDisplacement) else configuredDisplacement
+        val waitAccurate = if (isLowPrecision) false else RegistryManager.isStrictAccuracyWait(context)
 
-        return LocationRequest.Builder(trackingPriority, updateInterval).apply {
+        val maxDelay = if (isLowPrecision) {
+            updateInterval * 2
+        } else {
+            // 🔋 Hardware Sensor Hub FIFO Batching: buffer fixes up to 60s when moving to eliminate frequent CPU wakeups
+            if (updateInterval <= 15000L) 60000L else updateInterval
+        }
+
+        return LocationRequest.Builder(effectivePriority, updateInterval).apply {
             setMinUpdateIntervalMillis(maxOf(5000L, updateInterval / 2))
             setMinUpdateDistanceMeters(minDisplacement)
-            setMaxUpdateDelayMillis(if (isHeartbeat) updateInterval * 2 else updateInterval)
+            setMaxUpdateDelayMillis(maxDelay)
             setWaitForAccurateLocation(waitAccurate)
         }.build()
     }
-
-    private val locationCallback = object : LocationCallback() {
-        override fun onLocationResult(locationResult: LocationResult) {
-            val loc = locationResult.lastLocation ?: locationResult.locations.lastOrNull()
-            loc?.let {
-                onLocationChanged(it)
-            }
-        }
-    }
-
 
     private val motionListener: (ActivityRecognitionSentinel.MotionState) -> Unit = { motionState ->
         SystemLogger.i(TAG, "Hardware Activity Recognition update in LocationEngine: $motionState")
         if (!RegistryManager.isActivityRecognitionEnabled(context)) {
             val userChoice = RegistryManager.getTrackingInterval(context)
-            trackingPriority = PRIORITY_HIGH_ACCURACY
+            trackingPriority = resolveEffectivePriority(Priority.PRIORITY_BALANCED_POWER_ACCURACY)
             updateInterval = userChoice
             updateTrackingParams()
         } else {
             when (motionState) {
                 ActivityRecognitionSentinel.MotionState.STILL -> {
-                    // 🔋 ZERO GPS SATELLITE DRAIN: Device is stationary, enter balanced power heartbeat
+                    // 🔋 ZERO GPS SATELLITE DRAIN: Device is stationary, enter low-power heartbeat
                     val stillInterval = RegistryManager.getMotionStillIntervalMs(context)
-                    trackingPriority = Priority.PRIORITY_BALANCED_POWER_ACCURACY
+                    trackingPriority = Priority.PRIORITY_LOW_POWER
                     updateInterval = stillInterval
                     updateTrackingParams()
-                    SystemLogger.i(TAG, "🔋 STILL detected: GPS Chip sleeping, heartbeat mode enabled (${stillInterval / 1000}s / 25m).")
+                    SystemLogger.i(TAG, "🔋 STILL detected: Low-power heartbeat enabled (${stillInterval / 1000}s / 25m).")
                 }
                 ActivityRecognitionSentinel.MotionState.IN_VEHICLE -> {
-                    // 🚗 HIGH VELOCITY: Fast road tracking
-                    val vehicleInterval = RegistryManager.getMotionVehicleIntervalMs(context)
-                    trackingPriority = PRIORITY_HIGH_ACCURACY
-                    updateInterval = vehicleInterval
-                    updateTrackingParams()
-                    SystemLogger.i(TAG, "🚗 IN_VEHICLE detected: High-accuracy road tracking enabled (${vehicleInterval / 1000}s / 10m).")
+                    // [Variables] highFreqEnabled, stillInterval, vehicleInterval | [Constants] KEY_IN_VEHICLE_HIGH_FREQUENCY | [Dependencies] RegistryManager, ProfilePermissionsManager | [Integration Points] GisSpatialEngine, SettingsActivity
+                    val highFreqEnabled = RegistryManager.isInVehicleHighFrequencyEnabled(context)
+                    if (!highFreqEnabled) {
+                        // 🔋 BATTERY OPTIMIZED (DEFAULT): Follows 300s resting cadence, low-power balanced accuracy
+                        val stillInterval = RegistryManager.getMotionStillIntervalMs(context)
+                        trackingPriority = Priority.PRIORITY_BALANCED_POWER_ACCURACY
+                        updateInterval = stillInterval
+                        updateTrackingParams()
+                        SystemLogger.i(TAG, "🚗 IN_VEHICLE detected (Battery-Optimized Mode Default): High-frequency driving tracking is OFF. Following relaxed cadence (${stillInterval / 1000}s).")
+                    } else {
+                        // 🚗 DRIVING MODE: Request Precise GPS ONLY if driving and not yet granted
+                        if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasPreciseLocationPermission(context)) {
+                            try {
+                                context.sendBroadcast(Intent(ACTION_REQUEST_PRECISE_DRIVING).setPackage(context.packageName))
+                            } catch (_: Exception) {}
+                        }
+                        val vehicleInterval = RegistryManager.getMotionVehicleIntervalMs(context)
+                        trackingPriority = resolveEffectivePriority(PRIORITY_HIGH_ACCURACY)
+                        updateInterval = vehicleInterval
+                        updateTrackingParams()
+                        SystemLogger.i(TAG, "🚗 IN_VEHICLE detected (High-Frequency Opt-In Active): Driving road tracking enabled (${vehicleInterval / 1000}s / priority=$trackingPriority).")
+                    }
                 }
                 ActivityRecognitionSentinel.MotionState.WALKING,
                 ActivityRecognitionSentinel.MotionState.RUNNING,
                 ActivityRecognitionSentinel.MotionState.ON_BICYCLE -> {
-                    // 🚶 PEDESTRIAN MOTION: Moderate tracking
+                    // 🚶 PEDESTRIAN MOTION: Low-precision balanced tracking works cleanly
                     val walkingInterval = RegistryManager.getMotionWalkingIntervalMs(context)
-                    trackingPriority = PRIORITY_HIGH_ACCURACY
+                    trackingPriority = Priority.PRIORITY_BALANCED_POWER_ACCURACY
                     updateInterval = walkingInterval
                     updateTrackingParams()
-                    SystemLogger.i(TAG, "🚶 MOTION detected ($motionState): High-accuracy pedestrian tracking enabled (${walkingInterval / 1000}s / 15m).")
+                    SystemLogger.i(TAG, "🚶 MOTION detected ($motionState): Low-precision balanced tracking enabled (${walkingInterval / 1000}s).")
                 }
                 ActivityRecognitionSentinel.MotionState.UNKNOWN -> {
-                    // Default fallback to configured user preference
+                    // Default fallback uses low-precision balanced accuracy
                     val userChoice = RegistryManager.getTrackingInterval(context)
-                    trackingPriority = PRIORITY_HIGH_ACCURACY
+                    trackingPriority = Priority.PRIORITY_BALANCED_POWER_ACCURACY
                     updateInterval = userChoice
                     updateTrackingParams()
                 }
@@ -179,22 +235,35 @@ class LocationEngine(private val context: Context, private val onLocationChanged
 
     @SuppressLint("MissingPermission")
     fun startTracking() {
-        if (trackingThread == null) {
-            trackingThread = android.os.HandlerThread("JFindMeGpsHardwareThread")
-            trackingThread?.start()
-        }
-        fusedLocationProviderClient.requestLocationUpdates(
-            buildLocationRequest(),
-            locationCallback,
-            trackingThread?.looper ?: Looper.getMainLooper()
-        )
-        try {
-            fusedLocationProviderClient.requestLocationUpdates(
-                buildLocationRequest(),
-                pendingIntent
-            )
-        } catch (e: Exception) {
-            SystemLogger.w(TAG, "PendingIntent GPS registration fallback: " + e.message)
+        isTrackingStarted = true
+        val hasGms = TacticalSensorEngine.checkGmsAvailability(context)
+
+        if (hasGms) {
+            if (trackingThread == null) {
+                trackingThread = android.os.HandlerThread("JFindMeGpsHardwareThread")
+                trackingThread?.start()
+            }
+            try {
+                fusedLocationProviderClient.requestLocationUpdates(
+                    buildLocationRequest(),
+                    locationCallback,
+                    trackingThread?.looper ?: Looper.getMainLooper()
+                )
+                try {
+                    fusedLocationProviderClient.requestLocationUpdates(
+                        buildLocationRequest(),
+                        pendingIntent
+                    )
+                } catch (e: Exception) {
+                    SystemLogger.w(TAG, "PendingIntent GPS registration fallback: " + e.message)
+                }
+            } catch (e: Exception) {
+                SystemLogger.w(TAG, "GMS requestLocationUpdates failed; falling back to native LocationManager: ${e.message}")
+                startNativeLocationTracking()
+            }
+        } else {
+            SystemLogger.i(TAG, "GMS unavailable. Activating Native Android LocationManager (Huawei/AOSP mode)")
+            startNativeLocationTracking()
         }
 
         // 🏃 Initialize Hardware Motion Sentinel if enabled
@@ -214,13 +283,59 @@ class LocationEngine(private val context: Context, private val onLocationChanged
         SystemLogger.i(TAG, "Tracking started (interval: " + updateInterval + "ms, priority: " + trackingPriority + ")")
     }
 
+    @SuppressLint("MissingPermission")
+    private fun startNativeLocationTracking() {
+        try {
+            if (nativeLocationManager == null) {
+                nativeLocationManager = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+            }
+            if (nativeLocationListener == null) {
+                nativeLocationListener = object : android.location.LocationListener {
+                    override fun onLocationChanged(loc: Location) {
+                        onLocationChanged(loc)
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+                    override fun onProviderEnabled(provider: String) {}
+                    override fun onProviderDisabled(provider: String) {}
+                }
+            }
+            val mgr = nativeLocationManager ?: return
+            val minTime = updateInterval
+            val minDistance = RegistryManager.getMinDisplacementMeters(context)
+            val hasPrecise = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasPreciseLocationPermission(context)
+            if (hasPrecise && mgr.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)) {
+                mgr.requestLocationUpdates(
+                    android.location.LocationManager.GPS_PROVIDER,
+                    minTime,
+                    minDistance,
+                    nativeLocationListener!!,
+                    Looper.getMainLooper()
+                )
+            }
+            if (mgr.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)) {
+                mgr.requestLocationUpdates(
+                    android.location.LocationManager.NETWORK_PROVIDER,
+                    minTime,
+                    minDistance,
+                    nativeLocationListener!!,
+                    Looper.getMainLooper()
+                )
+            }
+            SystemLogger.i(TAG, "Native LocationManager active for GPS & Network providers")
+        } catch (e: Exception) {
+            SystemLogger.e(TAG, "startNativeLocationTracking error: ${e.message}")
+        }
+    }
+
     fun enterHeartbeatMode() {
         EngineRegistry.heartbeat(EngineRegistry.ENGINE_LOCATION)
     }
 
     fun setLowPowerMode(enabled: Boolean, nearGeofencePerimeter: Boolean = false) {
         val userChoice = RegistryManager.getTrackingInterval(context)
-        trackingPriority = if (enabled && !nearGeofencePerimeter) Priority.PRIORITY_BALANCED_POWER_ACCURACY else Priority.PRIORITY_HIGH_ACCURACY
+        val desired = if (enabled && !nearGeofencePerimeter) Priority.PRIORITY_BALANCED_POWER_ACCURACY else Priority.PRIORITY_HIGH_ACCURACY
+        trackingPriority = resolveEffectivePriority(desired)
         // If near a geofence perimeter (within 150m), hold cadence at max 30s to detect breaches promptly
         updateInterval = if (nearGeofencePerimeter) {
             minOf(userChoice, 30000L)
@@ -235,36 +350,59 @@ class LocationEngine(private val context: Context, private val onLocationChanged
 
     @SuppressLint("MissingPermission")
     private fun updateTrackingParams() {
-        fusedLocationProviderClient.removeLocationUpdates(locationCallback).addOnCompleteListener {
-            if (EngineRegistry.getMode(EngineRegistry.ENGINE_LOCATION) != EngineRegistry.EngineMode.DORMANT) {
-                if (trackingThread == null) {
-                    trackingThread = android.os.HandlerThread("JFindMeGpsHardwareThread")
-                    trackingThread?.start()
-                }
-                fusedLocationProviderClient.requestLocationUpdates(
-                    buildLocationRequest(),
-                    locationCallback,
-                    trackingThread?.looper ?: Looper.getMainLooper()
-                )
-                try {
+        if (!isTrackingStarted) return
+        if (!TacticalSensorEngine.checkGmsAvailability(context)) {
+            try {
+                nativeLocationListener?.let { nativeLocationManager?.removeUpdates(it) }
+                startNativeLocationTracking()
+            } catch (_: Exception) {}
+            return
+        }
+        try {
+            fusedLocationProviderClient.removeLocationUpdates(locationCallback).addOnCompleteListener {
+                if (isTrackingStarted && EngineRegistry.getMode(EngineRegistry.ENGINE_LOCATION) != EngineRegistry.EngineMode.DORMANT) {
+                    if (trackingThread == null) {
+                        trackingThread = android.os.HandlerThread("JFindMeGpsHardwareThread")
+                        trackingThread?.start()
+                    }
                     fusedLocationProviderClient.requestLocationUpdates(
                         buildLocationRequest(),
-                        pendingIntent
+                        locationCallback,
+                        trackingThread?.looper ?: Looper.getMainLooper()
                     )
-                } catch (e: Exception) {
-                    SystemLogger.w(TAG, "Failed updating PendingIntent location request: " + e.message)
+                    try {
+                        fusedLocationProviderClient.requestLocationUpdates(
+                            buildLocationRequest(),
+                            pendingIntent
+                        )
+                    } catch (e: Exception) {
+                        SystemLogger.w(TAG, "Failed updating PendingIntent location request: " + e.message)
+                    }
                 }
             }
+        } catch (e: Exception) {
+            SystemLogger.w(TAG, "Exception in updateTrackingParams: ${e.message}")
         }
     }
 
     fun stopTracking() {
+        if (!isTrackingStarted) return
+        isTrackingStarted = false
         ActivityRecognitionSentinel.removeListener(motionListener)
         ActivityRecognitionSentinel.stopMonitoring(context)
-        fusedLocationProviderClient.removeLocationUpdates(locationCallback)
+        try {
+            fusedLocationProviderClient.removeLocationUpdates(locationCallback)
+        } catch (e: Exception) {}
         try {
             fusedLocationProviderClient.removeLocationUpdates(pendingIntent)
         } catch (e: Exception) {}
+        try {
+            nativeLocationListener?.let { nativeLocationManager?.removeUpdates(it) }
+        } catch (_: Exception) {}
+        nativeLocationListener = null
+        try {
+            TacticalSensorEngine.stopLocationUpdates()
+        } catch (_: Exception) {}
         trackingThread?.quitSafely()
         trackingThread = null
         EngineRegistry.deactivate(EngineRegistry.ENGINE_LOCATION)

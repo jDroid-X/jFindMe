@@ -71,7 +71,7 @@ This registry defines the 22 Specialized Enterprise AI Agents organized across 5
 
 ## 🔒 Master Prime Directives & Invariant Protection
 1. **Never delete earlier working code**: Deprecate (`@Deprecated`) or merge.
-2. **Pre-Change Declaration**: `[Variables] | [Constants] | [Dependencies] | [Integration Points]`.
+2. **Unified 7-Point Pre-Change Declaration (`BASE_AGENT_KERNEL.md` / `EMR-29`)**: `[Variables] | [Constants] | [Dependencies] | [Integration Points] | [OOPS based MVC Structure] | [Hardcode to Valuebase] | [Optimized Performance]`.
 3. **Zero-Tolerance for Basic Errors**: No unresolved references, undefined parameters, or missing imports.
 4. **Dynamic OOPS-based MVC Standard**: 20-Year Senior Developer quality; re-use code via call-by-reference.
 5. **Program Mapping SSOT**: Maintain `.agent/enterprise-22-agents/PROGRAM-MAPPING.md` as the master relationship table.

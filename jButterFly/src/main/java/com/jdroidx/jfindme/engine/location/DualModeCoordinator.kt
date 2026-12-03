@@ -15,14 +15,16 @@ import com.jdroidx.jfindme.utils.SystemLogger
  * 3. Fallback Lat/Lng Anchor -> Ensures SIM updates never write (0.0, 0.0) to Firebase, retaining live RAG status.
  * 4. Emergency SOS -> Concurrent dual-engine surge (5s high-rate GPS + SIM failover).
  */
-enum class TelemetryMode {
-    FOREGROUND_HIGH_GPS,
-    FOREGROUND_BALANCED_GPS,
-    BACKGROUND_SIM_FALLBACK,
-    DUAL_PARALLEL_SURGE
-}
+typealias TelemetryMode = DualModeCoordinator.TelemetryMode
 
 object DualModeCoordinator {
+
+    enum class TelemetryMode {
+        FOREGROUND_HIGH_GPS,
+        FOREGROUND_BALANCED_GPS,
+        BACKGROUND_SIM_FALLBACK,
+        DUAL_PARALLEL_SURGE
+    }
 
     private const val TAG = "DualModeCoordinator"
     const val ACCURACY_CELL_TOWER_METERS = 500.0f
@@ -30,15 +32,23 @@ object DualModeCoordinator {
     const val PROVIDER_GPS = "gps"
 
     @JvmStatic
+    @JvmOverloads
     fun resolveTelemetryMode(
         isAppInForeground: Boolean,
         isSosActive: Boolean,
-        isMoving: Boolean
+        isMoving: Boolean,
+        batteryPct: Int = 100,
+        isCharging: Boolean = false
     ): TelemetryMode {
         return when {
             isSosActive -> {
                 SystemLogger.i(TAG, "Mode: DUAL_PARALLEL_SURGE (Emergency SOS Active)")
                 TelemetryMode.DUAL_PARALLEL_SURGE
+            }
+            // 🔋 CRITICAL BATTERY PRESERVATION (<10% & Not Charging): Gracefully drop to SIM fallback
+            batteryPct in 1..9 && !isCharging -> {
+                SystemLogger.w(TAG, "Mode: BACKGROUND_SIM_FALLBACK (Critical Battery <10% Preservation Active: ${batteryPct}%)")
+                TelemetryMode.BACKGROUND_SIM_FALLBACK
             }
             isAppInForeground -> {
                 if (isMoving) {
@@ -57,9 +67,19 @@ object DualModeCoordinator {
     }
 
     @JvmStatic
-    fun shouldPowerDownGps(isAppInForeground: Boolean, isSosActive: Boolean): Boolean {
+    @JvmOverloads
+    fun shouldPowerDownGps(
+        isAppInForeground: Boolean,
+        isSosActive: Boolean,
+        batteryPct: Int = 100,
+        isCharging: Boolean = false
+    ): Boolean {
+        // Active SOS always keeps GPS powered up for life-safety
+        if (isSosActive) return false
+        // Critical battery (<10% & not charging) powers down GPS chip to preserve battery for calls/SOS
+        if (batteryPct in 1..9 && !isCharging) return true
         // GPS is powered down in background UNLESS active SOS is underway
-        return !isAppInForeground && !isSosActive
+        return !isAppInForeground
     }
 
     /**

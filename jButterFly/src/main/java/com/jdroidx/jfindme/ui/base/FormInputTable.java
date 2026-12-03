@@ -17,6 +17,14 @@ import java.util.Map;
  * Standardizes text entry, password security, and identity aliases.
  * Follows the 10-property "Enterprise Matrix" and 5-stage Universal Design rules.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "FormInputTable"
+ * [Dependencies]       : Context, Color, GradientDrawable
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class FormInputTable {
 
     public static class InputRecord {

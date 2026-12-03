@@ -19,6 +19,14 @@ import java.util.List;
  * Enterprise Grade Help & FAQ Documentation Matrix
  * Provides fully structured UI indexing with dynamic recursive search natively.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "HelpSupportActivity"
+ * [Dependencies]       : Color, Typeface, Editable
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class HelpSupportActivity extends BaseActivityJava {
     private LinearLayout listContainer;
     private List<View> faqViews = new ArrayList<>();
@@ -38,7 +46,7 @@ public class HelpSupportActivity extends BaseActivityJava {
         TextView title = new TextView(this);
         title.setText("HELP & SUPPORT HUB");
         title.setTextColor(getGradientOverlayText());
-        title.setTextSize(24);
+        title.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_HEADER"));
         title.setTypeface(null, Typeface.BOLD);
         header.addView(title);
 
@@ -46,7 +54,7 @@ public class HelpSupportActivity extends BaseActivityJava {
         subtitle.setText("Official Documentation & 24/7 Diagnostics Line");
         subtitle.setTextColor(getGradientOverlayText());
         subtitle.setAlpha(0.8f);
-        subtitle.setTextSize(12);
+        subtitle.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         header.addView(subtitle);
 
         mainRoot.addView(header);
@@ -62,7 +70,7 @@ public class HelpSupportActivity extends BaseActivityJava {
         searchBar.setHint("Search Knowledge Base (e.g., 'Pairing', 'Map')...");
         searchBar.setHintTextColor(getSecondaryTextColor());
         searchBar.setTextColor(getTextColor());
-        searchBar.setTextSize(13);
+        searchBar.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
         searchBar.setPadding(40, 40, 40, 40);
         applySolidCardGeometry(searchBar, getCardColor(), 25f);
         
@@ -97,7 +105,7 @@ public class HelpSupportActivity extends BaseActivityJava {
         TextView cTitle = new TextView(this);
         cTitle.setText("PRIORITY CONTACT DESK");
         cTitle.setTextColor(getGradientStart());
-        cTitle.setTextSize(14);
+        cTitle.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
         cTitle.setTypeface(null, Typeface.BOLD);
         contactCard.addView(cTitle);
         
@@ -106,7 +114,7 @@ public class HelpSupportActivity extends BaseActivityJava {
         String email = com.jdroidx.jfindme.utils.RegistryManager.INSTANCE.getSupportEmail(this);
         cBody.setText("Direct Line: " + phone + "\nEmail: " + email + "\nHours: 24/7 Global Matrix Coverage");
         cBody.setTextColor(getTextColor());
-        cBody.setTextSize(12);
+        cBody.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         cBody.setPadding(0, 20, 0, 15);
         cBody.setLineSpacing(5f, 1f);
         contactCard.addView(cBody);
@@ -305,7 +313,7 @@ public class HelpSupportActivity extends BaseActivityJava {
             "• /lookup_indices (INDEX): Shallow O(1) reverse resolution (auth_to_device, active_monitors).\n" +
             "• /pairing_requests (HANDSHAKE): Transient QR code pairing handshake buffer.\n" +
             "• /History/{deviceId} (TIME-SERIES): Deep inverted-key historical breadcrumbs archive.\n\n" +
-            "💽 LOCAL SQLITE NATIVE TABLES (JFindMe_CitizenData.db)\n" +
+            "💽 LOCAL SQLITE NATIVE TABLES (" + com.jdroidx.jfindme.data.local.DatabaseHelper.DATABASE_NAME + ")\n" +
             "• user_identity (TIER 1): Master hardware identity, auth UID, and status.\n" +
             "• user_profile (TIER 2): Single Source of Truth for avatars, names, contact, and organization.\n" +
             "• devices (TIER 3): Hardware fingerprints, model, and live coordinates.\n" +
@@ -327,14 +335,14 @@ public class HelpSupportActivity extends BaseActivityJava {
         TextView tvTitle = new TextView(this);
         tvTitle.setText(titleStr);
         tvTitle.setTextColor(getGradientStart()); 
-        tvTitle.setTextSize(14);
+        tvTitle.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
         tvTitle.setTypeface(null, Typeface.BOLD);
         row.addView(tvTitle);
 
         TextView tvBody = new TextView(this);
         tvBody.setText(bodyStr);
         tvBody.setTextColor(getSecondaryTextColor());
-        tvBody.setTextSize(12);
+        tvBody.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         tvBody.setPadding(0, 20, 0, 0);
         tvBody.setLineSpacing(6f, 1f);
         row.addView(tvBody);

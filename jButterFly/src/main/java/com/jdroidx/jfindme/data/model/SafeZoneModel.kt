@@ -3,6 +3,14 @@ package com.jdroidx.jfindme.data.model
 import com.google.firebase.database.IgnoreExtraProperties
 import com.google.firebase.database.PropertyName
 
+/**
+ * ============================================================================
+ * [Variables]          : zoneId, name, lat, lng, radius, assignedName
+ * [Constants]          : DEFAULT_RADIUS = 100f
+ * [Dependencies]       : Firebase IgnoreExtraProperties, PropertyName
+ * [Integration Points] : GeofenceActivity, GeofenceHelper, SafeZoneTable
+ * ============================================================================
+ */
 @IgnoreExtraProperties
 data class SafeZoneModel(
     @get:PropertyName("zone_id") @set:PropertyName("zone_id")

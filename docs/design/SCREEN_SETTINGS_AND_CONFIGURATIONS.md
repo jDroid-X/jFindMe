@@ -162,16 +162,17 @@ The application encompasses **32 functional screens and management consoles** st
 
 ---
 
-### 2.3 [UiConfigActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/settings/theme/UiConfigActivity.java) (Master UI Architect)
+### 2.3 [UiConfigActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/jButterFly/src/main/java/com/jdroidx/jfindme/ui/settings/UiConfigActivity.java) (Master UI Architect)
 
 | UI Parameter | Registry Key | Type / Default | Configurable Options | Validation & Architectural Effect |
 |---|---|---|---|---|
-| **Design Stage Override** | `stage_override` | String (`AUTO`) | `AUTO`, `LIBERAL` (800dp+), `STANDARD` (600dp+), `COMPACT` (400dp+), `SLIM` (320dp+), `ULTRA-SLIM` (<320dp) | Locks scaling matrix to specific viewport stage regardless of hardware density. |
-| **Borders vs. Shadows** | `borders_enabled` | Boolean (`true`) | `true` (Forensic Borders) / `false` (Depth Shadows) | When false, renders dynamic multi-tier elevation mattress and shadow deck. |
-| **Shadow Elevation Intensity** | `shadow_intensity_ratio` | Float (`1.0f`) | `0.0f` to `2.0f` | Multiplier for Card and Dialog shadow blur and translation offset. |
-| **Corner Radius Multiplier** | `radius_multiplier` | Float (`1.0f`) | `0.5f` to `2.0f` | Scales all button, card, and pill corner radii proportionally. |
-| **Component Padding Scale** | `padding_density_scale` | Float (`1.0f`) | `0.8f` to `1.5f` | Dynamically compacts or expands layout padding. |
-| **Custom Widget Accent Tint** | `custom_widget_tint` | String (`""`) | Hex Color `#RRGGBB` | Overrides primary theme accent for toggles and indicators. |
+| **System Default Themes Tickbox** | `pref_system_default_theme` | Boolean (`false`) | `true` (OS Light `0` / Dark `1`) / `false` (Global Aesthetic) | Priority 1 theme lock; when `true`, dims/locks Global Aesthetic OS Shade Sync and tracks OS `uiMode`. |
+| **Global Aesthetic OS Shade Sync** | `pref_aesthetic_os_shade_sync` | Boolean (`false`) | `true` (Sync Light/Dark Shade) / `false` (Fixed Palette) | Priority 2 modifier active ONLY when `pref_system_default_theme == false`; pairs chosen accent hue with OS Day/Night polarity. |
+| **Master Theme Palette** | `theme_id` | Int (`0`) | `0..11` (`ThemeManager.THEMES[0..11]`, Dark IDs `{1, 7, 8, 9}`) | Selects Global Aesthetic palette when System Default is OFF. |
+| **Design Stage Override** | `stage_override` | Int (`-1`) | `-1` (`AUTO` via `MobileSizeMatrixTable`), `0` (`LIBERAL`), `1` (`STANDARD`), `2` (`COMPACT`), `3` (`SLIM`), `4` (`ULTRA_SLIM`) | Scales Icons (`1.40x..0.80x`), Padding, Radius & Text; Avatars remain invariant (`44dp` `dpToPx`). |
+| **Borders vs. Shadows** | `borders_enabled` | Boolean (`true`) | `true` (Forensic Borders) / `false` (Depth Shadows) | Switches tile/card outlines vs elevation shadows; Shadow Lab preview remains accessible in both modes. |
+| **Corner Radius Override & Mode** | `radius_override_enabled`, `radius_mode` | Boolean (`false`), Int (`0`) | `0` (`10f`), `1` (`30f`), `2` (`60f`) | Controls active corner radii across cards, inputs, and buttons (`UiArchitect.getResolvedRadius()`). |
+| **ViewModel Geometry Sliders** | `custom_geometry_radius`, `custom_ui_padding`, `custom_icon_bounds` | Float (`UiConfigViewModel`) | Continuous slider bounds | Persisted via `UiConfigViewModel`; must bind symmetrically into `UiArchitect` without dead-key split. |
 
 ---
 
@@ -388,14 +389,17 @@ graph TD
 * **Live Tracking ACL**: `acl_live_tracking` (`GRANTED` / `DENIED`)
 * **Dependents Breadcrumb Audit Permission**: `allow_dependents` (Boolean)
 
-### Domain 7: UI, Theming & Responsive Layout
-* **Master Theme Palette**: `theme_id` (0 to 7)
-* **Design Stage Override**: `stage_override` (Auto, Liberal, Standard, Compact, Slim, Ultra-Slim)
+### Domain 7: UI, Theming & Responsive Layout (Synced with `requirement/ui_config_architect.txt`)
+* **System Default OS Theme Tickbox**: `pref_system_default_theme` (Boolean — Priority 1 lock: `0` Light / `1` Dark via `UI_MODE_NIGHT_MASK`)
+* **Global Aesthetic OS Shade Sync Tickbox**: `pref_aesthetic_os_shade_sync` (Boolean — Priority 2 modifier active only when System Default is `false`)
+* **Master Theme Palette**: `theme_id` (`0..11` in `ThemeManager.THEMES`; Dark IDs `{1, 7, 8, 9}`)
+* **Design Stage Override / Auto**: `stage_override` (`-1` Auto via `MobileSizeMatrixTable.reconcileStage()`, `0..4`: `LIBERAL`, `STANDARD`, `COMPACT`, `SLIM`, `ULTRA_SLIM`)
 * **Distance Unit Metric**: `pref_unit_metric` (km/h vs. mph)
-* **Smart Avatar Clustering**: `pref_smart_avatar_clustering` (Boolean)
+* **Smart Avatar Clustering**: `pref_smart_avatar_clustering` (Boolean; Avatars fixed at `44dp` `dpToPx` invariant across stages)
 * **Spiderweb Mesh Trajectory Lines**: `show_cluster_spiderweb` (Boolean)
 * **Dual-Pane Viewport Mode**: `pref_dual_pane_active` (Boolean)
-* **Forensic Borders vs. Elevation Shadows**: `borders_enabled` (Boolean)
+* **Forensic Borders vs. Elevation Shadows**: `borders_enabled` (Boolean), `radius_override_enabled` (Boolean), `radius_mode` (`0/1/2`)
+* **Edit Vector & Safe Dialog Standard**: `R.drawable.ic_edit` (24dp Material pencil vector, WCAG tinted) + `BaseActivityJava.showSafeDialog()` / `applyDialogTheme()`
 
 ### Domain 8: Background Engine Workers & Sentinels
 * **12 Worker Active Toggles**: `pref_<job>_active` (Boolean)
@@ -417,7 +421,7 @@ The table below defines the master relationships for settings that appear in **m
 
 | Setting / Configuration | Screens Where Setting Appears | SSOT Storage Key | SSOT Database Location | Reactive Synchronization Mechanism |
 |---|---|---|---|---|
-| **Theme Selection** (`theme_id`) | • [SettingsActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/settings/SettingsActivity.java)<br>• [UiConfigActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/settings/theme/UiConfigActivity.java)<br>• [UiGalleryActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/settings/theme/UiGalleryActivity.java) | `KEY_THEME_ID` (`theme_id`) | `system_registry` SharedPreferences | [ThemeManager.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/base/ThemeManager.java) recalculates global color palette; `safeRecreate()` invalidates views across current stack. |
+| **Theme Selection & OS Sync** (`theme_id`, `pref_system_default_theme`, `pref_aesthetic_os_shade_sync`) | • [SettingsActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/jButterFly/src/main/java/com/jdroidx/jfindme/ui/settings/SettingsActivity.java)<br>• [UiConfigActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/jButterFly/src/main/java/com/jdroidx/jfindme/ui/settings/UiConfigActivity.java)<br>• [UiGalleryActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/jButterFly/src/main/java/com/jdroidx/jfindme/ui/settings/UiGalleryActivity.java)<br>• [UiArchitect Specification](file:///c:/Users/jiten/jAnitGravity/jFindMe/requirement/ui_config_architect.txt) | `pref_system_default_theme`, `pref_aesthetic_os_shade_sync`, `KEY_THEME_ID` (`theme_id`), `stage_override` | `system_registry` SharedPreferences + `SettingsModel` (Sec 14) + `valuebase_schema.json` | [ThemeManager.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/jButterFly/src/main/java/com/jdroidx/jfindme/ui/base/ThemeManager.java) resolves Priority Gate (System Default OS -> Aesthetic OS Shade Sync -> Fixed `theme_id`); `safeRecreate()` coalesced at 300ms restores scroll & syncs Map style + WCAG contrast. |
 | **Tracking Interval** (`pref_tracking_interval`) | • [SettingsActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/settings/SettingsActivity.java) (Battery Stepper & Presets)<br>• [BackgroundJobsConfigDialog.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/settings/BackgroundJobsConfigDialog.java) (Worker #1) | `KEY_TRACKING_INTERVAL` | `system_registry` SharedPreferences | [BackgroundJobManager.kt](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/service/BackgroundJobManager.kt) updates `TrackingService` FusedLocationProvider request interval dynamically without restarting process. |
 | **User Nickname** (`user_nickname`) | • [ProfileActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/settings/ProfileActivity.java)<br>• [PersonDetailsActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/group/PersonDetailsActivity.java)<br>• [NetworkGatewayActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/group/NetworkGatewayActivity.java)<br>• [MapActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/map/MapActivity.java) (Callout Pill) | `KEY_USER_NICKNAME` | SQLite `USER_PROFILE.nickname` + `system_registry` + Firebase `/devices/{id}/profile/nickname` | Atomic update in SQLite table triggers `ProfileViewModel` LiveData; pushes patch to Firebase `/devices/{id}/profile`; repaints Top Name Callout Pill on Map. |
 | **Equipped Avatar 3D Model** (`equipped_avatar_id`) | • [ProfileActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/settings/ProfileActivity.java)<br>• [AvatarEditorActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/settings/avatar/AvatarEditorActivity.java)<br>• [NetworkGatewayActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/group/NetworkGatewayActivity.java) (Roster)<br>• [MapActivity.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/ui/map/MapActivity.java) (Direct Pin Avatar) | `KEY_EQUIPPED_AVATAR_ID` | SQLite `USER_PROFILE.avatar_url` + `system_registry` + Firebase `/devices/{id}/profile/avatar_url` | [AvatarLoader.java](file:///c:/Users/jiten/jAnitGravity/jFindMe/app/src/main/java/com/jdroidx/jfindme/engine/avatar/AvatarLoader.java) decodes model, updates cached bitmap descriptor; map markers seamlessly swap pin icons on next frame. |

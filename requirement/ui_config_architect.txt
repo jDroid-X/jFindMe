@@ -1,0 +1,191 @@
+# Global UI Architect, Theme Engine & Aesthetic Governance — Screen Requirement Specification
+**Target Screens & Core Engines:** `UiConfigActivity.java`, `UiGalleryActivity.java`, `UiArchitect.java`, `ThemeManager.java`, `BaseActivityJava.java`, `UiScalingMatrixTable.java`, `MobileSizeMatrixTable.java`, `IconTable.java`, `AvatarLoader.java`, `AvatarCalloutGenerator.kt`, `AngelLoad.java`
+**Canonical Module:** `:jButterFly` (`com.jdroidx.jfindme`) | **Codename:** `jDroid-X` | **Operator:** `JEET`
+
+---
+
+## 1. Pre-Flight 7-Point Declaration (OOPS MVC SSOT — Prime Directive 2)
+
+- **[Variables]**: `pref_system_default_theme` (Boolean), `pref_aesthetic_os_shade_sync` (Boolean), `theme_id` (Int `0..11`), `stage_override` (Int `-1..4`), `borders_enabled` (Boolean), `radius_override_enabled` (Boolean), `radius_mode` (Int `0..2`), `ui_config_hash` (String), `lastRecreateTime` (Long), `currentThemeId` (Int), `scrollY` (Int Extra on recreate).
+- **[Constants]**: `THEMES[0..11]` (`ThemeManager.java`), Dark IDs `{1, 7, 8, 9}` (Canonical OS Light = `0` Coral Sea Teal, Canonical OS Dark = `1` Nordic Obsidian), `STAGES = {LIBERAL, STANDARD, COMPACT, SLIM, ULTRA_SLIM}`, `MobileSizeMatrixTable` width thresholds `{700, 500, 350, 200, 0}`, `UiScalingMatrixTable.iconScale = {1.40, 1.20, 1.00, 0.90, 0.80}`, `AVATAR_BASE_DP = 44dp` (Stage-Invariant), `R.drawable.ic_edit` (24dp Material pencil vector), WCAG Minimum Contrast Ratio (`>= 4.5:1` body, `>= 3.0:1` large/icons).
+- **[Dependencies]**: `AndroidManifest.xml` (`uiMode` configChanges + `Theme.JFindMe` DayNight parent), `RegistryManager.kt` (`system_registry`), `SettingsModel.kt`, `SettingsHierarchyRegistry.kt`, `valuebase_schema.json`, `ThemeManager.java`, `UiArchitect.java`, `BaseActivityJava.java`, `AvatarLoader.java`.
+- **[Integration Points]**: All 28 active screens (`MapActivity`, `SettingsActivity`, `FamilyFriendsActivity`, `PersonDetailsActivity`, `NetworkGatewayActivity`, `ProfileActivity`, `HistoryActivity`, `GeofenceActivity`, `AvatarEditorActivity`, `NotifActivity`, `PrivacyActivity`, `HealthActivity`, `ForensicVaultExplorerActivity`, `AcousticSirenActivity`, `EmergencyAlertHelper`), `PROGRAM-MAPPING.md`, `APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt`, `SETTINGS_AND_CONFIG_REQUIREMENTS_TREE.md`.
+
+---
+
+## 2. Stage-Wise Deep-Dive RCA / REA & Missing Interdependencies Audit
+
+| Stage | Activity / Component | Observed Bug, Missing Dependency, or Doc-vs-Code Drift | Root Cause (RCA) & Reverse Engineering (REA) | Impact on Objectives (Functions/Events Failing or Blocked) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Stage 1: Boot & Manifest** | `AndroidManifest.xml`, `themes.xml`, `values-night/themes.xml` | 1. `<application android:theme="@style/Theme.AppCompat.NoActionBar">` ignores OS DayNight resources.<br>2. Both `values/themes.xml` and `values-night/themes.xml` hardcode `#080C14` window/statusBar background.<br>3. Activity `configChanges` omits `uiMode`. | Manifest never switched to DayNight `Theme.JFindMe`; night resources duplicated dark `#080C14` into day theme; OS Quick-Settings dark toggle never reaches `onConfigurationChanged()`. | **3 Core Boot Events Affected:** Cold-start white/dark flash on Light OS themes; OS Dark Mode toggle leaves running screens stale until cold restart; AppCompat system dialogs inherit dark chrome on Light mode. |
+| **Stage 2: Theme Arbitration** | `UiConfigActivity.java` (`L801`), `BaseActivityJava.java` (`L267, L427-444`), `ThemeManager.java` | 1. `UiConfigActivity:801` initializes `isSystemThemeActive = (currentThemeId == 8)` instead of `prefs.getBoolean("pref_system_default_theme", false)`.<br>2. **Missing Tickbox 2:** `pref_aesthetic_os_shade_sync` (Global Aesthetic Light/Dark OS Shade Sync) does not exist.<br>3. `BaseActivityJava:267` `onSharedPreferenceChanged` ignores `pref_system_default_theme`.<br>4. `BaseActivityJava.onResume()` checks raw `theme_id` instead of `getResolvedThemeId()` + OS `uiMode`.<br>5. `UiArchitect.applyMapStyle()` (`L305-310`) reads raw `theme_id`. | Split truth between legacy sentinel `theme_id == 8 / 88 / >=100` and boolean flag `pref_system_default_theme`. No preference listener key for boolean switches or OS night mask diff. | **6 Functions Broken:** System Default checkbox shows `false` even when active; switching OS Light<->Dark fails to refresh UI or Google Map JSON styling (`applyMapStyle`); Aesthetic users cannot pair custom accent families with OS Day/Night polarity. |
+| **Stage 3: Stage & Geometry Resolution** | `UiArchitect.getStage()`, `MobileSizeMatrixTable`, `UiConfigViewModel.kt` | 1. `UiArchitect.getStage()` hard-returns `DesignStage.COMPACT` when `stage_override == -1`; `MobileSizeMatrixTable.reconcileStage(dpWidth)` is **dead code**.<br>2. Split-brain geometry keys: `UiConfigViewModel` (`L27-34, 65-81`) writes `custom_geometry_radius`, `custom_ui_padding`, `custom_icon_bounds` (**never read**), while `UiArchitect.getResolvedRadius()` reads `radius_override_enabled` & `radius_mode` (`0/1/2 -> 10f/30f/60f`).<br>3. Doc drift across `WORKFLOW.md` (`1.6x..0.65x`), `RULES.md` (`1.4x..0.8x`), and `UiConfigActivity:1309-1315` (`22f/18f` vs `17.5f/15f`). | Responsive width table was never wired into `UiArchitect.getStage()`; preview sliders wrote dead keys while radius radio buttons wrote active keys; docs were not updated after scale tuning. | **4 Layout Functions Impaired:** Auto-responsive layout locks every tablet (`>=700dp`) and slim phone (`<320dp`) to `COMPACT`; 3 sliders in UI Config are no-ops; Typography preview labels lie about actual rendered `sp` sizes. |
+| **Stage 4: Avatar & Icon Parity** | `UiArchitect.getUniversalAvatarSize()`, `BaseActivityJava`, `IconTable`, `*Table`, `ic_edit.xml` | 1. `UiArchitect:76,86-88` routes `AVATAR_STANDARD (120)` through `getResponsiveIconSize()`, multiplying avatars by stage `iconScale` (`1.40x..0.80x`).<br>2. `BaseActivityJava.onCreate()` uses `scale(100)` for `helpBtn`, whereas `reInjectHelpIcon()` uses `140..50` switch.<br>3. Mixed raw `dpToPx` & inconsistent icon keys across tiles/cards/headers.<br>4. Legacy `ic_menu_edit` replaced by `R.drawable.ic_edit` pencil vector (11 call sites migrated), needs uniform tinting & stage bounds. | Avatars and icons shared the same scaling multiplier (`iconScale`); header help button had dual sizing paths; card tiles bypassed `IconTable`. | **28+ Screens Affected:** Avatars shrink/grow inconsistently when changing stage (violating Stage-Invariant Avatar rule); header/tile/card icons mismatch within the same screen stage. |
+| **Stage 5: Unified Components, Popups & Contrast** | `UiArchitect.java`, `>115 AlertDialog.Builder` sites, `EmergencyAlertHelper`, `AcousticSirenActivity` | 1. Duplicate `showSlideNotification` (`L1089` hardcoded `#0F172A` vs `L2180` theme-aware right slide), dual `createDropdownListBox`, triple multi-choice dialogs & triple validated inputs.<br>2. `createPrimaryButton`/`Destructive`/`SegmentedToggle` force `Color.WHITE`; `createInputCard` hardcodes `#152238`.<br>3. **>115 raw `AlertDialog.Builder` sites** (`SettingsActivity` 75, `NetworkGatewayActivity` 14, `FamilyFriendsActivity` 13, `ApkInstallerHelper` 10, `GeofenceActivity` 7, `ForensicVault` 2, `SecurityDialogManager` 2, `EmergencyAlertHelper` 1) bypass `BaseActivityJava.showSafeDialog()` / `applyDialogTheme()`.<br>4. `EmergencyAlertHelper` & `AcousticSirenActivity` bypass `BaseActivityJava`/`ThemeManager`/`UiArchitect`. | Overloaded helpers evolved separately without deprecating legacy signatures; dialog builders omitted theme styling and `!isFinishing() && !isDestroyed()` lifecycle guards. | **>115 Dialog & 50+ Widget Sites Exposed:** Low-contrast text on Light themes or bright accent buttons; potential `BadTokenException` crashes on background/rotation dialog display; dark slide banner stuck at `#0F172A` on light themes. |
+| **Stage 6: Lifecycle & State Sync** | `UiConfigActivity`, `BaseActivityJava.safeRecreate()`, `AngelLoad.engage()`, `valuebase_schema.json`, `SettingsModel.kt` | 1. `AngelLoad.engage()` delays `safeRecreate()` by `5000ms` while `BaseActivityJava.safeRecreate()` has `2000ms` static `lastRecreateTime` debounce — rapid toggles drop reloads and lose scroll position.<br>2. `UiConfigActivity` hides `ShadowMatrixMonitor` when `borders_enabled == true` (default).<br>3. `valuebase_schema.json` has 0 UI/Theme schema keys; `SettingsModel.kt` omits Section 14 UI keys and holds 14 shadow mock objects (`L401-495`). | Recreate timers conflict without transactional coalescing; `valuebase_schema.json` & `SettingsModel.kt` were skipped during UI Architect expansion. | **7 Operational Sync Failures:** Back-to-back theme/stage toggles fail to re-render or jump to scroll top; Shadow Lab hidden by default; Schema validator & config export omit UI/Theme preferences. |
+| **Stage 7: Manifest Quarantine & Docs** | `AndroidManifest.xml`, `SettingsActivity:2394`, `PROGRAM-MAPPING.md` | `LiveMapDashboardActivity`, `MapActivity2`, and `GroupActivity` are marked quarantined in `PROGRAM-MAPPING.md` (`L43-46`) yet still exist in `jButterFly/src/main/`, active `AndroidManifest.xml` (`L130-136, L156`), and `SettingsActivity:2394` launcher. | Quarantined files were copied/archived without removing active Manifest declarations or Settings intents. | **3 Ghost Entry Points:** Users/launchers can invoke stale un-themed screens outside the active architecture. |
+
+---
+
+## 3. Unified UI Styling, Color, Typography, Contrast & Component Rulebook
+
+1. **Theme Polarity & OS Color Schema Hierarchy (Mutually-Exclusive Mode Gate)**:
+   - **Rule T1 (System Default ON -> Global Aesthetic OFF):** `ThemeManager.setSystemDefaultMode(ctx)` sets `pref_system_default_theme = true`, `pref_aesthetic_os_shade_sync = false`, samples live Android OS colors via `syncOsDynamicPalette(ctx)` (Material You / Monet `android.R.color.system_*` on API 31+; `Theme_DeviceDefault` attributes on API 26–30), and resolves `THEME_OS_LIGHT (100)` / `THEME_OS_DARK (101)` matching Android's original Light/Dark setting.
+   - **Rule T2 (Global Aesthetic ON -> System Default OFF -> Silver Slate Default):** `ThemeManager.setGlobalAestheticMode(ctx, true)` sets `pref_system_default_theme = false`, `pref_aesthetic_os_shade_sync = true`, defaults `theme_id` to `THEME_SILVER_SLATE (11)`, and always pairs the selected accent family (`0..11`) with Android's original Light/Dark setting via `resolveAestheticPair(baseTheme, isOsDark)`. Both `SettingsActivity` (`SUB_MAP_THEME` Segmented Toggle) and `UiConfigActivity` (`RadioButton` Cards) enforce this exact SSOT contract and synchronize live status/swatches.
+2. **Luminance & High-Contrast Guard (WCAG 2.1 AA)**:
+   - Every text view, button label, vector tint (`ic_edit`, card icons), badge, and input field MUST derive foreground color via `ThemeManager.getContrastTextColor(bgColor)` (dark `#0F172A` on light surfaces; crisp `#F8FAFC` on dark surfaces; `>= 4.5:1` body, `>= 3.0:1` icons/headers).
+   - Zero hardcoded `Color.WHITE` on accent-tinted buttons or `#152238` / `#0F172A` on cards, boxes, or slide banners.
+3. **Typography Rulebook (`UiArchitect` Canonical Single Source of Truth)**:
+   - Base `sp` tiers (before `UiScalingMatrixTable.headerTextScale` / `bodyTextScale`):
+     `HEADER = 17.5f`, `TITLE = 15.0f`, `BODY = 13.5f`, `SUB = 11.5f`, `MINI = 10.0f`.
+   - `UiArchitect.getResponsiveTextSize()` and `UiConfigActivity` preview labels MUST read the exact same constants (no stale `22.0f / 18.0f` or `12.0f / 11.0f` drift).
+4. **Avatars vs Icons Dimension Governance**:
+   - **Avatars (`getUniversalAvatarSize`)**: **Stage-Invariant** across `LIBERAL <-> ULTRA_SLIM` (`BASE_AVATAR_DP = 44dp`, fixed density-normalized `dpToPx`, zero `iconScale` multiplication) across `MapActivity` markers (`AvatarLoader` / `AvatarCalloutGenerator`), `FamilyFriendsActivity`, `PersonDetailsActivity`, `ProfileActivity`, `NetworkGatewayActivity`, and `AvatarEditorActivity`.
+   - **Icons (`IconTable` + `UiArchitect.getResponsiveIconSize`)**: **Stage-Scaled** identically within the active `DesignStage` (`1.40x, 1.20x, 1.00x, 0.90x, 0.80x` from `UiScalingMatrixTable`) across Header bar, Settings tiles, Dashboard tiles, Cards, Action Buttons, and `R.drawable.ic_edit` pencil vectors.
+   - **Auto-Stage (`stage_override == -1`)**: MUST call `MobileSizeMatrixTable.reconcileStage(screenWidthDp)` instead of hardcoding `DesignStage.COMPACT`.
+5. **Component Containers (Tiles, Cards, Boxes, Slides, Dialogs, Popups)**:
+   - **Tiles & Cards**: Route 100% through `EnterpriseCardTable` / `DashboardTileTable` + `UiArchitect.applyCard()`, respecting `borders_enabled` (`true` = 1dp high-contrast border; `false` = elevation shadow `UiScalingMatrixTable.elevationScale`).
+   - **Slide Notifications**: Unify all calls into the single theme-aware `UiArchitect.showSlideNotificationBanner(...)` using surface contrast tokens.
+   - **Dialogs & Popups**: Route all `AlertDialog.Builder` / modal popups through `BaseActivityJava.showSafeDialog()` + `applyDialogTheme()` (guarded by `!isFinishing() && !isDestroyed()`), removing window leaks and low-contrast system defaults.
+
+---
+
+## 4. Conflict Matrix, Chronological Execution Order & Non-Breaking Deduplication
+
+### 4.1 Conflict & Mitigation Sequence (Sequential + Parallel Start -> End -> Start Sync)
+
+| Phase | Execution Mode | Target Scope | Conflict Prevented & Mitigation Guard |
+| :--- | :--- | :--- | :--- |
+| **Step 1** | Sequential Gate | `valuebase_schema.json` + `RegistryManager.kt` + `SettingsModel.kt` (Sec 14) | Establish SSOT keys (`pref_system_default_theme`, `pref_aesthetic_os_shade_sync`, `theme_id`, `stage_override`, `borders_enabled`, `radius_override_enabled`, `radius_mode`) BEFORE View changes so no dead keys are written. |
+| **Step 2** | Sequential Core | `ThemeManager.java` -> `BaseActivityJava.java` -> `AndroidManifest.xml` (`uiMode` + DayNight theme) | Prevents infinite `recreate()` storms: coalesce rapid pref updates in `BaseActivityJava` (`300ms` handler debounce, replacing `2000ms` drop lock & `5000ms` `AngelLoad` delay) and pass `scrollY` Extra across `safeRecreate()`. |
+| **Step 3** | Parallel Batch | `UiArchitect.java` (Auto-stage + Stage-Invariant `AVATAR_STANDARD` + WCAG contrast + Unified Slide/Dialog) **‖** `AvatarLoader.java` & `BaseActivityJava.reInjectHelpIcon()` | Prevents double-scaling between `UiArchitect` and `AvatarLoader` / `reInjectHelpIcon()`; unifies typography & contrast across all widgets in one pass. |
+| **Step 4** | Sequential View Bind | `UiConfigActivity.java` (Fix `L801`, add Tickbox 2, sync Shadow Lab & Slider keys, update preview numbers to `17.5/15.0/13.5/11.5/10.0`) **->** Migrate raw `AlertDialog` callers to `showSafeDialog()` | Binding `UiConfigActivity` after Step 1-3 avoids stale reads on first render and ensures `System Default` toggle immediately disables/dims Tickbox 2 without race conditions. |
+| **Step 5** | Closed-Loop Feedback | `onSharedPreferenceChanged` (`theme_id`, `pref_system_default_theme`, `pref_aesthetic_os_shade_sync`, `stage_override`, `ui_config_hash`) + `onConfigurationChanged(uiMode)` + `UiArchitect.applyMapStyle()` | **Start -> End -> Start Loop:** Any toggle or OS Dark/Light change refreshes `BaseActivityJava`, active Map style, Settings badges, and open stack cleanly on resume/config change. |
+
+### 4.2 Non-Breaking Duplicate & Dead Code Consolidation Plan (Prime Directive 1)
+1. `UiArchitect.showSlideNotification` (`L1089`) ➔ Keep method signature as thin **call-by-reference adapter** forwarding to canonical theme-aware `showSlideNotificationBanner` (`L2180`).
+2. `UiArchitect` duplicate dropdown (`L1184` vs `L2127`), triple multi-choice dialogs (`showMultiConditionDialog` / `showMultiChoiceOptionsDialog` / `showMultiChoiceDialog`), triple validated inputs (`createValidatedTextField` / `createValidatedInputBox` / `createValidatedTextBox`), and `UiConfigActivity` duplicate `applyCard` (`L1241-1242`) / overloaded `createAnimatedFlipper` (`L1485` vs `L2583`) ➔ Mark legacy overloads `@Deprecated` forwarding to single parameterized core builder.
+3. `UiConfigViewModel` dead keys (`custom_geometry_radius`, `custom_ui_padding`, `custom_icon_bounds`) ➔ Wire directly into `UiArchitect` override readers or map strictly onto `radius_override_enabled` / `radius_mode` / `*Scale` multipliers.
+4. `BaseActivityJava` `helpBtn` sizing (`onCreate` `scale(100)` vs `reInjectHelpIcon` `140..50`) ➔ Unify onto single `IconTable` / `UiArchitect.getResponsiveIconSize(ctx, "ICON_HEADER_HELP")`.
+5. `SettingsModel.kt` lines `401-495` shadow objects ➔ Deprecate / delegate straight to `RegistryManager` SSOT.
+6. Quarantined Activities (`LiveMapDashboardActivity`, `MapActivity2`, `GroupActivity`) ➔ Remove intent entry from `SettingsActivity:2394` & Manifest launcher exposure after confirming zero live callers.
+
+---
+
+## 5. Scenario-Based Human-in-the-Loop (HITL) Standard Operating Procedures (SOP)
+
+1. **SOP-UI-01: System Default OS Theme Toggle (`System Default ON` <-> `Global Aesthetic OFF`)**
+   - *Start*: Operator opens Settings -> Map & Global Aesthetics -> `SUB_MAP_THEME` or `UiConfigActivity`.
+   - *Step 1 (Human)*: Selects `System Default` -> `ThemeManager.setSystemDefaultMode(ctx)` commits `pref_system_default_theme = true`, `pref_aesthetic_os_shade_sync = false`, and samples live OS color schema (`100` OS Light / `101` OS Dark).
+   - *Step 2 (System)*: `ThemeManager.resolveThemeId(ctx)` resolves `THEME_OS_LIGHT (100)` or `THEME_OS_DARK (101)` matching Android OS Day/Night; `BaseActivityJava.safeRecreate(scrollY)` repaints UI, `statusBarColor`, `navigationBarColor`, `MapActivity` JSON style, and all dialogs with WCAG contrast.
+   - *Step 3 (HITL Check & Loop Back)*: Operator switches Android Quick Settings Dark Mode or OS Wallpaper Palette -> `onConfigurationChanged` / `onResume` (`currentThemeSignature`) hot-syncs open screens without restart.
+2. **SOP-UI-02: Global Aesthetic Mode (`Global Aesthetic ON` <-> `Silver Slate Default` + Android OS Light/Dark)**
+   - *Step 1 (Human)*: Selects `Global Aesthetic` -> `ThemeManager.setGlobalAestheticMode(ctx, true)` sets `pref_system_default_theme = false`, `pref_aesthetic_os_shade_sync = true`, and resets default swatch to **Silver Slate (`11`)** (or picks any custom swatch `0..11` via `selectGlobalAestheticTheme`).
+   - *Step 2 (System)*: Pairs selected aesthetic accent family with Android's original Light/Dark setting (`resolveAestheticPair`), verifying WCAG `>= 4.5:1` on every tile, text, dialog, `editText`, button, and `R.drawable.ic_edit` pencil icon.
+3. **SOP-UI-03: Stage Scaling Audit (Avatars Constant vs Icons Scaled)**
+   - *Step 1 (Human)*: Switches stage `LIBERAL` <-> `COMPACT` <-> `ULTRA_SLIM` (or `AUTO`).
+   - *Step 2 (System)*: Calls `MobileSizeMatrixTable.reconcileStage(widthDp)` when Auto; applies `UiScalingMatrixTable.iconScale` to headers/cards/tiles/`ic_edit` while holding `getUniversalAvatarSize()` fixed at `44dp` (`dpToPx`) across all fleet avatars and map pins.
+
+---
+
+## 6. Coordinate Tree (ROOT ⊃ BR ⊃ EL ⊃ FE ⊃ BE ⊃ DB) Structured Plan
+
+```text
+ROOT: GLOBAL_UI_ARCHITECT_MASTER_PLAN (jButterFly / UiConfigActivity / UiArchitect / ThemeManager)
+│
+├── 💼 [BR]₁: Theme Arbitration (System Default OS Theme vs Global Aesthetic — Mutually-Exclusive SSOT)
+│    ├── 🖱️ [EL]₁․₁: System Default Mode (`SYSTEM DEFAULT (OS)` Toggle / `rbSystemTheme` Radio Card)
+│    │    ├── 🖥️ [FE]₁․₁․₁: Mutually-exclusive selector bound to `ThemeManager.setSystemDefaultMode()` (`pref_system_default_theme=true`, `pref_aesthetic_os_shade_sync=false`) with live OS color swatch (`100/101`)
+│    │    │    ├── Validation & Conditional Rules:
+│    │    │    │    ├── FR₁․₁․₁․₁: Selecting System Default = ON automatically turns Global Aesthetic = OFF and samples live OS colors (`syncOsDynamicPalette`).
+│    │    │    │    └── FR₁․₁․₁․₂: Light/Dark polarity tracks Android original Light/Dark setting live (`THEME_OS_LIGHT=100` / `THEME_OS_DARK=101`).
+│    │    │    ├── Testing Pass/Fail Scenarios:
+│    │    │    │    ├── PASS: Selecting System Default applies OS Light/Dark + OS color combo across UI, `statusBarColor`, `navigationBarColor`, and `MapActivity`; toggling Android Dark Mode hot-syncs in <300ms.
+│    │    │    │    └── FAIL: Displays hardcoded Coral/Obsidian accents, leaves status bar stale, or allows conflicting checkbox states.
+│    │    │    └── ⚙️ [BE]₁․₁․₁․₁: `ThemeManager.resolveThemeId(ctx)` + `syncOsDynamicPalette(ctx)` + `BaseActivityJava.onSharedPreferenceChanged()` + `AndroidManifest` `uiMode` hook
+│    │    │         ├── Validation & Conditional Rules:
+│    │    │         │    ├── BFR₁․₁․₁․₁․₁: `if (pref_system_default_theme) return isOsDark ? THEME_OS_DARK (101) : THEME_OS_LIGHT (100)`.
+│    │    │         │    └── BFR₁․₁․₁․₁․₂: Listen to `"pref_system_default_theme"`, `"pref_aesthetic_os_shade_sync"`, `"theme_id"`, `"stage_override"`, `"ui_config_hash"`, plus `currentThemeSignature` for OS wallpaper shifts.
+│    │    │         ├── Testing Pass/Fail Scenarios:
+│    │    │         │    ├── PASS: Activity stack & `UiArchitect.applyMapStyle()` read `resolveThemeId()` consistently with zero dropped recreates.
+│    │    │         │    └── FAIL: Raw `theme_id` bypasses OS check or rapid recreate drops event.
+│    │    │         ├── 🗄️ [Master DB [Offline]]₁․₁․₁․₁․₁: `system_registry.pref_system_default_theme`, `system_registry.theme_id` & `valuebase_schema.json`
+│    │    │         │    └── 🗄️ [Sub Master/Fact DB]₁․₁․₁․₁․₁․₂: `SettingsModel` (Section 14) & `sys_registry.theme_state`
+│    │    │         │         └── 🗄️ [Transaction DB]₁․₁․₁․₁․₁․₁․₂: `audit_log.theme_polarity_transitions`
+│    └── 🖱️ [EL]₁․₂: Global Aesthetic Mode (`GLOBAL AESTHETIC` Toggle / `rbGlobalAesthetic` Radio Card) & Palette Deck (`0..11`)
+│         └── 🖥️ [FE]₁․₂․₁: Mutually-exclusive selector (`Silver Slate #11` Default) + 12-Theme Swatch Cards synced across `SettingsActivity` & `UiConfigActivity`
+│              ├── Validation & Conditional Rules:
+│              │    ├── FR₁․₂․₁․₁: Selecting Global Aesthetic = ON turns System Default = OFF, defaults to `Silver Slate (11)`, and follows Android original Light/Dark switch (`resolveAestheticPair`).
+│              │    └── FR₁․₂․₁․₂: All swatches/cards compute label text color dynamically via `ThemeManager.getContrastTextColor()`; header cyclers advance via `ThemeManager.cycleNextAestheticTheme()`.
+│              ├── Testing Pass/Fail Scenarios:
+│              │    ├── PASS: Enabling Global Aesthetic sets `Silver Slate (11)` + `pref_system_default_theme=false`; Android Day/Night pairs swatch polarity cleanly; quick cycler never stalls on polarity bounce.
+│              │    └── FAIL: Light card renders white text (`#FFFFFF`), defaults to Coral (`0`) instead of `Silver Slate (11)`, or ignores OS Dark toggle.
+│              └── ⚙️ [BE]₁․₂․₁․₁: `ThemeManager.setGlobalAestheticMode()` / `selectGlobalAestheticTheme()` / `resolveAestheticPair(baseThemeId, isOsNight)` & `SettingsModel` Section 14
+│                   ├── Validation & Conditional Rules:
+│                   │    ├── BFR₁․₂․₁․₁․₁: Enforce WCAG contrast ratio >= 4.5:1 for text and >= 3.0:1 for icons/controls.
+│                   │    └── BFR₁․₂․₁․₁․₂: Persist `pref_system_default_theme=false`, `pref_aesthetic_os_shade_sync=true`, and `theme_id` atomically across both UI screens.
+│                   ├── Testing Pass/Fail Scenarios:
+│                   │    ├── PASS: Computed surface + foreground colors pass contrast threshold across all 12 themes in both polarities.
+│                   │    └── FAIL: Hardcoded `#152238` or `#080C14` overrides Day polarity surface.
+│                   ├── 🗄️ [Master DB [Offline]]₁․₂․₁․₁․₁: `system_registry.pref_aesthetic_os_shade_sync`, `theme_id` (default `11`)
+│                   │    └── 🗄️ [Sub Master/Fact DB]₁․₂․₁․₁․₁․₂: `sys_registry.aesthetic_shade_pairs`
+│                   │         └── 🗄️ [Transaction DB]₁․₂․₁․₁․₁․₁․₂: `audit_log.aesthetic_shade_mutations`
+│
+├── 💼 [BR]₂: Stage-Invariant Avatars, Stage-Scaled Icons & Unified Vector Pencil Edit Icon
+│    ├── 🖱️ [EL]₂․₁: Universal Avatar Containers (Map Pins, Roster, Dossier, Profile, Gateway)
+│    │    ├── 🖥️ [FE]₂․₁․₁: Fixed-Size Avatar ImageView/Overlay across `LIBERAL <-> ULTRA_SLIM`
+│    │    │    ├── Validation & Conditional Rules:
+│    │    │    │    ├── FR₂․₁․₁․₁: Avatar pixel bounds stay invariant across all 5 `DesignStage` presets (no shrinking on `ULTRA_SLIM`, no bloating on `LIBERAL`).
+│    │    │    │    └── FR₂․₁․₁․₂: Same rendered size across Map callouts, `FamilyFriendsActivity`, `PersonDetailsActivity`, `ProfileActivity`, and `NetworkGatewayActivity`.
+│    │    │    ├── Testing Pass/Fail Scenarios:
+│    │    │    │    ├── PASS: Measuring avatar `width x height` in `LIBERAL` and `ULTRA_SLIM` produces exact `dpToPx(44dp)` match.
+│    │    │    │    └── FAIL: Avatar scales by `1.40x` / `0.80x` alongside icons.
+│    │    │    └── ⚙️ [BE]₂․₁․₁․₁: `UiArchitect.getUniversalAvatarSize(ctx)` decoupled from `UiScalingMatrixTable.iconScale`
+│    │    │         ├── Validation & Conditional Rules:
+│    │    │         │    ├── BFR₂․₁․₁․₁․₁: Compute `dpToPx(ctx, AVATAR_BASE_DP)` without stage scale multiplier.
+│    │    │         │    └── BFR₂․₁․₁․₁․₂: `AvatarLoader` & `AvatarCalloutGenerator` consume `getUniversalAvatarSize(ctx)`.
+│    │    │         ├── Testing Pass/Fail Scenarios:
+│    │    │         │    ├── PASS: Stage override toggle fires `0` avatar dimension delta while all UI icons rescale cleanly.
+│    │    │         │    └── FAIL: `AVATAR_STANDARD` continues routing through `getResponsiveIconSize()`.
+│    │    │         ├── 🗄️ [Master DB [Offline]]₂․₁․₁․₁․₁: `USER_PROFILE.avatar_url`, `SystemGeometryTable` (immutable avatar dp constant)
+│    │    │         │    └── 🗄️ [Sub Master/Fact DB]₂․₁․₁․₁․₁․₂: `ui_metrics.avatar_invariance_config`
+│    │    │         │         └── 🗄️ [Transaction DB]₂․₁․₁․₁․₁․₁․₂: `audit_log.ui_geometry_checks`
+│    ├── 🖱️ [EL]₂․₂: Stage-Scaled UI Icons (Header Help, Tile Icons, Card Badges, Action Buttons) & Pencil Edit Icon
+│    │    └── 🖥️ [FE]₂․₂․₁: Stage-matched vector icons + `R.drawable.ic_edit` Material pencil across all 6 Edit screens (`FamilyFriends`, `PersonDetails`, `Geofence`, `AvatarEditor`, `Profile`, `UiGallery`)
+│    │         ├── Validation & Conditional Rules:
+│    │         │    ├── FR₂․₂․₁․₁: When Auto-Stage (`stage_override == -1`) is active, invoke `MobileSizeMatrixTable.reconcileStage(dpWidth)` instead of hardcoded `COMPACT`.
+│    │         │    ├── FR₂․₂․₁․₂: Header Help, Tile, Card, and Action icons within a screen MUST share exact `UiScalingMatrixTable.iconScale` for that stage (`1.40..0.80`).
+│    │         │    └── FR₂․₂․₁․₃: Zero legacy `android.R.drawable.ic_menu_edit` or paintbrush vectors remain; all Edit controls use `R.drawable.ic_edit` tinted via `getContrastTextColor()`.
+│    │         ├── Testing Pass/Fail Scenarios:
+│    │         │    ├── PASS: All tiles, cards, headers, and pencil edit icons scale uniformly per stage with sharp vector tint on Day & Night surfaces.
+│    │         │    └── FAIL: Header help button uses `scale(100)` vs `reInjectHelpIcon()` `140..50` mismatch, or un-tinted black pencil disappears on dark card.
+│    │         └── ⚙️ [BE]₂․₂․₁․₁: `IconTable` + `UiArchitect.getResponsiveIconSize()` + `MobileSizeMatrixTable.reconcileStage()`
+│    │              ├── Validation & Conditional Rules:
+│    │              │    ├── BFR₂․₂․₁․₁․₁: Canonicalize typography constants (`17.5f, 15.0f, 13.5f, 11.5f, 10.0f`) across `UiArchitect` & `UiConfigActivity` preview.
+│    │              │    └── BFR₂․₂․₁․₁․₂: Wire active sliders in `UiConfigViewModel` (`custom_geometry_radius`, `custom_ui_padding`, `custom_icon_bounds`) with `UiArchitect`.
+│    │              ├── Testing Pass/Fail Scenarios:
+│    │              │    ├── PASS: Changing slider or stage immediately updates headers, cards, and preview labels to identical real values.
+│    │              │    └── FAIL: Sliders write dead prefs ignored by rendering engine.
+│    │              ├── 🗄️ [Master DB [Offline]]₂․₂․₁․₁․₁: `system_registry.stage_override`, `radius_override_enabled`, `radius_mode`, `borders_enabled`
+│    │              │    └── 🗄️ [Sub Master/Fact DB]₂․₂․₁․₁․₁․₂: `UiScalingMatrixTable` & `IconTable` Stage Profiles
+│    │              │         └── 🗄️ [Transaction DB]₂․₂․₁․₁․₁․₁․₂: `audit_log.stage_scale_events`
+│    └── 🖱️ [EL]₂․₃: Unified Dialogs, Popups, Cards, Inputs, Boxes & Slide Banners
+│         └── 🖥️ [FE]₂․₃․₁: `BaseActivityJava.showSafeDialog()` + `applyDialogTheme()`, Unified `UiArchitect.showSlideNotificationBanner()`, Theme-Aware `createInputCard()` & Contrast-Checked Buttons
+│              ├── Validation & Conditional Rules:
+│              │    ├── FR₂․₃․₁․₁: Zero raw `AlertDialog.Builder.show()` across the >115 UI sites without lifecycle (`!isFinishing() && !isDestroyed()`) + `applyDialogTheme()` guard.
+│              │    ├── FR₂․₃․₁․₂: `showSlideNotification` 4-arg routes to theme-aware `showSlideNotificationBanner` (zero hardcoded `#0F172A`).
+│              │    └── FR₂․₃․₁․₃: `UiConfigActivity` ScrollView restores vertical `scrollY` across `safeRecreate()`.
+│              ├── Testing Pass/Fail Scenarios:
+│              │    ├── PASS: Rotating device during open Settings/Gateway dialog or toggling Theme/Borders preserves legible contrast with 0 `BadTokenException` crashes.
+│              │    └── FAIL: Dialog throws `BadTokenException` or displays dark text on dark dialog background.
+│              └── ⚙️ [BE]₂․₃․₁․₁: `BaseActivityJava.showSafeDialog()` + `UiArchitect` Consolidated Adapters (Call-by-Reference)
+│                   ├── Validation & Conditional Rules:
+│                   │    ├── BFR₂․₃․₁․₁․₁: Coalesce rapid `safeRecreate()` calls via single `300ms` UI handler token (eliminate `5000ms` AngelLoad / `2000ms` drop conflict).
+│                   │    └── BFR₂․₃․₁․₁․₂: Remove quarantined dead launchers (`LiveMapDashboardActivity`, `MapActivity2`, `GroupActivity`) from Manifest/Settings menu.
+│                   ├── Testing Pass/Fail Scenarios:
+│                   │    ├── PASS: Rapid multi-toggle of System Default + Borders + Stage cleanly completes single atomic recreate restoring scroll position.
+│                   │    └── FAIL: Second toggle within 2000ms silently drops recreate leaving UI desynced.
+│                   ├── 🗄️ [Master DB [Offline]]₂․₃․₁․₁․₁: `system_registry.ui_config_hash`, `valuebase_schema.json`
+│                   │    └── 🗄️ [Sub Master/Fact DB]₂․₃․₁․₁․₁․₂: `SettingsHierarchyRegistry` (`CATEGORY_MAP_AESTHETICS`)
+│                   │         └── 🗄️ [Transaction DB]₂․₃․₁․₁․₁․₁․₂: `sys_log.ui_architect_audit`
+```

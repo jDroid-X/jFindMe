@@ -84,11 +84,12 @@ public class GeofenceNotificationActivity extends com.jdroidx.jfindme.ui.base.Ba
         header.addView(titleBundle);
 
         // 📤 Export / Share Logs Action Button
+        int btnSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int btnPad = Math.max(4, btnSize / 6);
         ImageView btnExport = new ImageView(this);
         btnExport.setImageResource(android.R.drawable.ic_menu_share);
         btnExport.setColorFilter(getGradientOverlayText());
-        btnExport.setPadding(scale(15), scale(15), scale(15), scale(15));
-        int btnSize = UiArchitect.getResponsiveIconSize(this, "ICON_STANDARD");
+        btnExport.setPadding(btnPad, btnPad, btnPad, btnPad);
         btnExport.setOnClickListener(v -> exportAuditLogs());
         header.addView(btnExport, new LinearLayout.LayoutParams(btnSize, btnSize));
 
@@ -96,7 +97,7 @@ public class GeofenceNotificationActivity extends com.jdroidx.jfindme.ui.base.Ba
         ImageView btnClear = new ImageView(this);
         btnClear.setImageResource(android.R.drawable.ic_menu_delete);
         btnClear.setColorFilter(getGradientOverlayText());
-        btnClear.setPadding(scale(15), scale(15), scale(15), scale(15));
+        btnClear.setPadding(btnPad, btnPad, btnPad, btnPad);
         btnClear.setOnClickListener(v -> {
             UiArchitect.showConfirmationDialog(this,
                 "PURGE AUDIT LOGS?",
@@ -173,12 +174,15 @@ public class GeofenceNotificationActivity extends com.jdroidx.jfindme.ui.base.Ba
             tab.setText(filters[i]);
             tab.setPadding(scale(10), scale(6), scale(10), scale(6));
             tab.setGravity(Gravity.CENTER);
-            tab.setTextSize(10.5f);
+            tab.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
             tab.setTypeface(null, Typeface.BOLD);
             
             if (activeFilter == i) {
-                tab.setTextColor(Color.WHITE);
-                applySolidCardGeometry(tab, getGradientStart(), 14f);
+                tab.setTextColor(getGradientOverlayText());
+                android.graphics.drawable.GradientDrawable activeBg = new android.graphics.drawable.GradientDrawable();
+                activeBg.setColor(getGradientStart());
+                activeBg.setCornerRadius(scaleRadius(14f));
+                tab.setBackground(activeBg);
             } else {
                 tab.setTextColor(getSecondaryTextColor());
                 applySolidCardGeometry(tab, getCardColor(), 14f);
@@ -402,8 +406,7 @@ public class GeofenceNotificationActivity extends com.jdroidx.jfindme.ui.base.Ba
         builder.setNegativeButton("DISMISS", null);
 
         android.app.AlertDialog dialog = builder.create();
-        dialog.show();
-        applyDialogTheme(dialog);
+        showSafeDialog(dialog);
     }
 
     private View createDetailRow(String label, String value) {

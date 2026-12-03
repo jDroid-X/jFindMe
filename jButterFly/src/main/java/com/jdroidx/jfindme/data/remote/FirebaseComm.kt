@@ -17,6 +17,12 @@ import android.os.Looper
 import kotlin.math.pow
 
 /**
+ * ============================================================================
+ * [Variables]          : rtdbInstance, activeListeners, lookupRef
+ * [Constants]          : NODE_DEVICES, NODE_LOOKUP_INDICES, NODE_PAIRING, SUB_*
+ * [Dependencies]       : FirebaseDatabase, IdSanitizer, ForensicTimeUtils
+ * [Integration Points] : RemoteSyncCoordinator, LocationRepository, DeviceRepository
+ * ============================================================================
  * Singleton to manage Firebase Database communication.
  * Standardizes access to tracking, user, and history nodes.
  */
@@ -67,11 +73,12 @@ object FirebaseComm {
     const val NODE_RELATIONSHIPS = "relationships"
     const val NODE_DIAGNOSTICS = "diagnostics"
 
+    // [Variables] db | [Constants] 4MB safe persistence cache ceiling | [Dependencies] FirebaseDatabase | [Integration Points] Global RTDB singleton
     val database: FirebaseDatabase by lazy {
         val db = FirebaseDatabase.getInstance()
         try { 
             db.setPersistenceEnabled(true)
-            db.setPersistenceCacheSizeBytes(10 * 1024 * 1024L)
+            db.setPersistenceCacheSizeBytes(4 * 1024 * 1024L)
         } catch (e: Exception) {}
         db
     }
@@ -142,31 +149,10 @@ object FirebaseComm {
 
     // 🛡️ CANONICAL AGENT ID SANITIZER: Strips GRP_, DEV_, and HW_ prefixes ensuring only valid hardware keys access /devices
     // [Variables] clean: String, stripped: Boolean, prev: String
-    // [Constants] None | [Dependencies] Regex | [Integration Points] Master RTDB /devices node accessor SSOT
+    // [Constants] None | [Dependencies] IdSanitizer | [Integration Points] Master RTDB /devices node accessor SSOT
     @JvmStatic
     fun sanitizeAgentId(id: String?): String {
-        if (id.isNullOrBlank()) return ""
-        var clean = id.trim().uppercase()
-        if (clean.startsWith("UNKNOWN")) return ""
-        // Iterative prefix stripper to handle single or nested prefixes (e.g. GRP_, DEV_, HW_, HW_HW_)
-        var stripped = true
-        while (stripped) {
-            val prev = clean
-            if (clean.startsWith("GRP_")) clean = clean.removePrefix("GRP_")
-            if (clean.startsWith("DEV_")) clean = clean.removePrefix("DEV_")
-            if (clean.startsWith("HW_")) clean = clean.removePrefix("HW_")
-            stripped = (clean != prev)
-        }
-        clean = clean.filter { it.isLetterOrDigit() }
-        if (clean.startsWith("UNKNOWN")) return ""
-        // Silicon derivation compression: If 12-character raw silicon serial (e.g. 2C819R121042), compress first 4 + last 4
-        if (clean.length == 12) {
-            clean = clean.take(4) + clean.takeLast(4)
-        } else if (clean.length > 8) {
-            clean = clean.take(4) + clean.takeLast(4)
-        }
-        // SSOT Invariant: Only return valid 8-character hardware keys. Never pad with artificial zeroes into phantom nodes.
-        return if (clean.length == 8) clean else ""
+        return com.jdroidx.jfindme.utils.IdSanitizer.sanitizeAgentId(id)
     }
 
     // 🛡️ GRANULAR GEOFENCING TREE ACCESSORS: Creator -> SafeZone -> Target Device -> Notifications (Date-Grouped)
@@ -386,19 +372,21 @@ object FirebaseComm {
                 "status" to status
             )
 
+            val displayVersion = if (versionName.contains("V", ignoreCase = true)) versionName else "V$versionName"
+
             // 1. Sync device-specific version node regardless of publish status
-            getVersionUpdateDetailRef(agentId, "V$versionName").setValue(metaMap)
+            getVersionUpdateDetailRef(agentId, displayVersion).setValue(metaMap)
             getVersionUpdatesDeviceRef(agentId).child("latest").setValue(metaMap)
 
             // 🚀 SSOT Bi-directional Parity: Mirror live version metadata to device and telemetry nodes
             val devUpdates = mapOf<String, Any>(
                 "version_code" to versionCode,
                 "version_name" to versionName,
-                "app_version" to "V$versionName (Build $versionCode)",
+                "app_version" to "$displayVersion (Build $versionCode)",
                 "updated_at" to now
             )
             devicesRef.child(agentId).child("device").updateChildren(devUpdates)
-            devicesRef.child(agentId).child("telemetry").child("app_version").setValue("V$versionName (Build $versionCode)")
+            devicesRef.child(agentId).child("telemetry").child("app_version").setValue("$displayVersion (Build $versionCode)")
 
             // 2. Only promote to global fleet master release when explicitly publishing or if master is uninitialized
             if (status == "PUBLISHED_MASTER") {
@@ -811,11 +799,7 @@ object FirebaseComm {
      */
     @JvmStatic
     fun isAgentIdValid(id: String): Boolean {
-        if (id.isEmpty()) return false
-        val clean = if (id.startsWith("HW_", ignoreCase = true)) id.substring(3).trim().uppercase() else id.trim().uppercase()
-        if (clean.length == 8 && clean.matches(Regex("^[A-Z0-9]+$"))) return true
-        if (id.length in 20..40 && id.matches(Regex("^[a-zA-Z0-9_-]+$"))) return true
-        return clean.length in 6..12 && clean.matches(Regex("^[A-Z0-9_-]+$"))
+        return com.jdroidx.jfindme.utils.IdSanitizer.isAgentIdValid(id)
     }
 
     @JvmStatic
@@ -883,72 +867,54 @@ object FirebaseComm {
     }
 
     /**
-     * 🧹 CLOUD DEDUPLICATION ENGINE: Purges 28-character Auth UID nodes mistakenly created under /devices
-     * and consolidates all telemetry and profile markers under the canonical 8-character Agent ID nodes.
+     * 🧹 CLOUD DEDUPLICATION ENGINE: Scoped strictly to local device's Auth UID & canonical Agent ID
+     * (Never reads root /devices, which is restricted by Firebase RTDB rules and triggers SyncTree Permission denied).
      */
     @JvmStatic
     fun purgeLegacyAuthUidNodes() {
-        devicesRef.addListenerForSingleValueEvent(object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val authUidNodes = mutableListOf<DataSnapshot>()
-                val validAgentMap = mutableMapOf<String, String>() // authUid -> agentId
+        val authUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+        val ctx = com.jdroidx.jfindme.JFindMeApplication.getContext() ?: return
+        val selfAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(ctx)
+        if (authUid.isNullOrBlank() || selfAgentId.isBlank() || !isAgentIdValid(selfAgentId)) return
 
-                snapshot.children.forEach { child ->
-                    val key = child.key ?: return@forEach
-                    if (isAgentIdValid(key)) {
-                        val authUid = child.child("Identity").child("auth_uid").getValue(String::class.java)
-                        if (!authUid.isNullOrEmpty()) {
-                            validAgentMap[authUid] = key
-                            registerLookupIndex(authUid, key)
-                        }
-
-                        // 🧹 Clean nested duplicate child node (Image 1: /devices/{agentId}/{agentId})
-                        if (child.hasChild(key)) {
-                            SystemLogger.w("FirebaseComm", "🧹 Purging nested duplicate child node /devices/$key/$key")
-                            child.child(key).ref.removeValue()
-                        }
-
-                        // 🧹 Clean rogue HW_ child subnodes (Image 2: /devices/{agentId}/HW_...)
-                        for (subChild in child.children) {
-                            val subKey = subChild.key ?: continue
-                            if (subKey.startsWith("HW_")) {
-                                SystemLogger.w("FirebaseComm", "🧹 Purging rogue HW_ child node /devices/$key/$subKey")
-                                subChild.ref.removeValue()
-                            }
-                        }
-
-                        // 🧹 Clean root level fcm_token and move to Identity subnode (SSOT)
-                        if (child.hasChild("fcm_token")) {
-                            val tokenVal = child.child("fcm_token").getValue(String::class.java)
-                            if (!tokenVal.isNullOrEmpty()) {
-                                child.child("Identity").child("fcm_token").ref.setValue(tokenVal)
-                            }
-                            child.child("fcm_token").ref.removeValue()
-                        }
-                    } else {
-                        authUidNodes.add(child)
+        devicesRef.child(selfAgentId).get().addOnSuccessListener { selfSnap ->
+            if (selfSnap.exists()) {
+                if (selfSnap.hasChild(selfAgentId)) {
+                    SystemLogger.w("FirebaseComm", "🧹 Purging nested duplicate child node /devices/$selfAgentId/$selfAgentId")
+                    selfSnap.child(selfAgentId).ref.removeValue()
+                }
+                for (subChild in selfSnap.children) {
+                    val subKey = subChild.key ?: continue
+                    if (subKey.startsWith("HW_")) {
+                        SystemLogger.w("FirebaseComm", "🧹 Purging rogue HW_ child node /devices/$selfAgentId/$subKey")
+                        subChild.ref.removeValue()
                     }
                 }
-
-                authUidNodes.forEach { duplicateSnap ->
-                    val authUidKey = duplicateSnap.key ?: return@forEach
-                    SystemLogger.w("FirebaseComm", "🧹 DEDUPLICATION: Purging rogue Auth UID node /devices/$authUidKey")
-                    
-                    val targetAgentId = validAgentMap[authUidKey]
-                    if (targetAgentId != null) {
-                        val targetRef = devicesRef.child(targetAgentId)
-                        if (duplicateSnap.hasChild("device/live") && !snapshot.child(targetAgentId).hasChild("device/live")) {
-                            targetRef.child("device/live").setValue(duplicateSnap.child("device/live").value)
-                        }
-                        if (duplicateSnap.hasChild("profile") && !snapshot.child(targetAgentId).hasChild("profile")) {
-                            targetRef.child("profile").setValue(duplicateSnap.child("profile").value)
-                        }
+                if (selfSnap.hasChild("fcm_token")) {
+                    val tokenVal = selfSnap.child("fcm_token").getValue(String::class.java)
+                    if (!tokenVal.isNullOrEmpty()) {
+                        selfSnap.child("Identity").child("fcm_token").ref.setValue(tokenVal)
                     }
-                    devicesRef.child(authUidKey).removeValue()
+                    selfSnap.child("fcm_token").ref.removeValue()
+                }
+                registerLookupIndex(authUid, selfAgentId)
+            }
+
+            if (authUid != selfAgentId && !isAgentIdValid(authUid)) {
+                devicesRef.child(authUid).get().addOnSuccessListener { duplicateSnap ->
+                    if (!duplicateSnap.exists()) return@addOnSuccessListener
+                    SystemLogger.w("FirebaseComm", "🧹 DEDUPLICATION: Purging rogue Auth UID node /devices/$authUid")
+                    val targetRef = devicesRef.child(selfAgentId)
+                    if (duplicateSnap.hasChild("device/live") && !selfSnap.hasChild("device/live")) {
+                        targetRef.child("device/live").setValue(duplicateSnap.child("device/live").value)
+                    }
+                    if (duplicateSnap.hasChild("profile") && !selfSnap.hasChild("profile")) {
+                        targetRef.child("profile").setValue(duplicateSnap.child("profile").value)
+                    }
+                    devicesRef.child(authUid).removeValue()
                 }
             }
-            override fun onCancelled(error: DatabaseError) {}
-        })
+        }
     }
 
     @JvmStatic
@@ -1177,38 +1143,7 @@ object FirebaseComm {
     @JvmStatic
     @JvmOverloads
     fun getForensicTimestamp(input: Any? = System.currentTimeMillis()): String {
-        if (input == null) return getForensicTimestamp(System.currentTimeMillis())
-        if (input is String) {
-            val s = input.trim()
-            if (s.length == 16 && s.matches(Regex("^\\d{16}$"))) return s
-            if (s.matches(Regex("^\\d{13}$"))) {
-                val num = s.toLongOrNull()
-                if (num != null) return getForensicTimestamp(num)
-            }
-            if (s.matches(Regex("^\\d{10}$"))) {
-                val num = s.toLongOrNull()
-                if (num != null) return getForensicTimestamp(num * 1000L)
-            }
-            val patterns = arrayOf("yyyyMMddHHmmssSS", "yyyyMMddHHmmss", "yyyyMMdd", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss")
-            for (p in patterns) {
-                try {
-                    val sdf = java.text.SimpleDateFormat(p, java.util.Locale.US)
-                    val d = sdf.parse(if (s.length > p.length) s.substring(0, p.length) else s)
-                    if (d != null) return getForensicTimestamp(d.time)
-                } catch (e: Exception) {}
-            }
-            if (s.isBlank()) return getForensicTimestamp(System.currentTimeMillis())
-        }
-        
-        val timeMs = when (input) {
-            is Long -> input
-            is Number -> input.toLong()
-            else -> System.currentTimeMillis()
-        }
-        
-        val sdf = java.text.SimpleDateFormat("yyyyMMddHHmmssSS", java.util.Locale.US)
-        val formatted = sdf.format(java.util.Date(timeMs))
-        return if (formatted.length > 16) formatted.take(16) else formatted.padEnd(16, '0')
+        return com.jdroidx.jfindme.utils.ForensicTimeUtils.getForensicTimestamp(input)
     }
 
     /**
@@ -1629,6 +1564,7 @@ object FirebaseComm {
         val now = getForensicTimestamp()
         val payload = profileData.toMutableMap()
         payload["updated_at"] = now
+        payload["updated_at_server_epoch"] = com.google.firebase.database.ServerValue.TIMESTAMP
 
         getProfileRef(agentId).updateChildren(payload).addOnSuccessListener {
             SystemLogger.i("FirebaseComm", "SSOT Profile Atomic Update Success for $agentId")
@@ -1657,7 +1593,8 @@ object FirebaseComm {
         val cleanGroup = newGroup.trim().ifEmpty { "DEFAULT" }
         val groupPayload = mapOf<String, Any>(
             "group" to cleanGroup,
-            "updated_at" to getForensicTimestamp()
+            "updated_at" to getForensicTimestamp(),
+            "updated_at_server_epoch" to com.google.firebase.database.ServerValue.TIMESTAMP
         )
         devicesRef.child(cleanId).child("device").updateChildren(groupPayload).addOnSuccessListener {
             SystemLogger.i("FirebaseComm", "Device group partition updated to '$cleanGroup' for $cleanId")

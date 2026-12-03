@@ -2,6 +2,8 @@ package com.jdroidx.jfindme.ui.map;
 
 import android.Manifest;
 import android.animation.ValueAnimator;
+import android.app.AlertDialog;
+import java.util.List;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -80,6 +82,12 @@ import java.util.Set;
 import kotlin.Unit;
 
 /**
+ * ============================================================================
+ * [Variables]          : googleMap, viewModel, locationEngine, mapEngine, markerClusterer
+ * [Constants]          : EXTRA_FROM_SPLASH, TAG, DEFAULT_ZOOM
+ * [Dependencies]       : BaseActivityJava, MapViewModel, NavigationContracts, GoogleMap
+ * [Integration Points] : SettingsActivity, GeofenceActivity, PersonDetailsActivity, HistoryActivity
+ * ============================================================================
  * Main -> UI Engine -> MapScreen -> MapActivity (L3-L5)
  * ENTERPRISE EDITION: Restored full feature set with RBAC and Background Sync logic.
  */
@@ -164,9 +172,29 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
 
     private kotlin.jvm.functions.Function2<String, java.util.Map<String, Object>, kotlin.Unit> closedLoopAvatarCallback;
 
+    private android.content.BroadcastReceiver drivingPreciseReceiver;
+    private static final int DRIVING_PRECISE_LOCATION_PERMISSION_CODE = 1008;
+
+    private volatile boolean isMapAsyncRequested = false;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         SystemLogger.i(TAG, "MapActivity [onCreate] executed. Starting UI Engine...");
+
+        drivingPreciseReceiver = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(Context ctx, Intent intent) {
+                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestPreciseLocationForDriving(
+                    MapActivity.this, DRIVING_PRECISE_LOCATION_PERMISSION_CODE
+                );
+            }
+        };
+        androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            drivingPreciseReceiver,
+            new android.content.IntentFilter(com.jdroidx.jfindme.engine.location.LocationEngine.ACTION_REQUEST_PRECISE_DRIVING),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        );
 
         // 🚀 QA Fix: Initialize ViewModel BEFORE super.onCreate
         // This prevents NullPointerException in createLayout/createTopZone logic which is triggered by super.onCreate
@@ -214,21 +242,46 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
 
         // 🧬 Closed-Loop Avatar & Profile Callback (LOOP-001)
         closedLoopAvatarCallback = (agentId, payload) -> {
-            if (agentId != null) {
+            String selfAid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+            String cleanSelf = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(selfAid);
+            String cleanIncoming = (agentId != null && !agentId.isEmpty())
+                ? com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(agentId) : "";
+            String currentAuthUid = com.google.firebase.auth.FirebaseAuth.getInstance().getUid();
+            boolean isSelfEvent = cleanIncoming.isEmpty()
+                || cleanIncoming.equalsIgnoreCase(cleanSelf)
+                || (currentAuthUid != null && agentId != null && agentId.equalsIgnoreCase(currentAuthUid))
+                || "SELF_USER".equals(agentId);
+
+            if (isSelfEvent) {
+                com.jdroidx.jfindme.utils.AvatarLoader.evictSelf();
+            }
+            if (agentId != null && !agentId.isEmpty()) {
                 localAvatarMemoryCache.remove(agentId);
+                com.jdroidx.jfindme.engine.map.MultiMarkerEngine.invalidateDevice(agentId);
+            } else {
+                com.jdroidx.jfindme.engine.map.MultiMarkerEngine.invalidateAllIconsOnly();
             }
             runOnUiThread(() -> {
                 // 🛡️ FIX-8: Guard against stale callback referencing destroyed activity
                 if (!MapActivity.this.isFinishing() && !MapActivity.this.isDestroyed()) {
                     String currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().getUid();
                     if (currentUid == null) return; // skip if user not authenticated
-                    if (navDrawerAvatar != null) {
-                        com.jdroidx.jfindme.utils.AvatarLoader.bindCurrentUserAvatar(this, navDrawerAvatar);
+                    if (isSelfEvent) {
+                        if (navDrawerAvatar != null) {
+                            com.jdroidx.jfindme.utils.AvatarLoader.bindCurrentUserAvatar(this, navDrawerAvatar);
+                        }
+                        if (headerAvatar != null) {
+                            com.jdroidx.jfindme.utils.AvatarLoader.bindCurrentUserAvatar(this, headerAvatar);
+                        }
+                        if (navDrawerTitle != null) {
+                            navDrawerTitle.setText(com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this));
+                        }
+                        triggerCalloutRefresh();
                     }
-                    if (navDrawerTitle != null) {
-                        navDrawerTitle.setText(com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this));
+                    if (viewModel != null && viewModel.getUserLocations().getValue() != null) {
+                        updateFloatingDevicePanel(viewModel.getUserLocations().getValue(), lastKnownLocation);
+                        scheduleThrottledMarkerRender(viewModel.getUserLocations().getValue());
                     }
-                    triggerCalloutRefresh();
                 }
             });
             return kotlin.Unit.INSTANCE;
@@ -274,6 +327,11 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         if (closedLoopAvatarCallback != null) {
             com.jdroidx.jfindme.engine.sync.AvatarSyncEngine.unregisterClosedLoopCallback(closedLoopAvatarCallback);
         }
+        if (drivingPreciseReceiver != null) {
+            try {
+                unregisterReceiver(drivingPreciseReceiver);
+            } catch (Exception ignored) {}
+        }
         if (mapRenderHandler != null) {
             mapRenderHandler.removeCallbacksAndMessages(null);
         }
@@ -311,15 +369,49 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         if (selectedUserId != null && googleMap != null) {
             locateTargetWithHistoryFallback(selectedUserId);
         }
-        // [Variables] intent | [Constants] "LAUNCH_PANEL", "RADAR", "BUTTERFLY_POINT", "BUTTERFLY" | [Dependencies] Handler, Looper, ButterflyPointDialog | [Integration Points] MapActivity onNewIntent deep-link routing
-        if (intent != null && "RADAR".equals(intent.getStringExtra("LAUNCH_PANEL"))) {
-            intent.removeExtra("LAUNCH_PANEL");
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this::openLocateDrawer, 300);
-        } else if (intent != null && ("BUTTERFLY_POINT".equals(intent.getStringExtra("LAUNCH_PANEL")) || "BUTTERFLY".equals(intent.getStringExtra("LAUNCH_PANEL")))) {
-            intent.removeExtra("LAUNCH_PANEL");
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> ButterflyPointDialog.show(this), 300);
-        }
+        // [Variables] intent | [Constants] "LAUNCH_PANEL", "RADAR", "BUTTERFLY_POINT", "BUTTERFLY", "DEVICE_SHARING" | [Dependencies] Handler, Looper, ButterflyPointDialog | [Integration Points] MapActivity onNewIntent deep-link routing
+        handleDeepLinkLaunchPanel(intent, 300);
         checkAndFocusPendingButterflyPoint();
+    }
+
+    /**
+     * 🦋 Unified Deep-Link Launch Panel Router (Eliminates duplicate onNewIntent/onCreate panel logic)
+     * [Variables] panel, tUid, tName, tLat, tLng | [Constants] LAUNCH_PANEL | [Dependencies] ButterflyPointDialog, showDeviceSharingWizard | [Integration Points] TacticalActionDispatcher.launchMapPanel
+     */
+    private void handleDeepLinkLaunchPanel(Intent intent, long delayMs) {
+        if (intent == null) return;
+        String panel = intent.getStringExtra("LAUNCH_PANEL");
+        if (panel == null || panel.isEmpty()) return;
+        intent.removeExtra("LAUNCH_PANEL");
+
+        String tUid = intent.getStringExtra("TARGET_UID");
+        if (tUid == null || tUid.isEmpty()) tUid = intent.getStringExtra("target_uid");
+        String tName = intent.getStringExtra("TARGET_NAME");
+        if (tName == null || tName.isEmpty()) tName = intent.getStringExtra("target_name");
+        double tLat = intent.getDoubleExtra("TARGET_LAT", 0.0);
+        double tLng = intent.getDoubleExtra("TARGET_LNG", 0.0);
+
+        final String finalUid = tUid;
+        final String finalName = (tName != null && !tName.isEmpty()) ? tName : "Peer";
+
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if ("RADAR".equals(panel)) {
+                openLocateDrawer();
+            } else if ("BUTTERFLY_POINT".equals(panel) || "BUTTERFLY".equals(panel)) {
+                if (finalUid != null && !finalUid.isEmpty()) {
+                    ButterflyPointDialog.showForTarget(this, finalUid, finalName, tLat, tLng);
+                } else {
+                    ButterflyPointDialog.show(this);
+                }
+            } else if ("DEVICE_SHARING".equals(panel)) {
+                if (finalUid != null && !finalUid.isEmpty()) {
+                    showDeviceSharingWizard(finalUid, finalName, null);
+                } else {
+                    showDeviceSharingHubDialog();
+                }
+            }
+        }, delayMs);
     }
 
     private void checkAndFocusPendingButterflyPoint() {
@@ -401,7 +493,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
 
         binding.menuIcon.setColorFilter(getGradientMid());
         applyAccessibility(binding.menuIcon, "Open Navigation Drawer");
-        binding.menuIcon.setOnClickListener(v -> { if (drawerLayout != null) drawerLayout.openDrawer(Gravity.START); });
+        binding.menuIcon.setOnClickListener(v -> { if (drawerLayout != null) drawerLayout.openDrawer(androidx.core.view.GravityCompat.START); });
         
         String currentSsotName = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
         if (binding.tvNickName != null) {
@@ -628,9 +720,10 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             }
         }
 
-        // 1. Re-Target and Re-Sync Map Fragment only if uninitialized
+        // 1. Re-Target and Re-Sync Map Fragment only if uninitialized and not already requested
         SupportMapFragment mapFragment = (SupportMapFragment) getSupportFragmentManager().findFragmentById(com.jdroidx.jfindme.R.id.map_container);
-        if (mapFragment != null && googleMap == null) {
+        if (mapFragment != null && googleMap == null && !isMapAsyncRequested) {
+            isMapAsyncRequested = true;
             mapFragment.getMapAsync(this);
         }
 
@@ -655,8 +748,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
     private void setupGridMatrix() {
         TextView label = new TextView(this);
         label.setText("⚡ MISSION CONTROL");
-        label.setTextColor(Color.parseColor("#94A3B8"));
-        label.setTextSize(9.5f);
+        label.setTextColor(getSecondaryTextColor());
+        label.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         label.setTypeface(null, Typeface.BOLD);
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
             label.setLetterSpacing(0.04f);
@@ -701,14 +794,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             }, 1000);
         }
 
-        // [Variables]: launchPanel | [Constants]: LAUNCH_PANEL, RADAR, BUTTERFLY_POINT, BUTTERFLY | [Dependencies]: Handler, Looper, ButterflyPointDialog | [Integration Points]: Tactical Proximity Radar & Butterfly Hub Deep-Link Handshake
-        if (getIntent() != null && "RADAR".equals(getIntent().getStringExtra("LAUNCH_PANEL"))) {
-            getIntent().removeExtra("LAUNCH_PANEL");
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this::openLocateDrawer, 600);
-        } else if (getIntent() != null && ("BUTTERFLY_POINT".equals(getIntent().getStringExtra("LAUNCH_PANEL")) || "BUTTERFLY".equals(getIntent().getStringExtra("LAUNCH_PANEL")))) {
-            getIntent().removeExtra("LAUNCH_PANEL");
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> ButterflyPointDialog.show(this), 600);
-        }
+        // [Variables]: launchPanel | [Constants]: LAUNCH_PANEL, RADAR, BUTTERFLY_POINT, BUTTERFLY, DEVICE_SHARING | [Dependencies]: Handler, Looper, ButterflyPointDialog | [Integration Points]: Tactical Proximity Radar & Butterfly Hub Deep-Link Handshake
+        handleDeepLinkLaunchPanel(getIntent(), 600);
     }
 
 
@@ -983,7 +1070,10 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         final Runnable runnable = new Runnable() {
             @Override
             public void run() {
-                if (!dialog.isShowing()) return;
+                if (isFinishing() || isDestroyed() || !dialog.isShowing()) {
+                    handler.removeCallbacks(this);
+                    return;
+                }
                 countdown[0]--;
                 if (countdown[0] > 0) {
                     dialog.setMessage("Broadcasting emergency SOS beacon to guardians in " + countdown[0] + " seconds...\n\nTap CANCEL to abort.");
@@ -999,7 +1089,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                 }
             }
         };
-        dialog.show();
+        showSafeDialog(dialog);
         com.jdroidx.jfindme.engine.alert.AlertManager.vibrate(MapActivity.this, 200L);
         handler.postDelayed(runnable, 1000);
     }
@@ -1096,7 +1186,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                 if (isFinishing() || isDestroyed()) return;
 
                 if (rawLocs.isEmpty()) {
-                    new android.app.AlertDialog.Builder(this)
+                    showSafeDialog(new android.app.AlertDialog.Builder(this)
                         .setTitle("📡 No Connected Devices Found")
                         .setMessage("There are currently no active tracking nodes in your network group.\n\nWould you like to pair a new device or scan a QR pairing code?")
                         .setPositiveButton("🔗 PAIR DEVICE", (d, w) -> {
@@ -1106,8 +1196,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                             if (viewModel != null) viewModel.refreshLocations();
                             Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_map_scanning_network_matrix), Toast.LENGTH_SHORT).show();
                         })
-                        .setNegativeButton("CANCEL", null)
-                        .show();
+                        .setNegativeButton("CANCEL", null));
                     return;
                 }
 
@@ -1227,10 +1316,12 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         selfInfoCol.setPadding((int)(12 * dm.density), 0, 0, 0);
         selfInfoCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
+        boolean isDarkRadar = ThemeManager.isDarkTheme(getResolvedThemeId());
+        int radarEmerald = isDarkRadar ? Color.parseColor("#00E676") : Color.parseColor("#047857");
         TextView selfTitle = new TextView(this);
         selfTitle.setText("📍 1. FIND CURRENT LOCATION (MY DEVICE)");
-        selfTitle.setTextColor(Color.parseColor("#00E676"));
-        selfTitle.setTextSize(13);
+        selfTitle.setTextColor(radarEmerald);
+        selfTitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
         selfTitle.setTypeface(null, Typeface.BOLD);
         selfInfoCol.addView(selfTitle);
 
@@ -1241,7 +1332,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             selfSub.setText("Tap to center & lock camera to current live fix");
         }
         selfSub.setTextColor(getTextColor());
-        selfSub.setTextSize(11);
+        selfSub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         selfInfoCol.addView(selfSub);
 
         mySelfCard.addView(selfInfoCol);
@@ -1300,9 +1391,9 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             card.setFocusable(true);
             card.setClickable(true);
 
-            // Avatar Thumbnail
+            // Avatar Thumbnail (Stage-invariant universal avatar size)
             ImageView avatarImg = new ImageView(this);
-            int avatarSize = (int)(44 * dm.density);
+            int avatarSize = UiArchitect.getUniversalAvatarSize(this);
             LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(avatarSize, avatarSize);
             avLp.setMargins(0, 0, (int)(10 * dm.density), 0);
             avatarImg.setLayoutParams(avLp);
@@ -1323,8 +1414,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
 
             TextView nameTv = new TextView(this);
             nameTv.setText(displayName);
-            nameTv.setTextColor(isSelf ? Color.parseColor("#3B82F6") : getTextColor());
-            nameTv.setTextSize(13);
+            nameTv.setTextColor(isSelf ? (isDarkRadar ? Color.parseColor("#60A5FA") : Color.parseColor("#1D4ED8")) : getTextColor());
+            nameTv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
             nameTv.setTypeface(null, Typeface.BOLD);
             nameTv.setSingleLine(true);
             infoCol.addView(nameTv);
@@ -1359,7 +1450,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             TextView subTv = new TextView(this);
             subTv.setText(distStr + " • " + motionBadge + " • " + rag.getStatusText());
             subTv.setTextColor(rag.getStatusColor());
-            subTv.setTextSize(11);
+            subTv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
             infoCol.addView(subTv);
 
             card.addView(infoCol);
@@ -1368,16 +1459,16 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             if (u.getBatteryLevel() >= 0 && u.getBatteryLevel() <= 100) {
                 TextView batBadge = new TextView(this);
                 batBadge.setText(u.getBatteryLevel() + "% 🔋");
-                batBadge.setTextColor(u.getBatteryLevel() < 20 ? Color.parseColor("#EF4444") : Color.parseColor("#00E676"));
-                batBadge.setTextSize(10);
+                batBadge.setTextColor(u.getBatteryLevel() < 20 ? Color.parseColor("#EF4444") : radarEmerald);
+                batBadge.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
                 batBadge.setTypeface(null, Typeface.BOLD);
                 batBadge.setPadding((int)(6 * dm.density), (int)(3 * dm.density), (int)(6 * dm.density), (int)(3 * dm.density));
                 card.addView(batBadge);
             } else if (u.isCharging()) {
                 TextView batBadge = new TextView(this);
                 batBadge.setText("⚡Charging");
-                batBadge.setTextColor(Color.parseColor("#00E676"));
-                batBadge.setTextSize(10);
+                batBadge.setTextColor(radarEmerald);
+                batBadge.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
                 batBadge.setTypeface(null, Typeface.BOLD);
                 batBadge.setPadding((int)(6 * dm.density), (int)(3 * dm.density), (int)(6 * dm.density), (int)(3 * dm.density));
                 card.addView(batBadge);
@@ -1418,8 +1509,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             listLayout.addView(card);
         }
 
-            radarDialog.show();
-            applyDialogTheme(radarDialog);
+            showSafeDialog(radarDialog);
         });
     });
 }
@@ -1519,15 +1609,9 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
     private void showConnectBToCDialog(String devBUid, String devBName, UserLocation devB) {
         String selfAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
         String selfUid = FirebaseAuth.getInstance().getUid();
-        List<UserLocation> allLocations = (viewModel != null && viewModel.getUserLocations().getValue() != null) ? viewModel.getUserLocations().getValue() : new ArrayList<>();
-        
-        Set<String> excluded = new HashSet<>();
-        excluded.add(devBUid);
-        if (selfAgentId != null && !selfAgentId.isEmpty()) excluded.add(selfAgentId);
-        if (selfUid != null && !selfUid.isEmpty()) excluded.add(selfUid);
-
+        // 🛡️ OOPS MVC SSOT: Query SQLite DeviceRepository directly (offline-first discovery)
         List<Pair<String, String>> candidates = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this)
-            .resolveFleetCandidates(excluded, allLocations, false);
+            .resolveFleetCandidates(devBUid, false);
 
         if (candidates.isEmpty()) {
             UiArchitect.showInputPromptDialog(this, "Connect to Device C", "Enter Device C Agent ID to pair with " + devBName + ":", "", manualId -> {
@@ -1536,7 +1620,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                     if (com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(cleanCId)) {
                         showRelationshipChoiceDialog(devBUid, devBName, cleanCId, "Device " + cleanCId);
                     } else {
-                        UiArchitect.showValidationDialog(this, "Invalid ID", "Please enter a valid 8-character Agent ID (e.g. 4379A761).", null);
+                        UiArchitect.showValidationDialog(this, "Invalid ID", "Please enter a valid 8-character Agent ID.", null);
                     }
                 }
             });
@@ -1550,7 +1634,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         displayList.add("⌨️ Enter Device C ID Manually...");
 
         String[] items = displayList.toArray(new String[0]);
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🔗 Select Device C to Connect with " + devBName)
             .setItems(items, (dialog, which) -> {
                 dialog.dismiss();
@@ -1561,7 +1645,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                             if (com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(cleanCId)) {
                                 showRelationshipChoiceDialog(devBUid, devBName, cleanCId, "Device " + cleanCId);
                             } else {
-                                UiArchitect.showValidationDialog(this, "Invalid ID", "Please enter a valid 8-character Agent ID (e.g. 4379A761).", null);
+                                UiArchitect.showValidationDialog(this, "Invalid ID", "Please enter a valid 8-character Agent ID.", null);
                             }
                         }
                     });
@@ -1570,8 +1654,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                     showRelationshipChoiceDialog(devBUid, devBName, chosen.first, chosen.second);
                 }
             })
-            .setNegativeButton("CANCEL", null)
-            .show();
+            .setNegativeButton("CANCEL", null));
     }
 
     /**
@@ -1584,68 +1667,127 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             "🤝 Friends Relationship (Best Friend, Close Friend, Peer)"
         };
 
-        new android.app.AlertDialog.Builder(this)
+        AlertDialog catDialog = new android.app.AlertDialog.Builder(this)
             .setTitle("Relationship: " + devBName + " ↔ " + devCName)
             .setItems(catOptions, (dialog, which) -> {
                 dialog.dismiss();
+                if (isFinishing() || isDestroyed()) return;
                 if (which == 0) {
-                    // Family Selection
-                    String[] familyRoles = new String[]{
-                        "🛡️ Parent / Guardian (" + devBName + " is Guardian ↔ " + devCName + " is Child)",
-                        "👶 Child / Dependent (" + devBName + " is Child ↔ " + devCName + " is Guardian)",
-                        "💍 Spouse / Partner (Mutual Spouses)",
-                        "👨‍👩‍👧 Sibling / Family Member (Mutual Family)"
-                    };
-                    new android.app.AlertDialog.Builder(this)
+                    // Family Selection via SSOT Catalog
+                    List<com.jdroidx.jfindme.data.model.DeviceRoleEntry> familyEntries = DeviceRoleCatalog.INSTANCE.getFAMILY_ROLES();
+                    String[] familyRoles = new String[familyEntries.size()];
+                    for (int i = 0; i < familyEntries.size(); i++) {
+                        com.jdroidx.jfindme.data.model.DeviceRoleEntry entry = familyEntries.get(i);
+                        familyRoles[i] = entry.getIcon() + " " + entry.getTitle() + "\n   " + entry.getDescription();
+                    }
+                    AlertDialog famDialog = new android.app.AlertDialog.Builder(this)
                         .setTitle("👨‍👩‍👧 Family Role: " + devBName)
-                        .setItems(familyRoles, (famDialog, famWhich) -> {
-                            famDialog.dismiss();
+                        .setItems(familyRoles, (famDialogInst, famWhich) -> {
+                            famDialogInst.dismiss();
+                            if (isFinishing() || isDestroyed()) return;
+                            com.jdroidx.jfindme.data.model.DeviceRoleEntry chosenEntry = familyEntries.get(famWhich);
                             String roleB;
                             String roleC;
-                            switch (famWhich) {
-                                case 0: roleB = "Guardian"; roleC = "Child"; break;
-                                case 1: roleB = "Child"; roleC = "Guardian"; break;
-                                case 2: roleB = "Spouse"; roleC = "Spouse"; break;
-                                default: roleB = "Family"; roleC = "Family"; break;
+                            if ("CO_PARENT".equalsIgnoreCase(chosenEntry.getId())) {
+                                roleB = "Guardian"; roleC = "Child";
+                            } else if ("DEPENDENT_CHILD".equalsIgnoreCase(chosenEntry.getId())) {
+                                roleB = "Child"; roleC = "Guardian";
+                            } else if ("SPOUSE".equalsIgnoreCase(chosenEntry.getId())) {
+                                roleB = "Spouse"; roleC = "Spouse";
+                            } else if ("ELDER_CARE".equalsIgnoreCase(chosenEntry.getId())) {
+                                roleB = "Elder Care"; roleC = "Guardian";
+                            } else {
+                                roleB = chosenEntry.getTitle(); roleC = chosenEntry.getTitle();
                             }
-                            String confirmMsg = "Auto-connect " + devBName + " and " + devCName + " as Family (" + roleB + " ↔ " + roleC + ")?\n\nBoth devices will immediately see their mutual relationship across all screens.";
-                            UiArchitect.showConfirmationDialog(this, "Confirm Connection", confirmMsg, "Connect Now", "Cancel", () -> {
-                                executeDirectBToCConnection(devBUid, devBName, devCUid, devCName, roleB, roleC, true);
-                            }, null);
+                            showSharingPermissionsWizard(devBUid, devBName, devCUid, devCName, roleB, roleC, true, chosenEntry.getIcon(), chosenEntry.getDescription());
                         })
                         .setNegativeButton("BACK", (d, w) -> showRelationshipChoiceDialog(devBUid, devBName, devCUid, devCName))
-                        .show();
+                        .create();
+                    showSafeDialog(famDialog);
                 } else {
-                    // Friends Selection
-                    String[] friendRoles = new String[]{
-                        "🌟 Best Friends (Mutual)",
-                        "🤝 Close Friends (Mutual)",
-                        "👥 Friends / Peers (Mutual)",
-                        "🏢 Colleagues / Work (Mutual)"
-                    };
-                    new android.app.AlertDialog.Builder(this)
+                    // Friends Selection via SSOT Catalog
+                    List<com.jdroidx.jfindme.data.model.DeviceRoleEntry> friendEntries = DeviceRoleCatalog.INSTANCE.getFRIEND_ROLES();
+                    String[] friendRoles = new String[friendEntries.size()];
+                    for (int i = 0; i < friendEntries.size(); i++) {
+                        com.jdroidx.jfindme.data.model.DeviceRoleEntry entry = friendEntries.get(i);
+                        friendRoles[i] = entry.getIcon() + " " + entry.getTitle() + "\n   " + entry.getDescription();
+                    }
+                    AlertDialog frDialog = new android.app.AlertDialog.Builder(this)
                         .setTitle("🤝 Friends Role: " + devBName)
-                        .setItems(friendRoles, (frDialog, frWhich) -> {
-                            frDialog.dismiss();
-                            String roleB;
-                            String roleC;
-                            switch (frWhich) {
-                                case 0: roleB = "Best Friend"; roleC = "Best Friend"; break;
-                                case 1: roleB = "Close Friend"; roleC = "Close Friend"; break;
-                                case 2: roleB = "Friend"; roleC = "Friend"; break;
-                                default: roleB = "Colleague"; roleC = "Colleague"; break;
-                            }
-                            String confirmMsg = "Auto-connect " + devBName + " and " + devCName + " as Friends (" + roleB + " ↔ " + roleC + ")?\n\nBoth devices will immediately see their mutual relationship across all screens.";
-                            UiArchitect.showConfirmationDialog(this, "Confirm Connection", confirmMsg, "Connect Now", "Cancel", () -> {
-                                executeDirectBToCConnection(devBUid, devBName, devCUid, devCName, roleB, roleC, false);
-                            }, null);
+                        .setItems(friendRoles, (frDialogInst, frWhich) -> {
+                            frDialogInst.dismiss();
+                            if (isFinishing() || isDestroyed()) return;
+                            com.jdroidx.jfindme.data.model.DeviceRoleEntry chosenEntry = friendEntries.get(frWhich);
+                            String roleB = chosenEntry.getTitle();
+                            String roleC = chosenEntry.getTitle();
+                            showSharingPermissionsWizard(devBUid, devBName, devCUid, devCName, roleB, roleC, false, chosenEntry.getIcon(), chosenEntry.getDescription());
                         })
                         .setNegativeButton("BACK", (d, w) -> showRelationshipChoiceDialog(devBUid, devBName, devCUid, devCName))
-                        .show();
+                        .create();
+                    showSafeDialog(frDialog);
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            .create();
+        showSafeDialog(catDialog);
+    }
+
+    /**
+     * 🛡️ Step 3: Granular Deny-by-Default (0x00) Consent Matrix for MapActivity
+     */
+    private void showSharingPermissionsWizard(String devBUid, String devBName, String devCUid, String devCName, String roleB, String roleC, boolean isFamily, String icon, String desc) {
+        if (isFinishing() || isDestroyed()) return;
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int pad = scale(16);
+        container.setPadding(pad, pad, pad, pad);
+
+        TextView header = new TextView(this);
+        header.setText(icon + " " + roleB + " ↔ " + roleC);
+        header.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
+        header.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        header.setTextColor(getTextColor());
+        container.addView(header);
+
+        TextView sub = new TextView(this);
+        sub.setText("Connecting " + devBName + " with " + devCName + "\n" + desc);
+        sub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
+        sub.setTextColor(getSecondaryTextColor());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, scale(6), 0, scale(12));
+        sub.setLayoutParams(lp);
+        container.addView(sub);
+
+        // 🛡️ DYNAMIC PERMISSION BASELINE (Configurable in Settings, Deny-by-default SSOT)
+        boolean defGps = com.jdroidx.jfindme.utils.RegistryManager.getDefaultSharingGps(this);
+        boolean defSos = com.jdroidx.jfindme.utils.RegistryManager.getDefaultSharingSos(this);
+        final boolean[] permissions = new boolean[]{defGps, defSos};
+
+        View gpsSwitch = UiArchitect.createSwitchWithLabel(this, "🛰️ GPS Telemetry Sharing", "Live location tracking & history exchange", defGps, isChecked -> permissions[0] = isChecked);
+        container.addView(gpsSwitch);
+
+        View space = new View(this);
+        space.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, scale(8)));
+        container.addView(space);
+
+        View sosSwitch = UiArchitect.createSwitchWithLabel(this, "🚨 Emergency SOS Sharing", "Emergency siren override & distress broadcasts", defSos, isChecked -> permissions[1] = isChecked);
+        container.addView(sosSwitch);
+
+        AlertDialog permDialog = new android.app.AlertDialog.Builder(this)
+            .setTitle("Step 3 of 3: Sharing Permissions")
+            .setView(container)
+            .setPositiveButton("CONNECT NOW", (dialog, which) -> {
+                dialog.dismiss();
+                if (isFinishing() || isDestroyed()) return;
+                executeDirectBToCConnection(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, permissions[0], permissions[1]);
+            })
+            .setNegativeButton("BACK", (dialog, which) -> {
+                dialog.dismiss();
+                if (isFinishing() || isDestroyed()) return;
+                showRelationshipChoiceDialog(devBUid, devBName, devCUid, devCName);
+            })
+            .create();
+        showSafeDialog(permDialog);
     }
 
     /**
@@ -1654,6 +1796,11 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
      */
     // [Variables] devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, selfDevId, myGrp, msg, cm, netInfo, isOnline | [Constants] None | [Dependencies] PairingRepository, DatabaseHelper, FirebaseComm, UiArchitect, AngelLoader | [Integration Points] MapActivity, FamilyFriendsActivity, TrackingService
     private void executeDirectBToCConnection(String devBUid, String devBName, String devCUid, String devCName, String roleB, String roleC, boolean isFamily) {
+        executeDirectBToCConnection(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, true, true);
+    }
+
+    private void executeDirectBToCConnection(String devBUid, String devBName, String devCUid, String devCName, String roleB, String roleC, boolean isFamily, boolean allowGps, boolean allowSos) {
+        if (isFinishing() || isDestroyed()) return;
         // 📡 Zero-Connectivity Auto-Failover Sentinel
         android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         android.net.NetworkInfo netInfo = (cm != null) ? cm.getActiveNetworkInfo() : null;
@@ -1681,6 +1828,25 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         com.jdroidx.jfindme.utils.AngelLoader.show(this);
         com.jdroidx.jfindme.utils.AngelLoader.setStatus(this, "Auto-connecting " + devBName + " ↔ " + devCName + "...");
 
+        // 🛡️ Dynamic watchdog timer (Configurable via Settings) to guarantee AngelLoader never hangs
+        final long watchdogTimeoutMs = com.jdroidx.jfindme.utils.RegistryManager.getDeviceSharingTimeoutMs(this);
+        final long watchdogSec = watchdogTimeoutMs / 1000L;
+        final android.os.Handler watchdog = new android.os.Handler(android.os.Looper.getMainLooper());
+        final Runnable timeoutTask = () -> {
+            if (isFinishing() || isDestroyed()) return;
+            com.jdroidx.jfindme.utils.AngelLoader.hide(MapActivity.this);
+            UiArchitect.showConfirmationDialog(
+                MapActivity.this,
+                "⚠️ Device Sharing: Sync Timeout",
+                "Synchronization with " + devCName + " timed out after " + watchdogSec + " seconds.\n\nWould you like to retry or queue for background offline sync?",
+                "RETRY",
+                "QUEUE (TRY LATER)",
+                () -> executeDirectBToCConnection(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, allowGps, allowSos),
+                null
+            );
+        };
+        watchdog.postDelayed(timeoutTask, watchdogTimeoutMs);
+
         com.jdroidx.jfindme.data.repository.PairingRepository.executeClosedLoopDeviceSharing(
             this,
             myGrp,
@@ -1692,18 +1858,56 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                 @Override
                 public void onSyncDispatched(String syncSessionId) {
                     runOnUiThread(() -> {
-                        com.jdroidx.jfindme.utils.AngelLoader.setStatus(MapActivity.this, "Handshake dispatched (24h sync armed)... Awaiting device ACK...");
+                        if (isFinishing() || isDestroyed()) return;
+                        com.jdroidx.jfindme.utils.AngelLoader.setStatus(MapActivity.this, "Handshake dispatched... Awaiting peer ACK...");
                     });
                 }
 
                 @Override
                 public void onSyncComplete(String devAId, String devBId, long latencyMs) {
+                    watchdog.removeCallbacks(timeoutTask);
                     runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
                         com.jdroidx.jfindme.utils.AngelLoader.hide(MapActivity.this);
+                        com.jdroidx.jfindme.data.repository.DeviceRepository repoLocal = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(MapActivity.this);
+
+                        String famRoleB = isFamily ? roleB : "None";
+                        String frRoleB = isFamily ? "None" : roleB;
+                        String famRoleC = isFamily ? roleC : "None";
+                        String frRoleC = isFamily ? "None" : roleC;
+
+                        repoLocal.updateCitizenRole(devBUid, famRoleB, frRoleB, !isFamily, myGrp);
+                        repoLocal.updateCitizenRole(devCUid, famRoleC, frRoleC, !isFamily, myGrp);
+
+                        repoLocal.saveRosterNode(devBUid, devBName, roleB, "LIVE", false, !isFamily);
+                        repoLocal.saveRosterNode(devCUid, devCName, roleC, "LIVE", false, !isFamily);
+
+                        // 🛡️ Commit Granular Permission Bitmask to SQLite
+                        int permMask = (allowGps ? 0x01 : 0x00) | (allowSos ? 0x08 : 0x00);
+                        String shareId = "DSH_" + devBUid + "_" + devCUid;
+                        repoLocal.upsertDeviceSharing(shareId, devBUid, devCUid, selfDevId, roleB, permMask);
+                        repoLocal.updateMemberPermissionsMask(devCUid, permMask);
+
+                        java.util.Map<String, Object> profUpdateB = new java.util.HashMap<>();
+                        profUpdateB.put("role_family", famRoleB);
+                        profUpdateB.put("role_friend", frRoleB);
+                        profUpdateB.put("role_title", roleB);
+                        profUpdateB.put("is_friend", !isFamily);
+                        com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(devBUid).updateChildren(profUpdateB);
+
+                        java.util.Map<String, Object> profUpdateC = new java.util.HashMap<>();
+                        profUpdateC.put("role_family", famRoleC);
+                        profUpdateC.put("role_friend", frRoleC);
+                        profUpdateC.put("role_title", roleC);
+                        profUpdateC.put("is_friend", !isFamily);
+                        com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(devCUid).updateChildren(profUpdateC);
+
+                        com.jdroidx.jfindme.data.remote.FirebaseComm.getRelationshipsRef().child(myGrp).child("signals").child("refresh_roster").setValue(System.currentTimeMillis());
+
                         if (viewModel != null) {
                             viewModel.refreshAllData();
                         }
-                        String msg = devBName + " and " + devCName + " are now paired & synchronized (" + latencyMs + "ms). Both devices confirmed.";
+                        String msg = devBName + " and " + devCName + " are now paired & synchronized (" + latencyMs + "ms).";
                         UiArchitect.showSlideNotificationBanner(MapActivity.this, "DEVICE SHARING COMPLETE", msg, false, 4500, null, null);
                         Toast.makeText(MapActivity.this, "✅ " + msg, Toast.LENGTH_LONG).show();
                     });
@@ -1711,7 +1915,9 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
 
                 @Override
                 public void onSyncTimeout(String diagnosticReason) {
+                    watchdog.removeCallbacks(timeoutTask);
                     runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
                         com.jdroidx.jfindme.utils.AngelLoader.hide(MapActivity.this);
                         if (viewModel != null) {
                             viewModel.refreshAllData();
@@ -1724,7 +1930,9 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
 
                 @Override
                 public void onSyncFailed(String errorMessage) {
+                    watchdog.removeCallbacks(timeoutTask);
                     runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
                         com.jdroidx.jfindme.utils.AngelLoader.hide(MapActivity.this);
                         UiArchitect.showValidationDialog(MapActivity.this, "Device Sharing Failed", errorMessage, null);
                     });
@@ -2038,7 +2246,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                     })
                     .setNegativeButton("Done", null)
                     .create();
-                codeDialog.show();
+                showSafeDialog(codeDialog);
             });
         });
     }
@@ -2191,38 +2399,48 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         String tierLabel = currentTier == com.jdroidx.jfindme.engine.security.PrivacyEngine.PrivacyTier.PRECISE ? "🟢 PRECISE" :
                            currentTier == com.jdroidx.jfindme.engine.security.PrivacyEngine.PrivacyTier.FUZZY ? "🟡 FUZZY (GHOST JITTER)" : "🔵 FROZEN (LAST KNOWN)";
 
-        UiArchitect.OptionItem[] selfActions = new UiArchitect.OptionItem[]{
-            new UiArchitect.OptionItem("👤 My Profile & 3D Avatar", "Edit identity alias, photo, bio, and credentials", com.jdroidx.jfindme.R.drawable.ic_user_profile),
-            new UiArchitect.OptionItem("🔒 Privacy & Ghost Mode [" + tierLabel + "]", "Switch between Precise, Fuzzy (~500m jitter), and Frozen", com.jdroidx.jfindme.R.drawable.ic_privacy_lock),
-            new UiArchitect.OptionItem("📍 Recenter Map on My GPS", "Lock viewport to current GNSS coordinates", android.R.drawable.ic_menu_mylocation),
-            new UiArchitect.OptionItem("🚨 Emergency SOS Sentinel", "Broadcast 5-second countdown distress beacon to all guardians", android.R.drawable.ic_dialog_alert),
-            new UiArchitect.OptionItem("📋 Copy My GPS Coordinates", "Copy current latitude and longitude to clipboard", android.R.drawable.ic_menu_save)
+        // [Variables] selfGroups | [Constants] Identity, Butterfly Sharing (Position 2), Navigation, Safety | [Dependencies] UiArchitect.OptionGroup, UiArchitect.OptionItem, ButterflyPointActivity | [Integration Points] MapActivity
+        UiArchitect.OptionGroup[] selfGroups = new UiArchitect.OptionGroup[]{
+            new UiArchitect.OptionGroup("Identity", new UiArchitect.OptionItem[]{
+                new UiArchitect.OptionItem("My Profile", "Alias, photo, and bio", com.jdroidx.jfindme.R.drawable.ic_user_profile),
+                new UiArchitect.OptionItem("Privacy Mode", tierLabel, com.jdroidx.jfindme.R.drawable.ic_privacy_lock)
+            }),
+            new UiArchitect.OptionGroup("Butterfly Sharing", new UiArchitect.OptionItem[]{
+                new UiArchitect.OptionItem("Butterfly Point", "Shared rendezvous hub & live telemetry", com.jdroidx.jfindme.R.drawable.ic_butterfly_point),
+                new UiArchitect.OptionItem("Share Device", "Circle roles, co-guardian & connections", com.jdroidx.jfindme.R.drawable.ic_family_friends)
+            }),
+            new UiArchitect.OptionGroup("Navigation", new UiArchitect.OptionItem[]{
+                new UiArchitect.OptionItem("Recenter GPS", "Lock viewport to GNSS", android.R.drawable.ic_menu_mylocation),
+                new UiArchitect.OptionItem("Copy GPS", "Copy current coordinates", android.R.drawable.ic_menu_save)
+            }),
+            new UiArchitect.OptionGroup("Safety", new UiArchitect.OptionItem[]{
+                new UiArchitect.OptionItem("SOS Alert", "Broadcast emergency beacon", android.R.drawable.ic_dialog_alert)
+            })
         };
 
-        UiArchitect.showRichOptionsDialog(this, "👑 YOU (HOST DEVICE)", selfActions, (idx, label) -> {
-            switch (idx) {
-                case 0:
-                    startActivity(new Intent(this, com.jdroidx.jfindme.ui.settings.ProfileActivity.class));
-                    break;
-                case 1:
-                    showPrivacyTierSelectorDialog();
-                    break;
-                case 2:
-                    recenterCamera();
-                    break;
-                case 3:
-                    triggerEmergencySosDialog();
-                    break;
-                case 4:
-                    if (lastKnownLocation != null) {
-                        android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                        String coordStr = String.format(java.util.Locale.US, "%.6f, %.6f", lastKnownLocation.getLatitude(), lastKnownLocation.getLongitude());
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Coordinates", coordStr));
-                        Toast.makeText(this, "📋 Coordinates Copied: " + coordStr, Toast.LENGTH_SHORT).show();
-                    } else {
-                        Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_map_acquiring_gps_fix), Toast.LENGTH_SHORT).show();
-                    }
-                    break;
+        UiArchitect.showGroupedOptionsDialog(this, "👑 YOU (HOST DEVICE)", selfGroups, (idx, label) -> {
+            String l = label != null ? label : "";
+            if (l.contains("Profile")) {
+                startActivity(new Intent(this, com.jdroidx.jfindme.ui.settings.ProfileActivity.class));
+            } else if (l.contains("Privacy")) {
+                showPrivacyTierSelectorDialog();
+            } else if (l.contains("Butterfly Point")) {
+                startActivity(new Intent(this, com.jdroidx.jfindme.ui.management.ButterflyPointActivity.class));
+            } else if (l.contains("Share Device")) {
+                showDeviceSharingHubDialog();
+            } else if (l.contains("Recenter")) {
+                recenterCamera();
+            } else if (l.contains("SOS")) {
+                triggerEmergencySosDialog();
+            } else if (l.contains("Copy")) {
+                if (lastKnownLocation != null) {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    String coordStr = String.format(java.util.Locale.US, "%.6f, %.6f", lastKnownLocation.getLatitude(), lastKnownLocation.getLongitude());
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Coordinates", coordStr));
+                    Toast.makeText(this, "📋 Coordinates Copied: " + coordStr, Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_map_acquiring_gps_fix), Toast.LENGTH_SHORT).show();
+                }
             }
         });
     }
@@ -2475,11 +2693,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
 
     @Override
     protected void setupLogic() {
-        // ≡ƒº▒ UX Override: Architectural lifecycle fix -> Safely init after views configure
+        // 🧩 UX Override: Architectural lifecycle fix -> Safely init after views configure
         viewModel = new ViewModelProvider(this).get(MapViewModel.class);
-        
-        // ⚡ Cross-OEM / Xiaomi MIUI Battery Whitelist Hook: Protect background tracking on Redmi Note 7 Pro, Redmi Note 5 Pro, Redmi 9A/9i
-        com.jdroidx.jfindme.utils.MiuiOptimizationHelper.checkAndPromptMiuiOptimization(this);
         
         // 🔒 Back-Stack Protocol: Double-Tap Exit on Live Dashboard (Guarded against duplicate registration)
         if (backPressedCallback == null) {
@@ -2488,8 +2703,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                 @Override
                 public void handleOnBackPressed() {
                     // If Drawer Slider is active, Close the UI instead of tracking quit state
-                    if (drawerLayout != null && drawerLayout.isDrawerOpen(Gravity.START)) {
-                        drawerLayout.closeDrawer(Gravity.START);
+                    if (drawerLayout != null && drawerLayout.isDrawerOpen(androidx.core.view.GravityCompat.START)) {
+                        drawerLayout.closeDrawer(androidx.core.view.GravityCompat.START);
                         return;
                     }
                     
@@ -2506,16 +2721,28 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         }
         
         // 🗺️ Re-attach SupportMapFragment cleanly to fresh container
-        SupportMapFragment oldFragment = (SupportMapFragment) getSupportFragmentManager().findFragmentById(ID_MAP_CONTAINER);
-        if (oldFragment != null) {
-            getSupportFragmentManager().beginTransaction().remove(oldFragment).commitNowAllowingStateLoss();
-            try { getSupportFragmentManager().executePendingTransactions(); } catch (Exception ignored) {}
+        boolean hasGms = com.jdroidx.jfindme.engine.location.TacticalSensorEngine.checkGmsAvailability(this);
+        if (!hasGms) {
+            SystemLogger.w(TAG, "Google Play Services is not available on this device (Huawei/AOSP mode). Map rendering falling back.");
+            try {
+                android.widget.Toast.makeText(this, "⚠️ Google Play Services missing: Native GPS & Cell Tower tracking active.", android.widget.Toast.LENGTH_LONG).show();
+            } catch (Exception ignored) {}
         }
-        SupportMapFragment mapFragment = SupportMapFragment.newInstance();
-        getSupportFragmentManager().beginTransaction()
-                .add(ID_MAP_CONTAINER, mapFragment)
-                .commitNowAllowingStateLoss();
-        mapFragment.getMapAsync(this);
+
+        SupportMapFragment existingFragment = (SupportMapFragment) getSupportFragmentManager().findFragmentById(ID_MAP_CONTAINER);
+        SupportMapFragment mapFragment;
+        if (existingFragment != null) {
+            mapFragment = existingFragment;
+        } else {
+            mapFragment = SupportMapFragment.newInstance();
+            getSupportFragmentManager().beginTransaction()
+                    .add(ID_MAP_CONTAINER, mapFragment)
+                    .commitNowAllowingStateLoss();
+        }
+        if (googleMap == null && !isMapAsyncRequested) {
+            isMapAsyncRequested = true;
+            mapFragment.getMapAsync(this);
+        }
 
         locationEngine = new LocationEngine(this, location -> {
             viewModel.updateMyLocation(this, location);
@@ -2670,6 +2897,11 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
 
     @Override
     public void onMapReady(@NonNull GoogleMap googleMap) {
+        if (this.googleMap == googleMap) {
+            SystemLogger.d(TAG, "MapActivity [onMapReady] duplicate callback ignored for active GoogleMap.");
+            return;
+        }
+        isMapAsyncRequested = false;
         SystemLogger.i(TAG, "MapActivity [onMapReady] callback received. GoogleMap instance physically bound natively.");
         this.googleMap = googleMap;
         if (cameraController != null) {
@@ -3000,25 +3232,23 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             SystemLogger.w(TAG, "DEVICE_INTEGRITY_COMPROMISED");
         }
         
-        boolean hasFine = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isOsGateGranted(
-            this, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_FINE_LOCATION
-        );
+        boolean hasAnyLoc = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasAnyLocationPermission(this);
 
-        // Unlock Map & active GPS immediately if Fine Location is already authorized
-        if (hasFine) {
+        // Unlock Map & low-precision tracking immediately when Approximate OR Precise Location is granted
+        if (hasAnyLoc) {
             enableLocationFeatures();
         }
 
-        // Step 1: Request any missing Mandatory Core Batch (FINE, COARSE, READ_PHONE_STATE, POST_NOTIFICATIONS)
+        // Step 1: Request missing Mandatory Core Batch (Coarse Location [if missing], Phone State, Notifications)
         if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasMandatoryPermissions(this)) {
             com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestMandatoryBatch(this, FOREGROUND_LOCATION_PERMISSION_CODE);
             return;
         }
 
-        // Step 2: Handle Background Location on Android 10+ gracefully
+        // Step 2: Handle Background Location on Android 10+ once gracefully (never nag if already prompted)
         checkBackgroundLocationPermission();
 
-        // Step 3: Trigger OEM Power & Autostart Whitelist Prompt across 15+ OEMs
+        // Step 3: Trigger OEM Power & Autostart Whitelist Prompt once (respects Later cooldown & Configure flag)
         com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.checkAndPromptWhitelist(this);
     }
 
@@ -3028,14 +3258,13 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                 boolean hasPrompted = com.jdroidx.jfindme.utils.RegistryManager.isBgLocationPrompted(this);
                 if (!hasPrompted) {
                     com.jdroidx.jfindme.utils.RegistryManager.setBgLocationPrompted(this, true);
-                    new android.app.AlertDialog.Builder(this)
+                    showSafeDialog(new android.app.AlertDialog.Builder(this)
                         .setTitle("🛡️ Background Location Protection")
                         .setMessage("For 24/7 family safety, geofence sentinel alerts, and SOS tracking even when jFindMe is in the background, please select \"Allow all the time\" in Android Settings.")
                         .setPositiveButton("CONTINUE", (d, w) -> {
                             ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, BACKGROUND_LOCATION_PERMISSION_CODE);
                         })
-                        .setNegativeButton("LATER", null)
-                        .show();
+                        .setNegativeButton("LATER", null));
                 }
             }
         }
@@ -3044,8 +3273,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
     private void enableLocationFeatures() {
         SystemLogger.i(TAG, "Executing [enableLocationFeatures]. Validating explicit OS constraints.");
         try {
-            if (googleMap != null && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                SystemLogger.i(TAG, "OS constraints cleared. Instructing Map overlay & fetching true device position.");
+            if (googleMap != null && com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasAnyLocationPermission(this)) {
+                SystemLogger.i(TAG, "OS constraints cleared (Coarse/Precise). Instructing Map overlay & fetching position.");
                 // QA Graphic Fix: Disable native Blue Dot overlay to prevent graphic clipping under the custom Avatar PIN.
                 googleMap.setMyLocationEnabled(false);
                 getCurrentLocation();
@@ -3057,17 +3286,23 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                     com.jdroidx.jfindme.data.remote.FirebaseComm.syncVersionUpdateMetadata(this, agentId, "INSTALLED");
                 }
             } else {
-                 SystemLogger.e(TAG, "Failed [enableLocationFeatures]: Map instance null or Permission secretly revoked!");
+                 SystemLogger.e(TAG, "Failed [enableLocationFeatures]: Map instance null or Location permission denied!");
             }
         } catch (SecurityException e) { SystemLogger.e(TAG, "Permission error", e); }
     }
 
     private void getCurrentLocation() {
         try {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return;
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return;
             
+            // Low-precision balanced mode works everywhere; High precision activated only when Driving or SOS
+            int locatePriority = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasPreciseLocationPermission(this)
+                ? com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY
+                : com.google.android.gms.location.Priority.PRIORITY_LOW_POWER;
+
             // 🚀 QA Fix: Force active polling. getLastLocation() usually returns null on fresh installs causing blank maps!
-            fusedLocationClient.getCurrentLocation(100, null).addOnSuccessListener(location -> {
+            fusedLocationClient.getCurrentLocation(locatePriority, null).addOnSuccessListener(location -> {
                 if (location != null) {
                     if (cameraController != null) {
                         cameraController.focusOnHost(location, false);
@@ -3114,36 +3349,37 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         SystemLogger.i(TAG, "onRequestPermissionsResult callback hit natively. Code: " + requestCode + " Arrays: " + java.util.Arrays.toString(grantResults));
         
         if (requestCode == FOREGROUND_LOCATION_PERMISSION_CODE || requestCode == LOCATION_PERMISSION_CODE) {
-            boolean hasFineNow = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isOsGateGranted(
-                this, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_FINE_LOCATION
-            );
-            if (hasFineNow) {
-                SystemLogger.i(TAG, "Foreground location granted by user. Booting features.");
+            if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasAnyLocationPermission(this)) {
+                SystemLogger.i(TAG, "Foreground location (Approximate/Precise) granted by user. Booting features.");
                 enableLocationFeatures();
-                // Check background location gracefully and trigger OEM whitelist check
+                // Check background location gracefully once without spamming OEM modal over the map
                 checkBackgroundLocationPermission();
-                com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.checkAndPromptWhitelist(this);
             } else {
-                SystemLogger.w(TAG, "Foreground location denied by user.");
+                SystemLogger.w(TAG, "Foreground location completely denied by user.");
                 UiArchitect.showPermissionRequiredDialog(this, "Location Permission Required",
-                    "Live tracking and map navigation require location permission. Please enable Location in Settings to continue.", null);
+                    "Live tracking and map navigation require location permission (Approximate or Precise). Please enable Location in Settings to continue.", null);
+            }
+        } else if (requestCode == DRIVING_PRECISE_LOCATION_PERMISSION_CODE) {
+            if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasPreciseLocationPermission(this)) {
+                Toast.makeText(this, "🚗 Driving Precise GPS Enabled", Toast.LENGTH_SHORT).show();
+                enableLocationFeatures();
             }
         } else if (requestCode == NOTIFICATION_PERMISSION_CODE) {
             // Non-blocking notification permission response: proceed to check background location
             checkBackgroundLocationPermission();
-            com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.checkAndPromptWhitelist(this);
         } else if (requestCode == BACKGROUND_LOCATION_PERMISSION_CODE) {
             if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isBackgroundLocationGranted(this)) {
                 Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_map_background_tracking_secured_allow_all), Toast.LENGTH_SHORT).show();
+                com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.checkAndPromptWhitelist(this);
             }
-            com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.checkAndPromptWhitelist(this);
         }
     }
 
     private void updateUserPositionOnMap(Location location) {
-        if (googleMap == null || location == null) return;
+        if (location == null) return;
         this.lastKnownLocation = location;
         com.jdroidx.jfindme.utils.RegistryManager.INSTANCE.saveLastKnownPosition(this, location.getLatitude(), location.getLongitude());
+        if (googleMap == null) return;
         LatLng myPos = new LatLng(location.getLatitude(), location.getLongitude());
         pathPoints.add(myPos);
         if (pathPoints.size() > 50) pathPoints.remove(0);
@@ -3405,7 +3641,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         try { gpsEnabled = lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER); } catch (Exception e) {}
         
         if (!gpsEnabled) {
-            android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+            showSafeDialog(new android.app.AlertDialog.Builder(this)
                 .setTitle("Hardware Link Severed")
                 .setMessage("The High-Fidelity GPS array is currently OFFLINE.\n\nTo maintain real-time safety tracking and history archives, the system requires an active hardware link.\n\nWould you like to re-activate Location Services now?")
                 .setPositiveButton("Activate GPS", (d, which) -> {
@@ -3415,8 +3651,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                     startActivity(new android.content.Intent(this, com.jdroidx.jfindme.ui.management.PrivacyActivity.class));
                 })
                 .setNegativeButton("Ignore", null)
-                .setCancelable(true)
-                .show();
+                .setCancelable(true));
         }
     }
  
@@ -3607,13 +3842,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         if (uName != null && !primeName.isEmpty() && uName.toUpperCase(java.util.Locale.US).contains(primeName.toUpperCase(java.util.Locale.US))) {
             return true;
         }
-        String rf = ul.getRole_family();
-        if (rf != null && (rf.equalsIgnoreCase("Child") || rf.equalsIgnoreCase("Daughter") || 
-            rf.equalsIgnoreCase("Son") || rf.equalsIgnoreCase("Ward") || 
-            rf.equalsIgnoreCase("Dependent") || rf.equalsIgnoreCase("DEPENDENT_CHILD"))) {
-            return true;
-        }
-        return com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this).isChildOrWard(uid);
+        return com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this).isChildOrWard(this, uid);
     }
 
     public MapViewModel getViewModel() {
@@ -3738,7 +3967,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         navDrawerAvatar = drawerAvatar;
         com.jdroidx.jfindme.utils.AvatarLoader.bindCurrentUserAvatar(this, navDrawerAvatar);
         
-        int avatarSize = (int)(getResponsiveIconQuota() * 1.2f);
+        int avatarSize = UiArchitect.getUniversalAvatarSize(this);
         LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(avatarSize, avatarSize);
         avLp.setMargins(0, 0, scale(16), 0);
         header.addView(drawerAvatar, avLp);
@@ -4169,12 +4398,19 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
      * Coalesces rapid-fire peer pings and camera idle events into a smooth, non-blocking window,
      * preventing UI thread starvation and eliminating "device not responding" (ANR) freezes.
      */
+    private long firstPendingRenderScheduleMs = 0L;
+
     private void scheduleThrottledMarkerRender(List<UserLocation> locations) {
         if (locations == null) return;
+        long now = System.currentTimeMillis();
+        if (firstPendingRenderScheduleMs == 0L) {
+            firstPendingRenderScheduleMs = now;
+        }
         if (pendingRenderRunnable != null) {
             mapRenderHandler.removeCallbacks(pendingRenderRunnable);
         }
         pendingRenderRunnable = () -> {
+            firstPendingRenderScheduleMs = 0L;
             if (googleMap != null && !isFinishing() && !isDestroyed()) {
                 com.jdroidx.jfindme.engine.map.MultiMarkerEngine.INSTANCE.processViewModelLocations(
                     MapActivity.this, googleMap, locations, distantDeviceHysteresisSet, activeProximityTargetId
@@ -4182,7 +4418,11 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             }
         };
         long throttleMs = com.jdroidx.jfindme.utils.RegistryManager.getMapRenderThrottleMs(this);
-        mapRenderHandler.postDelayed(pendingRenderRunnable, throttleMs);
+        // Fast cold-start Pass 1 window (50ms) & anti-starvation max-wait cap so bursts never defer past throttleMs
+        long effectiveDelay = !com.jdroidx.jfindme.engine.map.MultiMarkerEngine.hasActiveMarkers()
+                ? 50L
+                : Math.max(0L, throttleMs - (now - firstPendingRenderScheduleMs));
+        mapRenderHandler.postDelayed(pendingRenderRunnable, effectiveDelay);
     }
 
     // [Variables] locations, localDb, ul, dId, onlineAvatar, localAvatar, isOnlineCustom, isLocalCustom, targetAvatar, targetName, cleanDId | [Constants] None | [Dependencies] DatabaseHelper, AvatarLoader, DeviceIdentityHelper | [Integration Points] MapActivity, LocationRepository
@@ -4230,7 +4470,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                     final String targetAvatar = onlineAvatar;
                     final String targetName = isOnlineNameValid ? onlineName : (isLocalNameValid ? ssotName : null);
                     try {
-                        deviceRepo.updateDeviceIdentityAndAvatar(dId, targetName, targetAvatar);
+                        deviceRepo.updateDeviceIdentityAndAvatar(dId, targetName, targetAvatar, false);
                         com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(dId);
                         String cleanDId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(dId);
                         com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(cleanDId);
@@ -4244,7 +4484,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                 // Bidirectional Name Reconciliation
                 if (isOnlineNameValid && !onlineName.equalsIgnoreCase(ssotName)) {
                     try {
-                        deviceRepo.updateDeviceIdentityAndAvatar(dId, onlineName, isOnlineCustom ? onlineAvatar : (isLocalCustom ? localAvatar : null));
+                        deviceRepo.updateDeviceIdentityAndAvatar(dId, onlineName, isOnlineCustom ? onlineAvatar : (isLocalCustom ? localAvatar : null), false);
                     } catch (Exception ignored) {}
                 } else if (!isOnlineNameValid && isLocalNameValid) {
                     ul.setUserName(ssotName);
@@ -4547,7 +4787,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                 TextView tvMiniPill = new TextView(this);
                 String truncName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveTruncatedName(this, dId, displayName, 8);
                 tvMiniPill.setText(truncName);
-                tvMiniPill.setTextSize(10f);
+                tvMiniPill.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
                 tvMiniPill.setTypeface(null, Typeface.BOLD);
                 tvMiniPill.setTextColor(isDarkTheme ? Color.WHITE : Color.parseColor("#0F172A"));
                 tvMiniPill.setGravity(Gravity.CENTER);
@@ -4668,9 +4908,9 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                 card.setBackground(cardBg);
                 card.setElevation(scale(6));
 
-                // Left: Avatar in card (tapping avatar collapses back to circle)
+                // Left: Avatar in card (tapping avatar collapses back to circle; stage-invariant 44dp)
                 ImageView ivAvatar = new ImageView(this);
-                int avSize = (int) (46 * density);
+                int avSize = UiArchitect.getUniversalAvatarSize(this);
                 LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(avSize, avSize);
                 avLp.rightMargin = (int) (10 * density);
                 ivAvatar.setLayoutParams(avLp);
@@ -4687,7 +4927,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
 
                 TextView tvName = new TextView(this);
                 tvName.setText(displayName + " • " + roleStr);
-                tvName.setTextSize(11.5f);
+                tvName.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
                 tvName.setTextColor(isDarkTheme ? 0xFFFFFFFF : 0xFF0F172A);
                 tvName.setTypeface(null, Typeface.BOLD);
                 tvName.setMaxLines(1);
@@ -4700,7 +4940,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                 String sosStr = ul.isSosActive() ? " • 🚨 SOS" : "";
                 String metaText = distText + " • " + durationText + batteryStr + sosStr;
                 tvMeta.setText(metaText);
-                tvMeta.setTextSize(9.5f);
+                tvMeta.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
                 tvMeta.setTextColor(isDarkTheme ? 0xFF00E5FF : 0xFF0284C7); // Neon Cyan (Dark) vs Oceanic Teal (Light)
                 tvMeta.setTypeface(null, Typeface.BOLD);
                 textLayout.addView(tvMeta);
@@ -4716,7 +4956,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                 // Right: Close / Collapse button (✕)
                 TextView tvClose = new TextView(this);
                 tvClose.setText(" ✕");
-                tvClose.setTextSize(11f);
+                tvClose.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
                 tvClose.setTextColor(isDarkTheme ? 0x88FFFFFF : 0x88000000);
                 tvClose.setPadding(scale(6), scale(2), scale(2), scale(2));
                 tvClose.setOnClickListener(v -> {
@@ -4784,7 +5024,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("📡 Distant Device HUD Threshold")
             .setMessage("Devices farther than this distance appear in the left Floating Avatar Panel. Set distance threshold:")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
@@ -4816,8 +5056,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                     }
                 }
             })
-            .setNegativeButton("CANCEL", null)
-            .show();
+            .setNegativeButton("CANCEL", null));
     }
 
     @Override

@@ -15,6 +15,14 @@ import com.jdroidx.jfindme.utils.SystemUpdateScheduler
  * 2. Yesterday ↔ Today balance data delta reconciliation.
  * 3. Reactive execution of deferred silent updates.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "OfflineSyncWorker"
+ * [Dependencies]       : Context, CoroutineWorker, WorkerParameters
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 class OfflineSyncWorker(
     appContext: Context,
     workerParams: WorkerParameters

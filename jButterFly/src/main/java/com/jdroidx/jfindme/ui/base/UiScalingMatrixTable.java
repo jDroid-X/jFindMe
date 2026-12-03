@@ -14,6 +14,14 @@ import java.util.Map;
  * 4. SLIM (Small Phone)
  * 5. ULTRA_SLIM (Micro)
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "UiScalingMatrixTable"
+ * [Dependencies]       : HashMap, Map
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class UiScalingMatrixTable {
 
     public static class ScalingRecord {

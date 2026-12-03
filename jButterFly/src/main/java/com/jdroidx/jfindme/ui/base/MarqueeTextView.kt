@@ -10,6 +10,14 @@ import androidx.appcompat.widget.AppCompatTextView
  * Overrides focus and window focus callbacks to ensure the marquee ticker
  * continuously scrolls horizontally without stopping or freezing.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "MarqueeTextView"
+ * [Dependencies]       : Context, Rect, AttributeSet
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 class MarqueeTextView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,

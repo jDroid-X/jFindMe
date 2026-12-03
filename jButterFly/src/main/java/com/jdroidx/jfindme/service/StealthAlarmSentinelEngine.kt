@@ -105,38 +105,20 @@ object StealthAlarmSentinelEngine {
         val triggerAtMillis = System.currentTimeMillis() + (intervalMins * 60 * 1000L)
 
         try {
-            // Android 12+ (API 31+) exact alarm eligibility check
-            val canScheduleExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                alarmManager.canScheduleExactAlarms()
-            } else {
-                true
-            }
-
-            if (canScheduleExact && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-                SystemLogger.i(TAG, "setExactAndAllowWhileIdle programmed: Fires in $intervalMins mins at $triggerAtMillis")
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-                SystemLogger.i(TAG, "setAndAllowWhileIdle programmed: Fires in $intervalMins mins at $triggerAtMillis")
-            } else {
-                alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-            }
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.scheduleExactAlarmCompat(
+                alarmManager,
+                AlarmManager.RTC_WAKEUP,
+                triggerAtMillis,
+                pendingIntent,
+                appContext
+            )
 
             appContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
                 .edit()
                 .putLong("pref_next_stealth_alarm_epoch", triggerAtMillis)
                 .apply()
-        } catch (secEx: SecurityException) {
-            SystemLogger.e(TAG, "Exact alarm permission restricted: ${secEx.message}. Falling back to setAndAllowWhileIdle.")
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-                } else {
-                    alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-                }
-            } catch (e: Exception) {
-                SystemLogger.e(TAG, "Fatal fallback alarm failure: ${e.message}")
-            }
+        } catch (secEx: Exception) {
+            SystemLogger.e(TAG, "Alarm scheduling fallback: ${secEx.message}")
         }
     }
 
@@ -217,24 +199,30 @@ object StealthAlarmSentinelEngine {
 
                 // [Variables] fusedClient, cts, locTask, loc | [Constants] TAG | [Dependencies] LocationServices, Tasks, Priority, CancellationTokenSource | [Integration Points] Active GNSS fix polling
                 try {
-                    val fusedClient = LocationServices.getFusedLocationProviderClient(appContext)
-                    val cts = com.google.android.gms.tasks.CancellationTokenSource()
-                    val locTask = fusedClient.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, cts.token)
-                    var loc: android.location.Location? = try {
-                        Tasks.await(locTask, 10, TimeUnit.SECONDS)
-                    } catch (e: Exception) { null }
-                    if (loc == null) {
-                        try {
-                            loc = Tasks.await(fusedClient.lastLocation, 3, TimeUnit.SECONDS)
-                        } catch (_: Exception) {}
-                    }
-                    if (loc != null && (loc.latitude != 0.0 || loc.longitude != 0.0)) {
-                        resolvedLat = loc.latitude
-                        resolvedLng = loc.longitude
-                        resolvedAcc = loc.accuracy
-                        resolvedAlt = loc.altitude
-                        resolvedSpeed = loc.speed
-                        resolvedBearing = loc.bearing
+                    val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(appContext, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(appContext, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (hasFine || hasCoarse) {
+                        val fusedClient = LocationServices.getFusedLocationProviderClient(appContext)
+                        val cts = com.google.android.gms.tasks.CancellationTokenSource()
+                        // 🛡️ FORENSIC FIX: Use BALANCED_POWER_ACCURACY for periodic stealth pulses to eliminate
+                        // "Searching GPS" notification flashing in status bar every alarm tick.
+                        val locTask = fusedClient.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
+                        var loc: android.location.Location? = try {
+                            Tasks.await(locTask, 10, TimeUnit.SECONDS)
+                        } catch (e: Exception) { null }
+                        if (loc == null) {
+                            try {
+                                loc = Tasks.await(fusedClient.lastLocation, 3, TimeUnit.SECONDS)
+                            } catch (_: Exception) {}
+                        }
+                        if (loc != null && (loc.latitude != 0.0 || loc.longitude != 0.0)) {
+                            resolvedLat = loc.latitude
+                            resolvedLng = loc.longitude
+                            resolvedAcc = loc.accuracy
+                            resolvedAlt = loc.altitude
+                            resolvedSpeed = loc.speed
+                            resolvedBearing = loc.bearing
+                        }
                     }
                 } catch (locEx: Exception) {
                     SystemLogger.w(TAG, "Fused location unavailable during stealth pulse: ${locEx.message}")

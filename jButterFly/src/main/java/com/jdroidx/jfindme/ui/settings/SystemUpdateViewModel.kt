@@ -37,8 +37,8 @@ class SystemUpdateViewModel(application: Application) : BaseViewModel(applicatio
     private val _isSilentMode = MutableLiveData<Boolean>()
     val isSilentMode: LiveData<Boolean> get() = _isSilentMode
 
-    private val _loadingStatus = MutableLiveData<String>()
-    val loadingStatus: LiveData<String> get() = _loadingStatus
+    private val _loadingStatus = MutableLiveData<String?>()
+    val loadingStatus: LiveData<String?> get() = _loadingStatus
 
     private val _currentVersionInfo = MutableLiveData<String>()
     val currentVersionInfo: LiveData<String> get() = _currentVersionInfo

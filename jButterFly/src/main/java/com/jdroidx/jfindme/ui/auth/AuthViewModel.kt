@@ -393,9 +393,11 @@ class AuthViewModel(application: Application) : BaseViewModel(application) {
                     SystemLogger.i("AuthVM", "Manual Geographic Override Accepted: $manualAddr")
                 } else {
                     val lm = context.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
-                    var lastLoc = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
-                    if (lastLoc == null) lastLoc = lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
-                    if (lastLoc == null) lastLoc = lm.getLastKnownLocation(android.location.LocationManager.PASSIVE_PROVIDER)
+                    val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    var lastLoc: android.location.Location? = if (hasFine) lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER) else null
+                    if (lastLoc == null && (hasFine || hasCoarse)) lastLoc = lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
+                    if (lastLoc == null && (hasFine || hasCoarse)) lastLoc = lm.getLastKnownLocation(android.location.LocationManager.PASSIVE_PROVIDER)
 
                     if (lastLoc != null) {
                         deviceData["latitude"] = lastLoc.latitude

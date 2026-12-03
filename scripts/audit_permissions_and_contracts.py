@@ -27,6 +27,11 @@ MAP_ACT_PATH = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "j
 SETTINGS_ACT_PATH = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "ui", "settings", "SettingsActivity.java")
 PRIVACY_ENGINE_PATH = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "engine", "security", "PrivacyEngine.kt")
 TRACKING_SVC_PATH = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "service", "TrackingService.kt")
+GATEWAY_PATH = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "platform", "PlatformCompatibilityGateway.kt")
+SMARTFIT_PATH = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "ui", "base", "SmartFitLayoutPolicy.kt")
+SENSOR_ENGINE_PATH = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "engine", "location", "TacticalSensorEngine.kt")
+BASE_ACT_PATH = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "ui", "base", "BaseActivityJava.java")
+REG_MGR_PATH = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "utils", "RegistryManager.kt")
 
 def check_file(path, label):
     if not os.path.exists(path):
@@ -142,10 +147,13 @@ def audit_map_permission_manager_wiring():
     if "ProfilePermissionsManager.hasMandatoryPermissions" not in content:
         print("❌ [FAIL] MapActivity not using ProfilePermissionsManager.hasMandatoryPermissions.")
         return False
+    if "ProfilePermissionsManager.hasAnyLocationPermission" not in content:
+        print("❌ [FAIL] MapActivity must accept Approximate/Low-Precision via hasAnyLocationPermission.")
+        return False
     if "ProfilePermissionsManager.requestMandatoryBatch" not in content:
         print("❌ [FAIL] MapActivity not using ProfilePermissionsManager.requestMandatoryBatch.")
         return False
-    print("✅ [PASS] MapActivity successfully unified under ProfilePermissionsManager mandatory batch ladder.")
+    print("✅ [PASS] MapActivity successfully unified under Low-Precision-First ProfilePermissionsManager batch ladder.")
     return True
 
 def audit_cross_module_enforcement():
@@ -162,6 +170,9 @@ def audit_cross_module_enforcement():
         ("FirebaseComm.kt (Cloud Sync Guard)", os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "data", "remote", "FirebaseComm.kt"), "cloudSyncEnabled"),
         ("ProfileActivity.java (Single Gate Loop)", os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "ui", "settings", "ProfileActivity.java"), "RC_SINGLE_GATE"),
         ("PersonDetailsActivity.java (ACL Cache Sync)", os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "ui", "group", "PersonDetailsActivity.java"), "ProfileAclDossier.saveToLocal"),
+        ("AppUpgradeReceiver.kt (Gateway FG Start)", os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "receiver", "AppUpgradeReceiver.kt"), "PlatformCompatibilityGateway.startForegroundServiceCompat"),
+        ("SimForensicWorker.kt (Gateway FG Start)", os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "service", "SimForensicWorker.kt"), "PlatformCompatibilityGateway.startForegroundServiceCompat"),
+        ("TrackingService.kt (Gateway Exact Alarm)", os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "service", "TrackingService.kt"), "PlatformCompatibilityGateway.scheduleExactAlarmCompat"),
     ]
     for label, path, token in checks:
         with open(path, "r", encoding="utf-8") as f:
@@ -207,6 +218,183 @@ def audit_cross_module_enforcement():
     print("✅ [PASS] Zero duplicate OEM component intent tables outside OEMPowerWhitelistManager.")
     return True
 
+def audit_sqlite_and_sync_invariants():
+    # Invariant 1: Zero phantom SQLite table references
+    db_helper_path = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "data", "local", "DatabaseHelper.kt")
+    with open(db_helper_path, "r", encoding="utf-8") as f:
+        db_content = f.read()
+    if "device_live_positions" in db_content or "cached_locations" in db_content:
+        print("❌ [FAIL] DatabaseHelper.kt references obsolete phantom tables ('device_live_positions' or 'cached_locations').")
+        return False
+    print("✅ [PASS] DatabaseHelper enforces canonical SQLite tables (zero phantom table references).")
+
+    # Invariant 2: MasterDataSync deduplication and anti-storm sentinel
+    sentinel_path = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "engine", "sync", "MasterDataSyncSentinel.kt")
+    with open(sentinel_path, "r", encoding="utf-8") as f:
+        sentinel_content = f.read()
+    if "recentDispatches" not in sentinel_content or "dispatchKey" not in sentinel_content:
+        print("❌ [FAIL] MasterDataSyncSentinel.kt missing recentDispatches debounce / deduplication guard.")
+        return False
+    print("✅ [PASS] MasterDataSyncSentinel enforces 30s deduplication cooldown (anti-echo storm protection).")
+
+    # Invariant 3: Zero hardcoded immortal agent IDs
+    with open(REG_MGR_PATH, "r", encoding="utf-8") as f:
+        reg_content = f.read()
+    if 'DEFAULT_PRIME_TARGET_ID = "4379A761"' in reg_content:
+        print("❌ [FAIL] RegistryManager.kt re-introduced hardcoded default prime target '4379A761'.")
+        return False
+    print("✅ [PASS] RegistryManager enforces dynamic prime target selection (zero hardcoded immortal node IDs).")
+
+    # Invariant 4: Existing hardware reinstall auto-verification
+    id_helper_path = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "utils", "DeviceIdentityHelper.kt")
+    with open(id_helper_path, "r", encoding="utf-8") as f:
+        id_content = f.read()
+    if "isExistingDevice" not in id_content or "hasPersistentSiliconAnchor" not in id_content:
+        print("❌ [FAIL] DeviceIdentityHelper.kt missing isExistingDevice or hasPersistentSiliconAnchor API.")
+        return False
+    print("✅ [PASS] DeviceIdentityHelper enforces persistent hardware anchor & existing device reinstall contract.")
+
+    # Invariant 5: TrackingService boot sweep sanity
+    tracking_path = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "service", "TrackingService.kt")
+    with open(tracking_path, "r", encoding="utf-8") as f:
+        tracking_content = f.read()
+    if "repo.purgeDeviceRecordsMaster(decomNode)" in tracking_content:
+        print("❌ [FAIL] TrackingService.kt re-introduced aggressive network purge in boot sweep.")
+        return False
+    print("✅ [PASS] TrackingService enforces safe startup target eviction without network purge loops.")
+
+    # Invariant 6: Cold-boot cache auto-healing shield
+    app_path = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "JFindMeApplication.java")
+    with open(app_path, "r", encoding="utf-8") as f:
+        app_content = f.read()
+    if "default-rtdb" not in app_content or "Auto-healing bloated Firebase cache file" not in app_content:
+        print("❌ [FAIL] JFindMeApplication.java missing cold-boot cache auto-healing shield.")
+        return False
+    print("✅ [PASS] JFindMeApplication enforces cold-boot SQLite cache auto-healing (<8MB bounds).")
+
+    # Invariant 7: Tombstone echo storm prevention shield
+    loc_repo_path = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "data", "repository", "LocationRepository.kt")
+    with open(loc_repo_path, "r", encoding="utf-8") as f:
+        loc_content = f.read()
+    if "deleteRosterNode(cleanTId, myGroup, pushToCloud = false)" not in loc_content:
+        print("❌ [FAIL] LocationRepository.kt missing pushToCloud = false on circle tombstone ingestion.")
+        return False
+    print("✅ [PASS] LocationRepository enforces silent circle tombstone ingestion (zero echo loops).")
+
+    # Invariant 8: Master sync inbox storm suppression shield
+    if "category == CATEGORY_ROSTER && changeType == TYPE_DELETE" not in sentinel_content:
+        print("❌ [FAIL] MasterDataSyncSentinel.kt missing ROSTER [DELETE] inbox fan-out suppression guard.")
+        return False
+    print("✅ [PASS] MasterDataSyncSentinel enforces ROSTER [DELETE] inbox suppression (zero mesh storms).")
+
+    return True
+
+def audit_platform_and_multi_brand_invariants():
+    # Invariant 9: Platform Compatibility Gateway SSOT
+    with open(GATEWAY_PATH, "r", encoding="utf-8") as f:
+        gw_content = f.read()
+    for method in ["startForegroundCompat", "scheduleExactAlarmCompat", "reverseGeocodeCompat", "getNormalizedDeviceInfo"]:
+        if method not in gw_content:
+            print(f"❌ [FAIL] PlatformCompatibilityGateway.kt missing SSOT method '{method}'.")
+            return False
+    print("✅ [PASS] PlatformCompatibilityGateway enforces multi-OS/API-level compatibility SSOT.")
+
+    # Invariant 10: SmartFit Viewport Policy across notched and multi-aspect screens
+    with open(SMARTFIT_PATH, "r", encoding="utf-8") as f:
+        sf_content = f.read()
+    if "applySmartFit" not in sf_content or "WindowInsetsCompat" not in sf_content:
+        print("❌ [FAIL] SmartFitLayoutPolicy.kt missing applySmartFit or WindowInsetsCompat.")
+        return False
+    with open(BASE_ACT_PATH, "r", encoding="utf-8") as f:
+        base_act_content = f.read()
+    if "SmartFitLayoutPolicy.applySmartFit" not in base_act_content:
+        print("❌ [FAIL] BaseActivityJava missing SmartFitLayoutPolicy.applySmartFit binding.")
+        return False
+    print("✅ [PASS] SmartFitLayoutPolicy wired to BaseActivityJava (notched/curved screen safe-area protection).")
+
+    # Invariant 11: Tactical 3-Tier Sensor Engine (GMS -> Native GPS/Network -> Cell Tower failover)
+    with open(SENSOR_ENGINE_PATH, "r", encoding="utf-8") as f:
+        sensor_content = f.read()
+    for symbol in ["checkGmsAvailability", "startContinuousLocationUpdates", "FusedLocationProviderClient"]:
+        if symbol not in sensor_content:
+            print(f"❌ [FAIL] TacticalSensorEngine.kt missing symbol '{symbol}'.")
+            return False
+    loc_engine_path = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "engine", "location", "LocationEngine.kt")
+    with open(loc_engine_path, "r", encoding="utf-8") as f:
+        if "TacticalSensorEngine" not in f.read():
+            print("❌ [FAIL] LocationEngine.kt not wired to TacticalSensorEngine.")
+            return False
+    print("✅ [PASS] TacticalSensorEngine enforces 3-tier GMS/Native failover for non-GMS devices (Huawei/AOSP).")
+
+    # Invariant 12: Dynamic OEM Intent Whitelist fallback
+    with open(OEM_MGR_PATH, "r", encoding="utf-8") as f:
+        oem_content = f.read()
+    if "isOemActiveVerificationEnabled" not in oem_content or "getCustomOemIntents" not in oem_content:
+        print("❌ [FAIL] OEMPowerWhitelistManager.kt missing dynamic RegistryManager custom intent fallback.")
+        return False
+    with open(REG_MGR_PATH, "r", encoding="utf-8") as f:
+        reg_content = f.read()
+    if "KEY_OEM_WHITELIST_CUSTOM_INTENTS" not in reg_content or "KEY_OEM_ACTIVE_VERIFICATION_ENABLED" not in reg_content:
+        print("❌ [FAIL] RegistryManager.kt missing dynamic OEM whitelist configuration keys.")
+        return False
+    print("✅ [PASS] OEMPowerWhitelistManager enforces zero-hardcode dynamic OEM whitelist configuration.")
+
+    return True
+
+def audit_navigation_and_history_invariants():
+    # Invariant 13: Tactical Navigation & History SSOT & Chronological Sequence Invariants
+    tactical_path = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "engine", "action", "TacticalActionDispatcher.java")
+    with open(tactical_path, "r", encoding="utf-8") as f:
+        tactical_content = f.read()
+    if 'cleanName' not in tactical_content or 'LINKED' not in tactical_content:
+        print("❌ [FAIL] TacticalActionDispatcher.java missing cleanName sanitization guard in launchHistory.")
+        return False
+    if 'launchMapPanel' not in tactical_content:
+        print("❌ [FAIL] TacticalActionDispatcher.java missing cross-screen launchMapPanel router.")
+        return False
+    if '"Butterfly Sharing"' in tactical_content:
+        print("❌ [FAIL] TacticalActionDispatcher.java should not place 'Butterfly Sharing' on connected peer targetGroups (belongs on Host).")
+        return False
+    with open(MAP_ACT_PATH, "r", encoding="utf-8") as f:
+        map_content = f.read()
+    if '"Butterfly Sharing"' not in map_content or '"Butterfly Point"' not in map_content or '"Share Device"' not in map_content:
+        print("❌ [FAIL] MapActivity.java Host showSelfActionSheet missing 'Butterfly Sharing' (Butterfly Point / Share Device).")
+        return False
+    with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
+        manifest_content = f.read()
+    if "ButterflyPointActivity" not in manifest_content:
+        print("❌ [FAIL] AndroidManifest.xml missing ButterflyPointActivity registration.")
+        return False
+    bp_act_path = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "ui", "management", "ButterflyPointActivity.java")
+    with open(bp_act_path, "r", encoding="utf-8") as f:
+        bp_content = f.read()
+    if '"EXTRA_FOCUS_BUTTERFLY_POINT_ID"' not in bp_content:
+        print("❌ [FAIL] ButterflyPointActivity.java must use EXTRA_FOCUS_BUTTERFLY_POINT_ID matching MapActivity.")
+        return False
+    mme_path = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "engine", "map", "MultiMarkerEngine.kt")
+    with open(mme_path, "r", encoding="utf-8") as f:
+        mme_content = f.read()
+    if "canonRaw.equals(canonSelf, ignoreCase = true)" not in mme_content:
+        print("❌ [FAIL] MultiMarkerEngine.kt missing canonical self deduplication guard (prevents duplicate Active Tracker + You avatars).")
+        return False
+    print("✅ [PASS] TacticalActionDispatcher, Host MapActivity & MultiMarkerEngine enforce Position-2 Butterfly Sharing, ButterflyPointActivity screen, and zero duplicate self avatars.")
+
+    history_act_path = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "ui", "management", "HistoryActivity.java")
+    with open(history_act_path, "r", encoding="utf-8") as f:
+        hist_content = f.read()
+    if "Long.compare(a.getLongTimestamp(), b.getLongTimestamp())" not in hist_content:
+        print("❌ [FAIL] HistoryActivity.java missing ascending chronological waypoint sort guard.")
+        return False
+    if "getLatestBatteryLevel" not in hist_content:
+        print("❌ [FAIL] HistoryActivity.java missing getLatestBatteryLevel vitals fallback.")
+        return False
+    if "cleanTargetName" not in hist_content:
+        print("❌ [FAIL] HistoryActivity.java missing cleanTargetName sanitization guard.")
+        return False
+    print("✅ [PASS] HistoryActivity enforces chronological replay order, live battery fallback, and clean target identity.")
+
+    return True
+
 def run_all():
     print("=" * 60)
     print("🛡️ RUNNING PRE-FLIGHT PERMISSION & CONTRACT AUDIT")
@@ -222,6 +410,9 @@ def run_all():
     all_ok &= check_file(SETTINGS_ACT_PATH, "SettingsActivity.java")
     all_ok &= check_file(PRIVACY_ENGINE_PATH, "PrivacyEngine.kt")
     all_ok &= check_file(TRACKING_SVC_PATH, "TrackingService.kt")
+    all_ok &= check_file(GATEWAY_PATH, "PlatformCompatibilityGateway.kt")
+    all_ok &= check_file(SMARTFIT_PATH, "SmartFitLayoutPolicy.kt")
+    all_ok &= check_file(SENSOR_ENGINE_PATH, "TacticalSensorEngine.kt")
     
     if all_ok:
         all_ok &= audit_acl_keys()
@@ -231,10 +422,13 @@ def run_all():
         all_ok &= audit_privacy_engine_acl_wiring()
         all_ok &= audit_map_permission_manager_wiring()
         all_ok &= audit_cross_module_enforcement()
+        all_ok &= audit_sqlite_and_sync_invariants()
+        all_ok &= audit_platform_and_multi_brand_invariants()
+        all_ok &= audit_navigation_and_history_invariants()
     
     print("=" * 60)
     if all_ok:
-        print("🎉 ALL 10-STAGE INVARIANTS PASS: REGRESSION FREE")
+        print("🎉 ALL 19-STAGE INVARIANTS PASS: REGRESSION FREE")
         sys.exit(0)
     else:
         print("🚨 AUDIT FAILED: ARCHITECTURAL CONTRACT DRIFT DETECTED")

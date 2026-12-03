@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "jFindMe Universal ValueBase & Settings Control Schema",
   "description": "Single-Source-of-Truth Dynamic Control Registry mapping application variables to UI controls across any device",
-  "version": "1.0.0",
+  "version": "jDroid-X-Butterfly_V1.0",
   "controls": [
     {
       "key": "PREF_GHOST_MODE",
@@ -144,6 +144,150 @@
       "step": 15,
       "unit": "minutes",
       "default_value": 120
+    },
+    {
+      "key": "PREF_OEM_ACTIVE_VERIFICATION",
+      "category": "Multi-Brand & OS Architecture",
+      "title": "Active OEM Whitelist Verification",
+      "description": "Dynamically verifies battery optimization exemption on every launch instead of one-time prompt",
+      "control_type": "SWITCH",
+      "default_value": true
+    },
+    {
+      "key": "PREF_OEM_CUSTOM_INTENTS",
+      "category": "Multi-Brand & OS Architecture",
+      "title": "Custom OEM Whitelist Deep Links",
+      "description": "Semicolon-separated package:activity intent mappings for custom OEM task managers",
+      "control_type": "TEXT_INPUT",
+      "default_value": "com.transsion.phonecleaner:com.transsion.phonecleaner.AutoRunActivity;com.lenovo.safecenter:com.lenovo.safecenter.permission.startup.StartupAppListActivity;com.evenwell.powersaving.g3:com.evenwell.powersaving.g3.PowerSavingMainActivity"
+    },
+    {
+      "key": "PREF_CROSS_PLATFORM_IOS_SYNC",
+      "category": "Multi-Brand & OS Architecture",
+      "title": "Cross-Platform iOS Normalized Sync",
+      "description": "Standardizes telemetry ingestion schema for polymorphic Android/iOS peer payloads",
+      "control_type": "SWITCH",
+      "default_value": true
+    },
+    {
+      "key": "PREF_SENSOR_FAILOVER_TIMEOUT",
+      "category": "Multi-Brand & OS Architecture",
+      "title": "Sensor Failover Cadence",
+      "description": "Duration before switching from GPS to SIM Baseband Cell Tower fallback",
+      "control_type": "RANGE_SLIDER",
+      "min": 5000,
+      "max": 60000,
+      "step": 5000,
+      "unit": "ms",
+      "default_value": 20000
+    },
+    {
+      "key": "PREF_UNLINK_GUARDIAN_PIN_REQUIRED",
+      "category": "Child Protection, Circle Identity & Privacy",
+      "title": "Enforce Guardian PIN on Unlink",
+      "description": "Requires Master Guardian PIN verification before any device can be unlinked from network",
+      "control_type": "SWITCH",
+      "default_value": true
+    },
+    {
+      "key": "PREF_GUARDIAN_ROLE_KEYWORDS",
+      "category": "Child Protection, Circle Identity & Privacy",
+      "title": "Guardian & Parent Role Keywords",
+      "description": "Comma-separated keywords classifying a device as Parent or Guardian (anti-tamper protection)",
+      "control_type": "TEXT_INPUT",
+      "default_value": "Guardian,Parent,Father,Mother,Co-Parent,Root,Admin,Elder Care"
+    },
+    {
+      "key": "PREF_CHILD_ROLE_KEYWORDS",
+      "category": "Child Protection, Circle Identity & Privacy",
+      "title": "Child & Ward Role Keywords",
+      "description": "Comma-separated keywords classifying a device as Dependent Child or Ward",
+      "control_type": "TEXT_INPUT",
+      "default_value": "Child,Daughter,Son,Ward,Dependent,Kid"
+    },
+    {
+      "key": "PREF_DEFAULT_SHARING_GPS",
+      "category": "Social & Peer Access",
+      "title": "Default GPS Telemetry on Peer Connect",
+      "description": "Initial state for live location tracking during new device sharing wizard (Deny-by-default when OFF)",
+      "control_type": "SWITCH",
+      "default_value": false
+    },
+    {
+      "key": "PREF_DEFAULT_SHARING_SOS",
+      "category": "Social & Peer Access",
+      "title": "Default Emergency SOS on Peer Connect",
+      "description": "Initial state for siren override & distress broadcasts during new device sharing wizard",
+      "control_type": "SWITCH",
+      "default_value": false
+    },
+    {
+      "key": "pref_system_default_theme",
+      "category": "Map Display, Theme & Global Aesthetics",
+      "title": "System Default Themes (OS Light/Dark & OS Color Schema)",
+      "description": "ON disables Global Aesthetic and applies live Android OS color schema in OS Light (100) or OS Dark (101) mode",
+      "control_type": "SWITCH",
+      "default_value": false
+    },
+    {
+      "key": "pref_aesthetic_os_shade_sync",
+      "category": "Map Display, Theme & Global Aesthetics",
+      "title": "Global Aesthetic Mode (Default: Silver Slate #11)",
+      "description": "ON disables System Default, defaults to Silver Slate (11), and pairs Light/Dark shade with Android original Light/Dark mode",
+      "control_type": "SWITCH",
+      "default_value": true
+    },
+    {
+      "key": "theme_id",
+      "category": "Map Display, Theme & Global Aesthetics",
+      "title": "Master Global Aesthetic Theme ID",
+      "description": "Selects one of 12 WCAG-compliant ceramic and obsidian themes (0..11, default 11 Silver Slate) when System Default is OFF",
+      "control_type": "RANGE_SLIDER",
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "unit": "id",
+      "default_value": 11
+    },
+    {
+      "key": "stage_override",
+      "category": "Map Display, Theme & Global Aesthetics",
+      "title": "Universal UI Scaling Stage (-1 Auto, 0..4 Stage)",
+      "description": "Controls icon, typography, padding, and border scales while holding avatar bounds fixed (44dp)",
+      "control_type": "RANGE_SLIDER",
+      "min": -1,
+      "max": 4,
+      "step": 1,
+      "unit": "stage",
+      "default_value": -1
+    },
+    {
+      "key": "borders_enabled",
+      "category": "Map Display, Theme & Global Aesthetics",
+      "title": "Dynamic Card Borders (vs Elevation Shadows)",
+      "description": "Renders high-contrast 1dp stroke outlines across cards and tiles when enabled",
+      "control_type": "SWITCH",
+      "default_value": true
+    },
+    {
+      "key": "radius_override_enabled",
+      "category": "Map Display, Theme & Global Aesthetics",
+      "title": "Corner Radius Override Toggle",
+      "description": "Enables manual Sharp/Modern/Maximum corner radius preset override across cards and buttons",
+      "control_type": "SWITCH",
+      "default_value": false
+    },
+    {
+      "key": "radius_mode",
+      "category": "Map Display, Theme & Global Aesthetics",
+      "title": "Corner Radius Mode (0 Sharp / 1 Modern / 2 Max)",
+      "description": "Selects corner radius preset tier (10f, 30f, 60f) when radius override is enabled",
+      "control_type": "RANGE_SLIDER",
+      "min": 0,
+      "max": 2,
+      "step": 1,
+      "unit": "mode",
+      "default_value": 1
     }
   ]
 }

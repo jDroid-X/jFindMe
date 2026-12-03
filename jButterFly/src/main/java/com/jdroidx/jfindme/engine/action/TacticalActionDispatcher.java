@@ -24,6 +24,8 @@ import com.jdroidx.jfindme.utils.DeviceIdentityHelper;
 import com.jdroidx.jfindme.utils.DevicePresentationResolver;
 import com.jdroidx.jfindme.utils.RegistryManager;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -138,56 +140,76 @@ public class TacticalActionDispatcher {
 
         final int sirenDuration = RegistryManager.getSirenDurationSec(activity);
 
-        UiArchitect.OptionItem[] targetActions = new UiArchitect.OptionItem[]{
-            new UiArchitect.OptionItem("📍 Find Current Location (Center & Track Live)", "Lock camera directly on target's live coordinate stream", android.R.drawable.ic_menu_mylocation),
-            new UiArchitect.OptionItem("🧭 Turn-by-Turn Navigation", "Launch Google Maps directions to target", android.R.drawable.ic_dialog_map),
-            new UiArchitect.OptionItem("⏱️ View Location History", "Inspect chronological path timeline and telemetry logs", R.drawable.ic_location_history),
-            new UiArchitect.OptionItem("📱 Device Sharing (Connect / Roles)", "Auto-connect " + target.displayName + " to peers with mutual roles (Family, Friends, Co-Guardians) & 24h cloud sync", R.drawable.ic_family_friends),
-            new UiArchitect.OptionItem("🦋 Butterfly Point (Rendezvous & Proximity)", "Set up a shared meeting location, track mutual approach distances, and monitor arrival", R.drawable.ic_butterfly_point),
-            new UiArchitect.OptionItem("🛡️ Assign / Create Safe Zone", "Configure geofence boundary perimeter for this member", R.drawable.ic_safe_zone),
-            new UiArchitect.OptionItem("🔊 Ring Device (Acoustic Siren)", "Trigger high-volume emergency siren (" + sirenDuration + "s) on target device", android.R.drawable.ic_lock_idle_alarm),
-            new UiArchitect.OptionItem("👤 View Member Details & Roles", "Open dossier, ACL permissions, and contact details", R.drawable.ic_user_profile),
-            new UiArchitect.OptionItem("🔄 Refresh Latest Profile Data", "Pull and re-sync latest profile dossier, avatar, and callsign from Cloud SSOT", android.R.drawable.ic_popup_sync),
-            new UiArchitect.OptionItem("📋 Copy GPS Coordinates", "Copy exact latitude and longitude to clipboard", android.R.drawable.ic_menu_save),
-            new UiArchitect.OptionItem("❌ Unlink / Remove Device", "Uncouple this device from your active tracking network", android.R.drawable.ic_menu_delete)
+        // [Variables] targetGroups | [Constants] 3 Peer Context Clusters (Navigation, Safety, Manage) — Butterfly Sharing moved to Host
+        // [Dependencies] UiArchitect.OptionGroup, UiArchitect.OptionItem
+        // [Integration Points] MapActivity, FamilyFriendsActivity, NetworkGatewayActivity, PersonDetailsActivity
+        // 🛡️ Gatekeeper: Check if current local device is a dependent child viewing a parent
+        com.jdroidx.jfindme.data.repository.DeviceRepository devRepo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(activity);
+        boolean isCurrentDeviceChild = devRepo.isChildOrWard(activity, myAgentId);
+        String tRole = target.role != null ? target.role : devRepo.getRoleForDevice(target.uid);
+        boolean isTargetParentNode = devRepo.isGuardianOrParent(activity, target.uid, tRole);
+
+        List<UiArchitect.OptionItem> manageItems = new ArrayList<>();
+        manageItems.add(new UiArchitect.OptionItem("Member Details", "View dossier & roles", R.drawable.ic_user_profile));
+        manageItems.add(new UiArchitect.OptionItem("Sync Profile", "Refresh avatar & cloud data", android.R.drawable.ic_popup_sync));
+        if (!isCurrentDeviceChild || !isTargetParentNode) {
+            manageItems.add(new UiArchitect.OptionItem("Unlink Device", "Remove from tracking network", android.R.drawable.ic_menu_delete));
+        }
+
+        UiArchitect.OptionGroup[] targetGroups = new UiArchitect.OptionGroup[]{
+            new UiArchitect.OptionGroup("Navigation", new UiArchitect.OptionItem[]{
+                new UiArchitect.OptionItem("Track Live", "Center & lock live camera", android.R.drawable.ic_menu_mylocation),
+                new UiArchitect.OptionItem("Navigate", "Google Maps directions", android.R.drawable.ic_dialog_map),
+                new UiArchitect.OptionItem("History", "Timeline & telemetry logs", R.drawable.ic_location_history),
+                new UiArchitect.OptionItem("Copy GPS", "Copy latitude & longitude", android.R.drawable.ic_menu_save)
+            }),
+            new UiArchitect.OptionGroup("Safety", new UiArchitect.OptionItem[]{
+                new UiArchitect.OptionItem("Ring Device", "Trigger acoustic siren (" + sirenDuration + "s)", android.R.drawable.ic_lock_idle_alarm),
+                new UiArchitect.OptionItem("Safe Zone", "Assign geofence perimeter", R.drawable.ic_safe_zone)
+            }),
+            new UiArchitect.OptionGroup("Manage", manageItems.toArray(new UiArchitect.OptionItem[0]))
         };
 
-        UiArchitect.showRichOptionsDialog(activity, "🎯 TARGET: " + target.displayName.toUpperCase() + target.roleTag, targetActions, (actIdx, actLabel) -> {
+        UiArchitect.showGroupedOptionsDialog(activity, "🎯 " + target.displayName.toUpperCase() + target.roleTag, targetGroups, (actIdx, actLabel) -> {
             String label = actLabel != null ? actLabel : "";
-            if (label.contains("Find Current Location")) {
+            if (label.contains("Track Live") || label.contains("Find Current Location")) {
                 if (callback != null) {
                     callback.onFindLocationRequested(target);
                 } else {
                     FirebaseComm.triggerRemoteLocateDevice(target.uid);
                     Toast.makeText(activity, "📍 Satellite ping dispatched to " + target.displayName, Toast.LENGTH_SHORT).show();
                 }
-            } else if (label.contains("Turn-by-Turn Navigation")) {
+            } else if (label.contains("Navigate") || label.contains("Turn-by-Turn Navigation")) {
                 launchNavigation(activity, target.latitude, target.longitude, target.displayName);
-            } else if (label.contains("Location History")) {
+            } else if (label.contains("History") || label.contains("Location History")) {
                 launchHistory(activity, target.uid, target.displayName);
-            } else if (label.contains("Device Sharing") || label.contains("Connect")) {
-                if (callback != null) {
-                    callback.onDeviceSharingRequested(target);
-                }
-            } else if (label.contains("Butterfly Point")) {
+            } else if (label.contains("Copy GPS") || label.contains("Copy GPS Coordinates")) {
+                copyCoordinatesToClipboard(activity, target.latitude, target.longitude, target.displayName);
+            } else if (label.contains("Ring Device") || label.contains("Acoustic Siren")) {
+                triggerAcousticSiren(activity, target.uid, target.displayName, target.isOnline);
+            } else if (label.contains("Safe Zone")) {
+                launchSafeZone(activity, target.uid, target.displayName, target.latitude, target.longitude);
+            } else if (label.contains("Meet Point") || label.contains("Butterfly Point")) {
                 if (callback != null) {
                     callback.onButterflyPointRequested(target);
                 } else if (activity instanceof com.jdroidx.jfindme.ui.map.MapActivity) {
                     ButterflyPointDialog.showForTarget((com.jdroidx.jfindme.ui.map.MapActivity) activity, target.uid, target.displayName, target.latitude, target.longitude);
+                } else {
+                    launchMapPanel(activity, "BUTTERFLY_POINT", target);
                 }
-            } else if (label.contains("Safe Zone")) {
-                launchSafeZone(activity, target.uid, target.displayName, target.latitude, target.longitude);
-            } else if (label.contains("Ring Device")) {
-                triggerAcousticSiren(activity, target.uid, target.displayName, target.isOnline);
-            } else if (label.contains("Member Details")) {
+            } else if (label.contains("Share Device") || label.contains("Device Sharing") || label.contains("Connect")) {
+                if (callback != null) {
+                    callback.onDeviceSharingRequested(target);
+                } else {
+                    launchMapPanel(activity, "DEVICE_SHARING", target);
+                }
+            } else if (label.contains("Member Details") || label.contains("Member Details & Roles")) {
                 launchDossierDetails(activity, target.uid, target.displayName, target.role, target.roleFamily, target.roleFriend);
-            } else if (label.contains("Refresh Latest Profile")) {
+            } else if (label.contains("Sync Profile") || label.contains("Refresh Latest Profile")) {
                 refreshTargetProfile(activity, target.uid, target.displayName, () -> {
                     if (callback != null) callback.onProfileRefreshed(target);
                 });
-            } else if (label.contains("Copy GPS Coordinates")) {
-                copyCoordinatesToClipboard(activity, target.latitude, target.longitude, target.displayName);
-            } else if (label.contains("Unlink / Remove Device")) {
+            } else if (label.contains("Unlink Device") || label.contains("Unlink / Remove Device")) {
                 if (callback != null) {
                     callback.onUnlinkRequested(target);
                 } else {
@@ -234,11 +256,13 @@ public class TacticalActionDispatcher {
      */
     public static void launchHistory(Context context, String targetUid, String targetName) {
         if (context == null || targetUid == null) return;
+        // [Variables] cleanName: String | [Constants] None | [Dependencies] DevicePresentationResolver | [Integration Points] HistoryActivity
+        String cleanName = targetName != null ? targetName.replaceAll("(?i)\\s*[\\[\\(]LINKED.*[\\]\\)]", "").trim() : "";
         Intent intent = new Intent(context, HistoryActivity.class);
         intent.putExtra("target_uid", targetUid);
         intent.putExtra("TARGET_UID", targetUid);
-        intent.putExtra("target_name", targetName);
-        intent.putExtra("TARGET_NAME", targetName);
+        intent.putExtra("target_name", cleanName);
+        intent.putExtra("TARGET_NAME", cleanName);
         context.startActivity(intent);
     }
 
@@ -343,5 +367,27 @@ public class TacticalActionDispatcher {
             AngelLoader.hide(activity);
             Toast.makeText(activity, "Failed to refresh profile: " + e.getMessage(), Toast.LENGTH_SHORT).show();
         });
+    }
+
+    /**
+     * 🦋 Cross-Screen Map Panel Deep-Link Router (OOPS MVC SSOT):
+     * Launches MapActivity and opens the requested Butterfly Sharing panel (BUTTERFLY_POINT / DEVICE_SHARING / RADAR)
+     * with full target context so non-Map activities never silently fail.
+     * [Variables] intent: Intent | [Constants] LAUNCH_PANEL, TARGET_UID, TARGET_NAME, TARGET_LAT, TARGET_LNG | [Dependencies] MapActivity | [Integration Points] FamilyFriendsActivity, PersonDetailsActivity, NetworkGatewayActivity
+     */
+    public static void launchMapPanel(Context context, String panelName, TacticalTarget target) {
+        if (context == null || panelName == null) return;
+        Intent intent = new Intent(context, com.jdroidx.jfindme.ui.map.MapActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        intent.putExtra("LAUNCH_PANEL", panelName);
+        if (target != null) {
+            intent.putExtra("TARGET_UID", target.uid);
+            intent.putExtra("target_uid", target.uid);
+            intent.putExtra("TARGET_NAME", target.displayName);
+            intent.putExtra("target_name", target.displayName);
+            intent.putExtra("TARGET_LAT", target.latitude);
+            intent.putExtra("TARGET_LNG", target.longitude);
+        }
+        context.startActivity(intent);
     }
 }

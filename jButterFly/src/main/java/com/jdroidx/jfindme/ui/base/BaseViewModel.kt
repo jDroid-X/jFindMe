@@ -12,6 +12,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
 /**
  * BaseViewModel: Core state management with Role Guard.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "BaseViewModel"
+ * [Dependencies]       : Application, AndroidViewModel, LiveData
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 abstract class BaseViewModel(application: Application) : AndroidViewModel(application) {
     protected val _isLoading = MutableLiveData<Boolean>()
     val isLoading: LiveData<Boolean> get() = _isLoading

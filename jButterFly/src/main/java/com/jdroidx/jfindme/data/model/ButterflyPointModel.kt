@@ -48,6 +48,12 @@ data class ButterflyPoint(
             }
         }
     }
+
+    /**
+     * [Variables] None | [Constants] None | [Dependencies] System | [Integration Points] ButterflyPointActivity.java, MapActivity.java
+     * Evaluates dynamic lifecycle status string for UI display.
+     */
+    fun getStatus(): String = if (isArchived) "ARCHIVED" else if (isActive && (expiryTimestamp == 0L || System.currentTimeMillis() <= expiryTimestamp)) "ACTIVE" else "EXPIRED"
 }
 
 /**

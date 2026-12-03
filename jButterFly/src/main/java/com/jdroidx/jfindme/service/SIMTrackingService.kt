@@ -15,6 +15,12 @@ import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
 
 /**
+ * ============================================================================
+ * [Variables]          : TAG, wakeLock
+ * [Constants]          : NOTIFICATION_ID = 102, CHANNEL_ID = "sim_tracking_channel"
+ * [Dependencies]       : Android Service, WorkManager, SystemLogger
+ * [Integration Points] : AndroidManifest, SimForensicWorker, SimTransactionsTable
+ * ============================================================================
  * SIMTrackingService: Independent Forensic Hardware Engine (V5.6).
  * Handles: SIM Inventory, Tower Logging, and Local Breadcrumbs.
  * Architecture: 100% Offline, Silent, and Decoupled.
@@ -34,11 +40,12 @@ class SIMTrackingService : Service() {
         
         createNotificationChannel()
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(NOTIFICATION_ID, getNotification("Forensic Hardware Logging Active"), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            } else {
-                startForeground(NOTIFICATION_ID, getNotification("Forensic Hardware Logging Active"))
-            }
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.startForegroundCompat(
+                this,
+                NOTIFICATION_ID,
+                getNotification("Forensic Hardware Logging Active"),
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
         } catch (e: Exception) {
             SystemLogger.e(TAG, "SIMTrackingService startForeground error: ${e.message}")
         }

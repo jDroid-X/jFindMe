@@ -23,6 +23,14 @@ import java.util.concurrent.Executors
  * Tier 2: SQLite ReverseGeocodeCacheTable (~0.5ms indexed B-Tree seek)
  * Tier 3: Asynchronous android.location.Geocoder (with Android 13+ Tiramisu support)
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "ReverseGeocodeEngine"
+ * [Dependencies]       : Context, Address, Geocoder
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object ReverseGeocodeEngine {
 
     fun interface GeocodeCallback {
@@ -77,18 +85,7 @@ object ReverseGeocodeEngine {
                 if (Geocoder.isPresent()) {
                     val geocoder = Geocoder(context, Locale.getDefault())
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        geocoder.getFromLocation(lat, lng, 1) { addresses ->
-                            val resolved = formatAddress(addresses)
-                            if (resolved.isNotBlank()) {
-                                ramCache.put(gridKey, resolved)
-                                try {
-                                    ReverseGeocodeCacheTable.putAddress(db.writableDatabase, lat, lng, resolved)
-                                } catch (_: Exception) {}
-                                mainHandler.post { callback.onAddressResolved(resolved) }
-                            } else {
-                                mainHandler.post { callback.onAddressResolved(fallbackCoordString(lat, lng)) }
-                            }
-                        }
+                        Api33GeocoderHelper.getFromLocation(geocoder, lat, lng, gridKey, db, callback)
                         return@execute
                     } else {
                         @Suppress("DEPRECATION")
@@ -126,10 +123,7 @@ object ReverseGeocodeEngine {
                 if (Geocoder.isPresent()) {
                     val geocoder = Geocoder(context, Locale.getDefault())
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        geocoder.getFromLocationName(query, 1) { addresses ->
-                            val match = addresses.firstOrNull()
-                            mainHandler.post { callback(match) }
-                        }
+                        Api33GeocoderHelper.getFromLocationName(geocoder, query, callback)
                         return@execute
                     } else {
                         @Suppress("DEPRECATION")
@@ -143,6 +137,43 @@ object ReverseGeocodeEngine {
                 SystemLogger.w(TAG, "Coordinate resolution error: ${e.message}")
             }
             mainHandler.post { callback(null) }
+        }
+    }
+
+    // 🛡️ API 33 ISOLATION CONTAINER: Prevents NoClassDefFoundError on Android 8-12 devices (API 26-32)
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private object Api33GeocoderHelper {
+        fun getFromLocation(
+            geocoder: Geocoder,
+            lat: Double,
+            lng: Double,
+            gridKey: String,
+            db: DatabaseHelper,
+            callback: GeocodeCallback
+        ) {
+            geocoder.getFromLocation(lat, lng, 1) { addresses ->
+                val resolved = formatAddress(addresses)
+                if (resolved.isNotBlank()) {
+                    ramCache.put(gridKey, resolved)
+                    try {
+                        ReverseGeocodeCacheTable.putAddress(db.writableDatabase, lat, lng, resolved)
+                    } catch (_: Exception) {}
+                    mainHandler.post { callback.onAddressResolved(resolved) }
+                } else {
+                    mainHandler.post { callback.onAddressResolved(fallbackCoordString(lat, lng)) }
+                }
+            }
+        }
+
+        fun getFromLocationName(
+            geocoder: Geocoder,
+            query: String,
+            callback: (Address?) -> Unit
+        ) {
+            geocoder.getFromLocationName(query, 1) { addresses ->
+                val match = addresses.firstOrNull()
+                mainHandler.post { callback(match) }
+            }
         }
     }
 

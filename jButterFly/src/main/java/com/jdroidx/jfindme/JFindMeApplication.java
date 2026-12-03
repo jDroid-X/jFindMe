@@ -3,6 +3,14 @@ package com.jdroidx.jfindme;
 import android.app.Application;
 import com.jdroidx.jfindme.utils.SystemLogger;
 
+/**
+ * ============================================================================
+ * [Variables]          : instance, runningActivityCount, lifecycleListeners
+ * [Constants]          : None (Application Singleton)
+ * [Dependencies]       : Android Application, SystemLogger
+ * [Integration Points] : AndroidManifest, Activity Lifecycle, DatabaseHelper
+ * ============================================================================
+ */
 public class JFindMeApplication extends Application {
     private static JFindMeApplication instance;
     private static int runningActivityCount = 0;
@@ -84,11 +92,40 @@ public class JFindMeApplication extends Application {
             }
         });
 
-        // 🚀 Step 2: Global Enterprise Database Persistence (10MB bounded cache to prevent CursorWindow overflow)
+        // 🚀 Step 2: Global Enterprise Database Persistence (Auto-heal bloated/corrupted SQLite persistence files)
+        // [Variables] dbDir, files, bloatedFound, f | [Constants] 4MB CursorWindow ceiling | [Dependencies] File, FirebaseDatabase, SystemLogger | [Integration Points] App cold-boot, CursorWindow protection
+        try {
+            java.io.File dbDir = new java.io.File(getApplicationInfo().dataDir, "databases");
+            if (dbDir.exists()) {
+                java.io.File[] files = dbDir.listFiles();
+                if (files != null) {
+                    boolean bloatedFound = false;
+                    for (java.io.File f : files) {
+                        if (f.getName().contains("default-rtdb") || f.getName().contains("firebase")) {
+                            // Android CursorWindow max limit is 2MB. If persistence DB exceeds 4MB, purge cluster
+                            if (f.length() > 4 * 1024 * 1024L) {
+                                bloatedFound = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (bloatedFound) {
+                        for (java.io.File f : files) {
+                            if (f.getName().contains("default-rtdb") || f.getName().contains("firebase")) {
+                                SystemLogger.w("AppLifecycle", "Auto-healing bloated Firebase cache file: " + f.getName() + " (" + (f.length() / 1024) + "KB)");
+                                try { f.delete(); } catch (Exception ignored) {}
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
         try {
             com.google.firebase.database.FirebaseDatabase fb = com.google.firebase.database.FirebaseDatabase.getInstance();
             fb.setPersistenceEnabled(true);
-            fb.setPersistenceCacheSizeBytes(10 * 1024 * 1024L);
+            fb.setPersistenceCacheSizeBytes(4 * 1024 * 1024L);
+            fb.purgeOutstandingWrites();
         } catch (Exception e) {}
         
         // 🚀 Step 3: Global System Logger Initialization
@@ -102,13 +139,14 @@ public class JFindMeApplication extends Application {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(android.content.Context.NOTIFICATION_SERVICE);
             if (nm != null) {
-                // 🛡️ FORENSIC UPGRADE: Register v2 channel to guarantee IMPORTANCE_MIN even on existing app installs
+                // 🛡️ FORENSIC UPGRADE: Register v3 channel to strictly enforce IMPORTANCE_MIN (zero sound, zero status bar icon)
+                // and purge stale v1/v2 channels that were cached with higher priority by Android OS
                 android.app.NotificationChannel channel = new android.app.NotificationChannel(
-                    "tracking_channel_v2",
+                    "tracking_channel_v3",
                     "jFindMe Active Tracking Sentinel",
                     android.app.NotificationManager.IMPORTANCE_MIN
                 );
-                channel.setDescription("Maintains continuous real-time telemetry and geofence safety monitoring.");
+                channel.setDescription("Silent background telemetry sentinel.");
                 channel.setShowBadge(false);
                 channel.enableLights(false);
                 channel.enableVibration(false);
@@ -116,6 +154,7 @@ public class JFindMeApplication extends Application {
                 nm.createNotificationChannel(channel);
                 try {
                     nm.deleteNotificationChannel("tracking_channel");
+                    nm.deleteNotificationChannel("tracking_channel_v2");
                 } catch (Exception ignored) {}
 
                 android.app.NotificationChannel alertChannel = new android.app.NotificationChannel(

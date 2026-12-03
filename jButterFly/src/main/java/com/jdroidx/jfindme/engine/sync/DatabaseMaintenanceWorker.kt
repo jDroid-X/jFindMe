@@ -11,6 +11,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
  * 🧹 DatabaseMaintenanceWorker: Background WorkManager task for rolling storage hygiene.
  * Purges expired time-series records, deletes stale queues, and runs SQLite VACUUM to reclaim disk space.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "DatabaseMaintenanceWorker"
+ * [Dependencies]       : Context, CoroutineWorker, WorkerParameters
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 open class DatabaseMaintenanceWorker(
     appContext: Context,
     workerParams: WorkerParameters

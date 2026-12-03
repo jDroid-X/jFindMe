@@ -16,6 +16,14 @@ import com.jdroidx.jfindme.data.remote.FirebaseComm
  * GeofenceBroadcastReceiver: Handles background geofencing events.
  * Part of Production Hardening (L5).
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "GeofenceBroadcastReceiver"
+ * [Dependencies]       : BroadcastReceiver, Context, Intent
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 class GeofenceBroadcastReceiver : BroadcastReceiver() {
     private val TAG = "GeofenceReceiver"
 

@@ -60,6 +60,14 @@ class DeviceRepository private constructor(private val context: Context) {
     }
 
     /**
+     * [Variables] deviceId | [Constants] None | [Dependencies] LocationRepository | [Integration Points] ButterflyPointActivity.java, MapActivity.java
+     * Resolves latest recorded location for a device via LocationRepository SSOT.
+     */
+    fun getDeviceLatestLocation(deviceId: String): com.jdroidx.jfindme.data.model.UserLocation? {
+        return LocationRepository.getInstance(context).getLatestLocationFor(deviceId)
+    }
+
+    /**
      * Retrieves telemetry vitals (battery, charging, temperature, memory) from SQLite.
      * Ordered by latest recorded vital.
      */
@@ -74,45 +82,111 @@ class DeviceRepository private constructor(private val context: Context) {
         return db.getDevicePolicy(key, deviceId)
     }
 
+    // [Variables] cleanTid, grpId, dbFb, relRef, tombstonePayload, finalMyId, refreshIntent | [Constants] NODE_RELATIONSHIPS | [Dependencies] FirebaseComm, RegistryManager, LocationRepository, DeviceIdentityHelper | [Integration Points] FamilyFriendsViewModel, GroupViewModel, SecurityDialogManager
     /**
-     * Unlinks a target device from the tracking network.
-     * Performs atomic updates across SQLite and pushes synchronization signals to Firebase.
+     * 🚀 Master Administrative Unlink SSOT (Dynamic OOPS MVC Architecture)
+     * Atomically clears all cloud relationship paths, emits circle tombstone, evicts local SQLite records silently,
+     * decommissions in RegistryManager, and evicts from LocationRepository cache.
      */
-    fun unlinkDevice(targetAgentId: String, currentGroupId: String, onComplete: (Boolean) -> Unit) {
-        if (targetAgentId.isBlank()) {
-            onComplete(false)
-            return
+    @JvmOverloads
+    fun executeUnlinkMaster(context: Context, targetUid: String, groupId: String? = null, callback: ((Boolean) -> Unit)? = null) {
+        val cleanTid = DeviceIdentityHelper.toCanonicalAgentId(targetUid)
+        val grpId = if (!groupId.isNullOrBlank()) groupId else context.getSharedPreferences("system_registry", Context.MODE_PRIVATE).getString("active_group", null)
+
+        // 1. Local SQLite Group-Scoped eviction with pushToCloud = false (Anti-Echo Storm)
+        deleteRosterNode(targetUid, grpId, false)
+        deleteRosterNode(cleanTid, grpId, false)
+
+        // 2. Registry Decommission
+        com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(context, targetUid)
+        com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(context, cleanTid)
+
+        // 3. LocationRepository memory & listener eviction
+        try {
+            LocationRepository.getInstance(context).removeTarget(targetUid)
+            LocationRepository.getInstance(context).removeTarget(cleanTid)
+        } catch (_: Exception) {}
+
+        // 4. Cloud 7-Point Atomic Purge (Guarded: Only Circle Host can delete circle members or emit circle tombstones)
+        val finalMyId = DeviceIdentityHelper.getOrGenerateAgentId(context)
+        val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, finalMyId, grpId)
+        if (!grpId.isNullOrEmpty() && isHost) {
+            val relRef = FirebaseComm.relationshipsRef.child(grpId)
+            relRef.child("devices").child(targetUid).removeValue()
+            relRef.child("devices").child(cleanTid).removeValue()
+            relRef.child("members").child(targetUid).removeValue()
+            relRef.child("members").child(cleanTid).removeValue()
+            relRef.child("citizen_dossiers").child(targetUid).removeValue()
+            relRef.child("citizen_dossiers").child(cleanTid).removeValue()
+            relRef.child("direct_pairs").child(targetUid).removeValue()
+            relRef.child("direct_pairs").child(cleanTid).removeValue()
+            relRef.child("sharing_approvals").child(targetUid).removeValue()
+            relRef.child("sharing_approvals").child(cleanTid).removeValue()
+            FirebaseComm.getDatabaseRef().child("users").child(targetUid).child("joined_circles").child(grpId).removeValue()
+            FirebaseComm.getDatabaseRef().child("users").child(cleanTid).child("joined_circles").child(grpId).removeValue()
+            relRef.child("signals").child("refresh_roster").setValue(System.currentTimeMillis())
+
+            // 🪦 Emit circle tombstone so peer devices running TrackingService evict immediately
+            val tombstonePayload = mapOf(
+                "action" to "DEVICE_DECOMMISSIONED",
+                "agentId" to cleanTid,
+                "timestamp" to System.currentTimeMillis()
+            )
+            relRef.child("tombstones").child(cleanTid).setValue(tombstonePayload)
+            relRef.child("tombstones").child(targetUid).setValue(tombstonePayload)
+        } else if (!grpId.isNullOrEmpty()) {
+            // Peer unlink: remove mutual paired_with in group devices node
+            val relRef = FirebaseComm.relationshipsRef.child(grpId)
+            relRef.child("devices").child(finalMyId).child("paired_with").child(cleanTid).removeValue()
+            relRef.child("devices").child(cleanTid).child("paired_with").child(finalMyId).removeValue()
+            relRef.child("signals").child("refresh_roster").setValue(System.currentTimeMillis())
         }
 
-        ioScope.launch {
-            try {
-                // 1. Remove from local SQLite associations
-                val writableDb = db.writableDatabase
-                writableDb.delete(
-                    com.jdroidx.jfindme.data.local.tables.GroupMemberTable.TABLE_NAME,
-                    "${com.jdroidx.jfindme.data.local.tables.GroupMemberTable.COL_IDENTITY_ID} = ? OR ${com.jdroidx.jfindme.data.local.tables.GroupMemberTable.COL_AGENT_ID} = ?",
-                    arrayOf(targetAgentId, targetAgentId)
-                )
+        // 5. Clean up direct device relationships sub-nodes (2-way)
+        FirebaseComm.getRelationshipsRef(finalMyId).child(targetUid).removeValue()
+        FirebaseComm.getRelationshipsRef(finalMyId).child(cleanTid).removeValue()
+        FirebaseComm.getRelationshipsRef(targetUid).child(finalMyId).removeValue()
+        FirebaseComm.getRelationshipsRef(cleanTid).child(finalMyId).removeValue()
+        FirebaseComm.devicesRef.child(finalMyId).child("relationships").child(targetUid).removeValue()
+        FirebaseComm.devicesRef.child(finalMyId).child("relationships").child(cleanTid).removeValue()
+        FirebaseComm.devicesRef.child(targetUid).child("relationships").child(finalMyId).removeValue()
+        FirebaseComm.devicesRef.child(cleanTid).child("relationships").child(finalMyId).removeValue()
 
-                // 2. Broadcast refresh signal to active circle via Firebase
-                if (currentGroupId.isNotBlank()) {
-                    FirebaseComm.relationshipsRef
-                        .child(currentGroupId)
-                        .child("signals")
-                        .child("refresh_roster")
-                        .setValue(System.currentTimeMillis())
-                }
-
-                SystemLogger.i(TAG, "Successfully unlinked device: $targetAgentId from group: $currentGroupId")
-                kotlinx.coroutines.withContext(Dispatchers.Main) {
-                    onComplete(true)
-                }
-            } catch (e: Exception) {
-                SystemLogger.e(TAG, "Failed to unlink device: ${e.message}")
-                kotlinx.coroutines.withContext(Dispatchers.Main) {
-                    onComplete(false)
-                }
+        // 6. Broadcast local refresh to UI
+        try {
+            val refreshIntent = android.content.Intent("com.jdroidx.jfindme.ACTION_MASTER_DATA_UPDATED").apply {
+                setPackage(context.packageName)
+                putExtra("category", "ROSTER")
+                putExtra("EXTRA_CATEGORY", "ROSTER")
             }
+            context.sendBroadcast(refreshIntent)
+            androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(context)
+                .sendBroadcast(android.content.Intent("ACTION_ROSTER_REFRESH"))
+        } catch (_: Exception) {}
+
+        callback?.invoke(true)
+    }
+
+    /**
+     * 🚀 Master Administrative Permanent Purge SSOT (Dynamic OOPS MVC Architecture)
+     * Executes Master Unlink and permanently purges from all 22 local SQLite tables.
+     */
+    @JvmOverloads
+    fun executePurgeMaster(context: Context, targetUid: String, groupId: String? = null, callback: ((Boolean) -> Unit)? = null) {
+        val cleanTid = DeviceIdentityHelper.toCanonicalAgentId(targetUid)
+        executeUnlinkMaster(context, targetUid, groupId) {
+            purgeDeviceRecordsMaster(targetUid)
+            purgeDeviceRecordsMaster(cleanTid)
+            callback?.invoke(true)
+        }
+    }
+
+    /**
+     * Unlinks a target device from the tracking network (Delegates to executeUnlinkMaster SSOT).
+     */
+    fun unlinkDevice(targetAgentId: String, currentGroupId: String, onComplete: (Boolean) -> Unit) {
+        executeUnlinkMaster(context, targetAgentId, currentGroupId) { success ->
+            onComplete(success)
         }
     }
 
@@ -230,14 +304,64 @@ class DeviceRepository private constructor(private val context: Context) {
 
     fun getOfflineRoster(): List<Map<String, Any>> = db.getOfflineRoster()
 
-    fun isChildOrWard(uid: String): Boolean {
+    fun isChildOrWard(uid: String): Boolean = isChildOrWard(context, uid)
+
+    // [Variables] ctx, uid, role, keywords, list, effectiveList | [Constants] None | [Dependencies] RegistryManager, DatabaseHelper | [Integration Points] DeviceRepository dynamic child check
+    fun isChildOrWard(ctx: android.content.Context?, uid: String): Boolean {
         val role = db.getRoleForDevice(uid) ?: return false
-        return role.contains("Child", ignoreCase = true) ||
-               role.contains("Daughter", ignoreCase = true) ||
-               role.contains("Son", ignoreCase = true) ||
-               role.contains("Ward", ignoreCase = true) ||
-               role.contains("Dependent", ignoreCase = true) ||
-               role.contains("Kid", ignoreCase = true)
+        var keywords = if (ctx != null) {
+            com.jdroidx.jfindme.utils.RegistryManager.getChildRoleKeywords(ctx)
+        } else {
+            com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_CHILD_ROLE_KEYWORDS
+        }
+        if (keywords.isBlank()) {
+            keywords = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_CHILD_ROLE_KEYWORDS
+        }
+        val list = keywords.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val effectiveList = if (list.isEmpty()) {
+            com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_CHILD_ROLE_KEYWORDS.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        } else {
+            list
+        }
+        for (kw in effectiveList) {
+            if (role.contains(kw, ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    // [Variables] ctx, uid, explicitRole, role, keywords, list, effectiveList | [Constants] None | [Dependencies] RegistryManager, DatabaseHelper | [Integration Points] DeviceRepository dynamic guardian check
+    fun isGuardianOrParent(ctx: android.content.Context?, uid: String, explicitRole: String? = null): Boolean {
+        val role = explicitRole ?: db.getRoleForDevice(uid) ?: return false
+        var keywords = if (ctx != null) {
+            com.jdroidx.jfindme.utils.RegistryManager.getGuardianRoleKeywords(ctx)
+        } else {
+            com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_GUARDIAN_ROLE_KEYWORDS
+        }
+        if (keywords.isBlank()) {
+            keywords = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_GUARDIAN_ROLE_KEYWORDS
+        }
+        val list = keywords.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val effectiveList = if (list.isEmpty()) {
+            com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_GUARDIAN_ROLE_KEYWORDS.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        } else {
+            list
+        }
+        for (kw in effectiveList) {
+            if (role.contains(kw, ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    // [Variables] uid, info, grp | [Constants] None | [Dependencies] DatabaseHelper, RegistryManager | [Integration Points] DeviceRepository relative group-by resolution
+    fun getRelativeOrCorrespondingGroup(uid: String): String {
+        if (uid.isBlank()) return com.jdroidx.jfindme.utils.RegistryManager.getDeviceCorrespondingGroup(context)
+        val info = db.getDeviceGroupInfo(uid)
+        val grp = info.first
+        return if (grp.isNotBlank() && !grp.equals("UNIVERSAL_FLEET", ignoreCase = true) && !grp.equals("DEFAULT_GROUP", ignoreCase = true)) {
+            grp
+        } else {
+            com.jdroidx.jfindme.utils.RegistryManager.getDeviceCorrespondingGroup(context)
+        }
     }
 
     fun getRoleForDevice(uid: String): String = db.getRoleForDevice(uid) ?: "Family Member"
@@ -256,8 +380,9 @@ class DeviceRepository private constructor(private val context: Context) {
         db.updateDeviceIdentityAndAvatar(deviceId, currentName, avatarId)
     }
 
-    fun updateDeviceIdentityAndAvatar(deviceId: String, name: String?, avatarId: String?) {
-        db.updateDeviceIdentityAndAvatar(deviceId, name, avatarId)
+    @JvmOverloads
+    fun updateDeviceIdentityAndAvatar(deviceId: String, name: String?, avatarId: String?, notifyCloud: Boolean = true) {
+        db.updateDeviceIdentityAndAvatar(deviceId, name, avatarId, notifyCloud)
     }
 
     fun upsertDeviceSharing(shareId: String, sharerId: String, recipientId: String, senderId: String, role: String, permissionsMask: Int) {
@@ -540,6 +665,8 @@ class DeviceRepository private constructor(private val context: Context) {
     // [Variables] targetId, uid, dossier, subject, name, u1, uid2, handshake, auth, uid1, mask, agentId | [Constants] None | [Dependencies] DatabaseHelper | [Integration Points] PersonDetailsViewModel, MapViewModel, ProfileViewModel
     fun isDevicePaired(targetId: String?): Boolean = db.isDevicePaired(targetId)
 
+    fun isDevicePairedWith(focalId: String?, targetId: String?): Boolean = db.isDevicePairedWith(focalId, targetId)
+
     fun getMemberPermissionsMask(uid1: String): Int = db.getMemberPermissionsMask(uid1)
 
     fun updateMemberPermissionsMask(uid1: String, mask: Int): Boolean = db.updateMemberPermissionsMask(uid1, mask)
@@ -639,7 +766,7 @@ class DeviceRepository private constructor(private val context: Context) {
         )
 
     @JvmOverloads
-    fun deleteRosterNode(uid1: String, groupId: String? = null): Boolean = db.deleteRosterNode(uid1, groupId)
+    fun deleteRosterNode(uid1: String, groupId: String? = null, pushToCloud: Boolean = true): Boolean = db.deleteRosterNode(uid1, groupId, pushToCloud)
 
     fun purgeDeviceRecordsMaster(targetAgentId: String): Boolean = db.purgeDeviceRecordsMaster(targetAgentId)
 

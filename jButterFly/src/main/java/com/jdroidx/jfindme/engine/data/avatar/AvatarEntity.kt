@@ -5,6 +5,14 @@ package com.jdroidx.jfindme.engine.data.avatar
  * Includes: Spatial properties, real-time sync nodes, security hashes, 
  * and accessibility UX Hooks (Tab sequence priorities).
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "AvatarEntity"
+ * [Dependencies]       : Android Core, Kotlin Stdlib
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 data class AvatarEntity(
     // 1. Core Identity & Classification
     val instanceId: String,             // Unique ID for this specific spawn instance

@@ -20,6 +20,12 @@ import com.jdroidx.jfindme.utils.SystemLogger;
 import java.io.File;
 
 /**
+ * ============================================================================
+ * [Variables]          : targetAgentId, targetMemberName, tvBattery, tvGps
+ * [Constants]          : TAG = "HealthActivity"
+ * [Dependencies]       : BaseActivityJava, NavigationContracts, DeviceIdentityHelper
+ * [Integration Points] : MapActivity, FamilyFriendsActivity, DeviceVitalsTable
+ * ============================================================================
  * Main -> UI Engine -> ManagementCluster -> HealthActivity (L4)
  * Rules: 100% Java Programmatic, Real-Time Device Health & Status.
  */
@@ -37,10 +43,10 @@ public class HealthActivity extends BaseActivityJava {
 
     @Override
     protected View createLayout() {
-        targetAgentId = getIntent().getStringExtra("EXTRA_AGENT_ID");
-        if (targetAgentId == null) targetAgentId = getIntent().getStringExtra("target_agent_id");
-        targetMemberName = getIntent().getStringExtra("EXTRA_MEMBER_NAME");
-        if (targetMemberName == null) targetMemberName = getIntent().getStringExtra("target_name");
+        targetAgentId = getIntent().getStringExtra(com.jdroidx.jfindme.ui.navigation.NavigationContracts.EXTRA_AGENT_ID);
+        if (targetAgentId == null) targetAgentId = getIntent().getStringExtra(com.jdroidx.jfindme.ui.navigation.NavigationContracts.EXTRA_LEGACY_AGENT_ID);
+        targetMemberName = getIntent().getStringExtra(com.jdroidx.jfindme.ui.navigation.NavigationContracts.EXTRA_MEMBER_NAME);
+        if (targetMemberName == null) targetMemberName = com.jdroidx.jfindme.ui.navigation.NavigationContracts.extractTargetName(getIntent());
 
         String myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
         if (targetAgentId != null && !targetAgentId.trim().isEmpty() && !targetAgentId.equals(myAgentId)) {
@@ -66,15 +72,16 @@ public class HealthActivity extends BaseActivityJava {
         android.widget.ImageView backBtn = new android.widget.ImageView(this);
         backBtn.setImageResource(android.R.drawable.ic_menu_revert);
         backBtn.setColorFilter(getGradientOverlayText());
-        int bSize = scale(120);
-        backBtn.setPadding(scale(20), scale(20), scale(20), scale(20));
+        int bSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int bPad = Math.max(4, bSize / 6);
+        backBtn.setPadding(bPad, bPad, bPad, bPad);
         backBtn.setOnClickListener(v -> finish());
         topRow.addView(backBtn, new LinearLayout.LayoutParams(bSize, bSize));
 
         TextView title = new TextView(this);
         title.setText("DEVICE HEALTH");
         title.setTextColor(getGradientOverlayText());
-        title.setTextSize(24);
+        title.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_HEADER"));
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         topRow.addView(title);
@@ -88,7 +95,7 @@ public class HealthActivity extends BaseActivityJava {
         }
         subtitle.setTextColor(getGradientOverlayText());
         subtitle.setAlpha(0.8f);
-        subtitle.setTextSize(12);
+        subtitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         subtitle.setPadding(scale(20), 10, 0, 0);
         header.addView(subtitle);
 
@@ -596,7 +603,7 @@ public class HealthActivity extends BaseActivityJava {
         TextView header = new TextView(this);
         header.setText(text);
         header.setTextColor(getGradientStart()); // Native OS Match Protocol
-        header.setTextSize(11);
+        header.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
         header.setTypeface(null, android.graphics.Typeface.BOLD);
         header.setPadding(scale(10), scale(40), 0, scale(20));
         return header;
@@ -662,11 +669,8 @@ public class HealthActivity extends BaseActivityJava {
             }
         };
         android.content.IntentFilter filter = new android.content.IntentFilter(com.jdroidx.jfindme.engine.sync.TelemetryClosedLoopSentinel.ACTION_CLOSED_LOOP_ACK);
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(closedLoopAckReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(closedLoopAckReceiver, filter);
-        }
+        com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(
+                this, closedLoopAckReceiver, filter, false);
     }
 
     private void unregisterClosedLoopAckReceiver() {
@@ -708,7 +712,6 @@ public class HealthActivity extends BaseActivityJava {
             .setNegativeButton("Cancel", null)
             .create();
         
-        dialog.show();
-        applyDialogTheme(dialog);
+        showSafeDialog(dialog);
     }
 }

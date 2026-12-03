@@ -52,19 +52,41 @@ object MultiMarkerEngine {
         return 2.0 * Math.PI * calculateDispersionRadius(targetDistanceDp, clusterSize)
     }
 
-    private val activeDeviceMarkerMap = mutableMapOf<String, Marker>()
+    private val activeDeviceMarkerMap = java.util.concurrent.ConcurrentHashMap<String, Marker>()
+    private val activeAnimators = java.util.concurrent.ConcurrentHashMap<String, ValueAnimator>()
     private val activeSpiderLines = mutableListOf<Polyline>()
     private val activeCentroidMarkers = mutableListOf<Marker>()
     
-    private val userRoleCache = mutableMapOf<String, String>()
-    private val iconCache = mutableMapOf<String, BitmapDescriptor>()
-    private val lastRenderedMeta = mutableMapOf<String, String>()
+    private val userRoleCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val iconCache = java.util.concurrent.ConcurrentHashMap<String, BitmapDescriptor>()
+    private val lastRenderedMeta = java.util.concurrent.ConcurrentHashMap<String, String>()
     private var activeGridMap: GoogleMap? = null
 
-    // 🚀 IN-MEMORY HIGH-SPEED CACHES: Eliminates main-thread SQLite queries during 350ms frame renders
+    // 🚀 POKÉMON GO TWO-PASS ASYNC POOL: Decodes & synthesizes callout bitmaps across 3 parallel worker threads
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val calloutPrewarmExecutor = java.util.concurrent.Executors.newFixedThreadPool(3)
+    private val prewarmedCalloutBitmaps = java.util.concurrent.ConcurrentHashMap<String, Triple<String, Long, android.graphics.Bitmap>>()
+    private val pendingPrewarmKeys = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    private val placeholderCache = android.util.LruCache<String, BitmapDescriptor>(60)
+    private val prewarmLock = Any()
+    private val globalIconEpoch = java.util.concurrent.atomic.AtomicLong(1L)
+    private val deviceIconEpochs = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong>()
+    @Volatile private var prewarmNotifyRunnable: Runnable? = null
+
+    private fun currentEpochFor(deviceId: String): Long {
+        val devEpoch = deviceIconEpochs.getOrPut(deviceId) { java.util.concurrent.atomic.AtomicLong(1L) }.get()
+        return (globalIconEpoch.get() * 100000L) + devEpoch
+    }
+
+    // 🚀 IN-MEMORY HIGH-SPEED CACHES: Eliminates main-thread SQLite queries during live map frames
     private var lastRosterFetchEpoch: Long = 0L
     private var memCachedOfflineRoster: List<Map<String, Any>> = emptyList()
-    private val deletedDevicesMemCache = mutableMapOf<String, Pair<Boolean, Long>>()
+    private var lastScopedFetchEpoch: Long = 0L
+    private var memCachedScopedIds: Set<String> = emptySet()
+    private val deletedDevicesMemCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
+    private val ssotNameMemCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+    private val pendingUnlinkMemCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
+    private val latestCandidatesById = java.util.concurrent.ConcurrentHashMap<String, SpatialCandidate>()
 
     private data class SpatialCandidate(
         val deviceId: String,
@@ -113,17 +135,21 @@ object MultiMarkerEngine {
         val seenDeviceIds = mutableSetOf<String>()
         var selfIncluded = false
 
-        // 🛡️ Scoped Connected Devices SSOT: Enforce Star Topology Hub-and-Spoke isolation on map markers
+        // 🛡️ Scoped Connected Devices SSOT: Enforce Star Topology Hub-and-Spoke isolation on map markers (TTL Cached)
         val deviceRepo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
         val db = deviceRepo
-        val scopedIds = try {
-            val focalId = if (selfAgentId.isNotBlank()) selfAgentId else (myUid.ifBlank { "" })
-            if (focalId.isNotBlank()) db.getConnectedDeviceIds(focalId) else emptySet()
-        } catch (e: Exception) {
-            emptySet()
-        }
-        val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, selfAgentId)
         val now = System.currentTimeMillis()
+        if (now - lastScopedFetchEpoch > 10000L || memCachedScopedIds.isEmpty()) {
+            memCachedScopedIds = try {
+                val focalId = if (selfAgentId.isNotBlank()) selfAgentId else (myUid.ifBlank { "" })
+                if (focalId.isNotBlank()) db.getConnectedDeviceIds(focalId) else emptySet()
+            } catch (e: Exception) {
+                emptySet()
+            }
+            lastScopedFetchEpoch = now
+        }
+        val scopedIds = memCachedScopedIds
+        val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, selfAgentId)
         if (now - lastRosterFetchEpoch > 10000L || memCachedOfflineRoster.isEmpty()) {
             memCachedOfflineRoster = deviceRepo.getOfflineRoster()
             lastRosterFetchEpoch = now
@@ -155,15 +181,18 @@ object MultiMarkerEngine {
             val rawDeviceId = ul.getResolvedUserId()
             if (rawDeviceId.isEmpty()) continue
 
+            val canonRaw = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(rawDeviceId)
+            val canonSelf = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(selfAgentId)
             val isMe = (rawDeviceId == selfAgentId || 
                         rawDeviceId == selfHwUid || 
                         rawDeviceId == selfRawAndroidId || 
                         rawDeviceId == myUid || 
                         rawDeviceId == "SELF_USER" || 
                         rawDeviceId.equals("You", ignoreCase = true) || 
+                        (canonSelf.isNotEmpty() && canonRaw.equals(canonSelf, ignoreCase = true)) ||
                         (myUid.isNotEmpty() && rawDeviceId.equals(myUid, ignoreCase = true)) ||
                         (selfAgentId.isNotEmpty() && rawDeviceId.equals(selfAgentId, ignoreCase = true)))
-            val deviceId = if (isMe) canonicalSelfId else com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(rawDeviceId)
+            val deviceId = if (isMe) canonicalSelfId else canonRaw
 
             // 🛡️ Defense-in-Depth Scoped Isolation: Spoke devices strictly only render Self and Host
             if (!isMe && !isHost && !scopedIds.contains(deviceId) && !scopedIds.contains(rawDeviceId)) {
@@ -258,7 +287,14 @@ object MultiMarkerEngine {
                                      ul.userName.equals("Target", ignoreCase = true) ||
                                      ul.userName.equals("User Identity", ignoreCase = true)
 
-            val ssotName = db.getDeviceCentricName(deviceId)
+            val cachedNameEntry = ssotNameMemCache[deviceId]
+            val ssotName = if (cachedNameEntry != null && (now - cachedNameEntry.second < 10000L)) {
+                cachedNameEntry.first
+            } else {
+                val fetched = db.getDeviceCentricName(deviceId)
+                ssotNameMemCache[deviceId] = Pair(fetched, now)
+                fetched
+            }
             val hasValidSsotName = ssotName.isNotBlank() && 
                                    !ssotName.startsWith("Agent_", true) && 
                                    !ssotName.equals("Target Node", true) &&
@@ -278,17 +314,17 @@ object MultiMarkerEngine {
             } else if (!isGenericCloudName) {
                 ul.userName.trim()
             } else {
-                val dossier = db.getLocalDossier(deviceId)
-                val dossierName = (dossier["fullName"] ?: dossier["name"] ?: dossier["id_full_name"] ?: dossier["full_name"] ?: dossier["owner_name"])?.toString()
-                if (!dossierName.isNullOrBlank() && !dossierName.startsWith("Agent_", ignoreCase = true) && !dossierName.equals("Target Node", true)) {
-                    dossierName.trim()
+                val rName = rosterMatch?.get("fullName")?.toString() ?: rosterMatch?.get("display_name")?.toString()
+                if (!rName.isNullOrBlank() && !rName.startsWith("Agent_", true) && !rName.equals("Target Node", true) && !rName.equals("Active Tracker", true)) {
+                    rName.trim()
                 } else {
-                    val rName = rosterMatch?.get("fullName")?.toString() ?: rosterMatch?.get("display_name")?.toString()
-                    if (!rName.isNullOrBlank() && !rName.startsWith("Agent_", true) && !rName.equals("Target Node", true)) {
-                        rName.trim()
+                    val dossier = db.getLocalDossier(deviceId)
+                    val dossierName = (dossier["fullName"] ?: dossier["name"] ?: dossier["id_full_name"] ?: dossier["full_name"] ?: dossier["owner_name"])?.toString()
+                    if (!dossierName.isNullOrBlank() && !dossierName.startsWith("Agent_", ignoreCase = true) && !dossierName.equals("Target Node", true) && !dossierName.equals("Active Tracker", true)) {
+                        dossierName.trim()
                     } else {
                         val role = rosterMatch?.get("role_type")?.toString()
-                        if (!role.isNullOrBlank() && !role.equals("None", ignoreCase = true) && !role.equals("Member", ignoreCase = true)) {
+                        if (!role.isNullOrBlank() && !role.equals("None", ignoreCase = true) && !role.equals("Member", ignoreCase = true) && !role.equals("Active Tracker", ignoreCase = true)) {
                             role.trim()
                         } else {
                             "Target Node"
@@ -642,6 +678,117 @@ object MultiMarkerEngine {
         }
     }
 
+    private fun normalizeRoleBucket(rawTitle: String?): String {
+        if (rawTitle.isNullOrBlank()) return "MEMBER"
+        val up = rawTitle.uppercase()
+        return when {
+            up.contains("SPOUSE") || up.contains("PARTNER") || up.contains("WIFE") || up.contains("HUSBAND") -> "SPOUSE"
+            up.contains("MOTHER") || up.contains("FATHER") || up.contains("GUARDIAN") || up.contains("PARENT") || up.contains("ADMIN") || up.contains("COMMANDER") || up.contains("HOST") -> "GUARDIAN"
+            up.contains("FRIEND") || up.contains("PEER") || up.contains("COLLEAGUE") -> "FRIEND"
+            up.contains("CHILD") || up.contains("SON") || up.contains("DAUGHTER") || up.contains("DEPENDENT") || up.contains("KID") || up.contains("WARD") -> "CHILD"
+            up.contains("FAMILY") || up.contains("BROTHER") || up.contains("SISTER") || up.contains("RELATIVE") || up.contains("SIBLING") -> "FAMILY"
+            else -> "MEMBER"
+        }
+    }
+
+    private fun schedulePass2IconUpgrade(context: Context, candidate: SpatialCandidate, isSelf: Boolean, roleStr: String, showName: Boolean, expectedMeta: String) {
+        val deviceId = candidate.deviceId
+        val startEpoch = currentEpochFor(deviceId)
+        val taskKey = "$deviceId|$expectedMeta|$startEpoch"
+        if (!pendingPrewarmKeys.add(taskKey)) return
+
+        val appCtx = context.applicationContext
+        calloutPrewarmExecutor.execute {
+            try {
+                if (currentEpochFor(deviceId) != startEpoch) return@execute
+                val targetSize = 96
+                val originalBitmap = if (isSelf) {
+                    AvatarLoader.getCurrentUserAvatarBitmap(appCtx, targetSize)
+                } else {
+                    AvatarLoader.getRemoteAvatarBitmap(appCtx, deviceId, candidate.avatarId, targetSize)
+                }
+                if (currentEpochFor(deviceId) != startEpoch) return@execute
+
+                val calloutBmp = AvatarCalloutGenerator.generateRawBitmap(
+                    context = appCtx,
+                    name = candidate.name,
+                    avatarBmp = originalBitmap,
+                    showName = showName,
+                    isSelf = isSelf,
+                    stackCount = if (candidate.stackTotal > 1) candidate.stackTotal else 0,
+                    roleStr = roleStr,
+                    speedMps = candidate.speedMps,
+                    bearing = candidate.bearing,
+                    batteryLevel = candidate.batteryLevel,
+                    isSos = candidate.isSos,
+                    timestamp = candidate.timestamp
+                )
+                if (currentEpochFor(deviceId) != startEpoch) return@execute
+                prewarmedCalloutBitmaps[deviceId] = Triple(expectedMeta, startEpoch, calloutBmp)
+
+                // Coalesce UI thread marker upgrade atomically without losing concurrent worker bitmaps
+                synchronized(prewarmLock) {
+                    if (prewarmNotifyRunnable == null) {
+                        val notifier = Runnable {
+                            synchronized(prewarmLock) {
+                                prewarmNotifyRunnable = null
+                            }
+                            if (activeGridMap == null || prewarmedCalloutBitmaps.isEmpty()) return@Runnable
+                            val readyKeys = prewarmedCalloutBitmaps.keys.toList()
+                            for (devId in readyKeys) {
+                                val triple = prewarmedCalloutBitmaps.remove(devId) ?: continue
+                                val marker = activeDeviceMarkerMap[devId] ?: continue
+                                val (meta, bmpEpoch, bmp) = triple
+                                if (bmp.isRecycled || currentEpochFor(devId) != bmpEpoch) continue
+                                try {
+                                    val desc = BitmapDescriptorFactory.fromBitmap(bmp)
+                                    iconCache[devId] = desc
+                                    lastRenderedMeta[devId] = meta
+                                    marker.setIcon(desc)
+                                } catch (ignored: Exception) {}
+                            }
+                        }
+                        prewarmNotifyRunnable = notifier
+                        mainHandler.postDelayed(notifier, 35L)
+                    }
+                }
+            } catch (e: Exception) {
+                SystemLogger.w(TAG, "Async Pass-2 callout warm note for $deviceId: ${e.message}")
+            } finally {
+                pendingPrewarmKeys.remove(taskKey)
+            }
+        }
+    }
+
+    private fun getInstantPlaceholderDescriptor(
+        context: Context,
+        name: String,
+        roleStr: String,
+        isSelf: Boolean,
+        isSos: Boolean,
+        ragStatusName: String
+    ): BitmapDescriptor {
+        val pKey = "PH|${name}|${roleStr}|${isSelf}|${isSos}|${ragStatusName}"
+        placeholderCache.get(pKey)?.let { return it }
+        val bmp = AvatarCalloutGenerator.generateRawBitmap(
+            context = context,
+            name = name,
+            avatarBmp = null,
+            showName = true,
+            isSelf = isSelf,
+            stackCount = 0,
+            roleStr = roleStr,
+            speedMps = 0f,
+            bearing = 0f,
+            batteryLevel = -1,
+            isSos = isSos,
+            timestamp = if (ragStatusName == "GREEN") System.currentTimeMillis() else 0L
+        )
+        val desc = BitmapDescriptorFactory.fromBitmap(bmp)
+        placeholderCache.put(pKey, desc)
+        return desc
+    }
+
     private fun updateOrRenderMarker(
         context: Context,
         candidate: SpatialCandidate
@@ -653,41 +800,34 @@ object MultiMarkerEngine {
         val deviceId = candidate.deviceId
         val isSelf = (deviceId == myUid || deviceId == selfAgentId || deviceId == "SELF_USER")
         val showName = true // Always show user names prominently on the map
+        latestCandidatesById[deviceId] = candidate
 
-        // [Variables] originalBitmap (Lazy Loaded) | [Constants] targetSize = 256 | [Dependencies] AvatarLoader | [Integration Points] updateOrRenderMarker
         var calculatedRole = userRoleCache[deviceId]
         if (calculatedRole == null) {
             val myDevId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
             val ssotRole = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveRoleString(context, deviceId, null, myDevId)
-            val upRole = ssotRole.uppercase()
-            calculatedRole = when {
-                upRole.contains("SPOUSE") || upRole.contains("PARTNER") || upRole.contains("WIFE") || upRole.contains("HUSBAND") -> "SPOUSE"
-                upRole.contains("MOTHER") || upRole.contains("FATHER") || upRole.contains("GUARDIAN") || upRole.contains("PARENT") || upRole.contains("ADMIN") || upRole.contains("COMMANDER") || upRole.contains("HOST") -> "GUARDIAN"
-                upRole.contains("FRIEND") || upRole.contains("PEER") || upRole.contains("COLLEAGUE") -> "FRIEND"
-                upRole.contains("CHILD") || upRole.contains("SON") || upRole.contains("DAUGHTER") || upRole.contains("DEPENDENT") || upRole.contains("KID") || upRole.contains("WARD") -> "CHILD"
-                upRole.contains("FAMILY") || upRole.contains("BROTHER") || upRole.contains("SISTER") || upRole.contains("RELATIVE") || upRole.contains("SIBLING") -> "FAMILY"
-                else -> "MEMBER"
-            }
-            userRoleCache[deviceId] = calculatedRole
-            var matchedTitle: String? = ssotRole
-            val deviceRepo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
-
-            // 1. Direct role query from SSOT helper
-            val directRole = deviceRepo.getRoleForDevice(deviceId)
-            if (!directRole.isNullOrBlank() && !directRole.equals("None", ignoreCase = true) && !directRole.equals("Member", ignoreCase = true)) {
-                matchedTitle = directRole
+            var matchedTitle: String? = ssotRole.takeIf {
+                it.isNotBlank() && !it.equals("None", ignoreCase = true) && !it.equals("Member", ignoreCase = true)
             }
 
-            // 2. Offline roster check across all UID permutations
+            // 1. Check direct nullable DatabaseHelper role if still generic "Member"
             if (matchedTitle == null) {
-                val offlineMatrix: List<Map<String, Any>> = deviceRepo.getOfflineRoster()
-                for (node in offlineMatrix) {
-                    if (node["uid_1"]?.toString() == deviceId || 
-                        node["uid"]?.toString() == deviceId || 
-                        node["uid_2"]?.toString() == deviceId || 
+                val localDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
+                val directRole = localDb.getRoleForDevice(deviceId)
+                if (!directRole.isNullOrBlank() && !directRole.equals("None", ignoreCase = true) && !directRole.equals("Member", ignoreCase = true)) {
+                    matchedTitle = directRole
+                }
+            }
+
+            // 2. Check RAM-cached offline roster across all UID permutations (Zero extra SQLite scan)
+            if (matchedTitle == null) {
+                for (node in memCachedOfflineRoster) {
+                    if (node["uid_1"]?.toString() == deviceId ||
+                        node["uid"]?.toString() == deviceId ||
+                        node["uid_2"]?.toString() == deviceId ||
                         node["connected_id"]?.toString() == deviceId) {
                         val rType = node["role_type"]?.toString()
-                        if (!rType.isNullOrBlank() && !rType.equals("None", ignoreCase = true)) {
+                        if (!rType.isNullOrBlank() && !rType.equals("None", ignoreCase = true) && !rType.equals("Member", ignoreCase = true)) {
                             matchedTitle = rType
                             break
                         }
@@ -695,86 +835,84 @@ object MultiMarkerEngine {
                 }
             }
 
-            // 3. Check local dossier if still unmatched
-            if (matchedTitle == null) {
-                val localDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
-                val dossier = localDb.getLocalDossier(deviceId)
-                val dosRole = (dossier["role_type"] ?: dossier["designation"])?.toString()
-                if (!dosRole.isNullOrBlank() && !dosRole.equals("None", ignoreCase = true) && !dosRole.equals("Member", ignoreCase = true)) {
-                    matchedTitle = dosRole
-                }
-            }
-
-            if (matchedTitle != null && matchedTitle.isNotBlank()) {
-                val upTitle = matchedTitle.uppercase()
-                calculatedRole = when {
-                    upTitle.contains("SPOUSE") || upTitle.contains("PARTNER") || upTitle.contains("WIFE") || upTitle.contains("HUSBAND") -> "SPOUSE"
-                    upTitle.contains("MOTHER") || upTitle.contains("FATHER") || upTitle.contains("GUARDIAN") || upTitle.contains("PARENT") || upTitle.contains("ADMIN") || upTitle.contains("COMMANDER") -> "GUARDIAN"
-                    upTitle.contains("FRIEND") || upTitle.contains("PEER") || upTitle.contains("COLLEAGUE") -> "FRIEND"
-                    upTitle.contains("CHILD") || upTitle.contains("SON") || upTitle.contains("DAUGHTER") || upTitle.contains("DEPENDENT") || upTitle.contains("KID") -> "CHILD"
-                    upTitle.contains("FAMILY") || upTitle.contains("BROTHER") || upTitle.contains("SISTER") || upTitle.contains("RELATIVE") || upTitle.contains("SIBLING") -> "FAMILY"
-                    else -> "MEMBER"
-                }
-                userRoleCache[deviceId] = calculatedRole
-            } else {
-                calculatedRole = "MEMBER"
-                FirebaseComm.getProfileRef(deviceId).get().addOnSuccessListener { snapshot ->
-                    val famRole = snapshot.child("role_family").value?.toString() ?: "None"
-                    val friendRole = snapshot.child("role_friend").value?.toString() ?: "None"
-                    val roleTitle = snapshot.child("role_title").value?.toString() ?: "None"
-                    val combined = "$famRole $friendRole $roleTitle".uppercase()
-
-                    val asyncRole = when {
-                        combined.contains("SPOUSE") || combined.contains("PARTNER") || combined.contains("WIFE") || combined.contains("HUSBAND") -> "SPOUSE"
-                        combined.contains("MOTHER") || combined.contains("FATHER") || combined.contains("GUARDIAN") || combined.contains("PARENT") || combined.contains("ADMIN") -> "GUARDIAN"
-                        combined.contains("FRIEND") || combined.contains("PEER") || combined.contains("COLLEAGUE") -> "FRIEND"
-                        combined.contains("CHILD") || combined.contains("SON") || combined.contains("DAUGHTER") || combined.contains("DEPENDENT") || combined.contains("KID") -> "CHILD"
-                        combined.contains("FAMILY") || combined.contains("BROTHER") || combined.contains("SISTER") || combined.contains("RELATIVE") -> "FAMILY"
-                        else -> "MEMBER"
-                    }
-                    userRoleCache[deviceId] = asyncRole
-                    activeGridMap?.let { updateOrRenderMarker(context, candidate) }
-                }
-            }
+            calculatedRole = normalizeRoleBucket(matchedTitle)
+            userRoleCache[deviceId] = calculatedRole
         }
 
+        val ragEval = if (isSelf) {
+            com.jdroidx.jfindme.utils.DeviceRagEngine.evaluate(context, System.currentTimeMillis(), candidate.batteryLevel, candidate.isSos)
+        } else {
+            com.jdroidx.jfindme.utils.DeviceRagEngine.evaluate(context, candidate.timestamp, candidate.batteryLevel, candidate.isSos)
+        }
+        val hideAzimuth = prefs.getBoolean("filter_hide_azimuth", true)
+        val showChevronPref = prefs.getBoolean("show_heading_chevron", false)
+        val showChevron = !hideAzimuth && showChevronPref && candidate.speedMps > 1.2f
+
         val speedKmh = (candidate.speedMps * 3.6f).toInt()
-        val batBucket = if (candidate.batteryLevel >= 0) (candidate.batteryLevel / 10) * 10 else -1
-        val spdBucket = if (candidate.speedMps > 1.5f) (candidate.speedMps * 3.6f / 5).toInt() * 5 else 0
-        val brgBucket = if (candidate.speedMps > 1.0f) ((candidate.bearing / 15).toInt() * 15) else 0
-        val currentMeta = "${candidate.name}|${candidate.avatarId}|${candidate.stackTotal}|$calculatedRole|$showName|${candidate.isSos}|$batBucket|$spdBucket|$brgBucket"
+        val batBucket = if (candidate.batteryLevel >= 0) (candidate.batteryLevel / 20) * 20 else -1
+        val spdBucket = if (speedKmh >= 20) (speedKmh / 15) * 15 else (if (speedKmh >= 5) 10 else 0)
+        val brgBucket = if (showChevron) ((candidate.bearing / 45f).toInt() * 45) else 0
+        val currentMeta = "${candidate.name}|${candidate.avatarId}|${candidate.stackTotal}|$calculatedRole|$showName|${candidate.isSos}|$batBucket|$spdBucket|$brgBucket|${ragEval.status.name}|$showChevron"
         var customIconConfig = iconCache[deviceId]
         var iconChanged = false
 
         if (customIconConfig == null || lastRenderedMeta[deviceId] != currentMeta) {
-            val targetSize = 256
-            val originalBitmap = if (isSelf) {
-                AvatarLoader.getCurrentUserAvatarBitmap(context, targetSize)
+            val targetSize = 96
+            val expectedEpoch = currentEpochFor(deviceId)
+            // Tier 1: Check pre-warmed off-thread Bitmap first (must match current epoch & meta)
+            val prewarmed = prewarmedCalloutBitmaps.remove(deviceId)
+            if (prewarmed != null && prewarmed.first == currentMeta && prewarmed.second == expectedEpoch && !prewarmed.third.isRecycled) {
+                customIconConfig = BitmapDescriptorFactory.fromBitmap(prewarmed.third)
+                iconCache[deviceId] = customIconConfig
+                lastRenderedMeta[deviceId] = currentMeta
+                iconChanged = true
             } else {
-                AvatarLoader.getRemoteAvatarBitmap(context, deviceId, candidate.avatarId, targetSize)
+                // Tier 2: Check O(1) RAM cache (Zero disk I/O / Zero decode on UI thread)
+                val ramAvatar = AvatarLoader.getCachedAvatarBitmapIfPresent(context, isSelf, deviceId, candidate.avatarId, targetSize)
+                if (ramAvatar != null) {
+                    customIconConfig = AvatarCalloutGenerator.generate(
+                        context = context,
+                        name = candidate.name,
+                        avatarBmp = ramAvatar,
+                        showName = showName,
+                        isSelf = isSelf,
+                        stackCount = if (candidate.stackTotal > 1) candidate.stackTotal else 0,
+                        roleStr = calculatedRole,
+                        speedMps = candidate.speedMps,
+                        bearing = candidate.bearing,
+                        batteryLevel = candidate.batteryLevel,
+                        isSos = candidate.isSos,
+                        timestamp = candidate.timestamp,
+                        deviceId = deviceId
+                    )
+                    iconCache[deviceId] = customIconConfig
+                    lastRenderedMeta[deviceId] = currentMeta
+                    iconChanged = true
+                } else {
+                    // Tier 3 (Pokémon GO Pass 1): Render instant role placeholder (<0.5ms) & decode HD icon off-thread!
+                    val placeholderDesc = getInstantPlaceholderDescriptor(
+                        context, candidate.name, calculatedRole, isSelf, candidate.isSos, ragEval.status.name
+                    )
+                    if (customIconConfig == null) {
+                        customIconConfig = placeholderDesc
+                        iconChanged = true
+                    }
+                    schedulePass2IconUpgrade(context, candidate, isSelf, calculatedRole, showName, currentMeta)
+                }
             }
-            customIconConfig = AvatarCalloutGenerator.generate(
-                context = context,
-                name = candidate.name,
-                avatarBmp = originalBitmap,
-                showName = showName,
-                isSelf = isSelf,
-                stackCount = if (candidate.stackTotal > 1) candidate.stackTotal else 0,
-                roleStr = calculatedRole ?: "DEFAULT",
-                speedMps = candidate.speedMps,
-                bearing = candidate.bearing,
-                batteryLevel = candidate.batteryLevel,
-                isSos = candidate.isSos,
-                timestamp = candidate.timestamp
-            )
-            iconCache[deviceId] = customIconConfig
-            lastRenderedMeta[deviceId] = currentMeta
-            iconChanged = true
         }
 
-        val isPendingUnlink = try {
-            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).isDevicePendingUnlink(deviceId)
-        } catch (e: Exception) { false }
+        val nowMs = System.currentTimeMillis()
+        val unlinkEntry = pendingUnlinkMemCache[deviceId]
+        val isPendingUnlink = if (unlinkEntry != null && (nowMs - unlinkEntry.second < 10000L)) {
+            unlinkEntry.first
+        } else {
+            val pending = try {
+                com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).isDevicePendingUnlink(deviceId)
+            } catch (e: Exception) { false }
+            pendingUnlinkMemCache[deviceId] = Pair(pending, nowMs)
+            pending
+        }
 
         val isStale = candidate.timestamp > 0L && 
             (System.currentTimeMillis() - candidate.timestamp > 6 * 3600 * 1000L) && 
@@ -794,7 +932,7 @@ object MultiMarkerEngine {
             if (iconChanged) {
                 targetMarker.setIcon(customIconConfig)
             }
-            animateMarkerToLocation(targetMarker, targetMarker.position, candidate.dispersedLatLng)
+            animateMarkerToLocation(deviceId, targetMarker, targetMarker.position, candidate.dispersedLatLng)
         } else {
             val newMarker = map.addMarker(
                 MarkerOptions()
@@ -813,11 +951,12 @@ object MultiMarkerEngine {
         }
     }
 
-    private fun animateMarkerToLocation(marker: Marker, startPosition: LatLng, endPosition: LatLng) {
+    private fun animateMarkerToLocation(deviceId: String, marker: Marker, startPosition: LatLng, endPosition: LatLng) {
         val dx = abs(startPosition.latitude - endPosition.latitude)
         val dy = abs(startPosition.longitude - endPosition.longitude)
         if (dx < 0.000001 && dy < 0.000001) return
 
+        activeAnimators.remove(deviceId)?.cancel()
         val valueAnimator = ValueAnimator.ofFloat(0f, 1f)
         valueAnimator.duration = 600
         valueAnimator.interpolator = LinearInterpolator()
@@ -828,6 +967,7 @@ object MultiMarkerEngine {
             val latInt = v * endPosition.latitude + (1 - v) * startPosition.latitude
             marker.position = LatLng(latInt, lngInt)
         }
+        activeAnimators[deviceId] = valueAnimator
         valueAnimator.start()
     }
 
@@ -847,6 +987,7 @@ object MultiMarkerEngine {
 
             if (!allowedUUIDs.contains(deviceId)) {
                 if (isSelfMarker || !ghostModePersistent) {
+                    activeAnimators.remove(deviceId)?.cancel()
                     try { marker.remove() } catch (ignored: Exception) {}
                     iterator.remove()
                     iconCache.remove(deviceId)
@@ -871,21 +1012,78 @@ object MultiMarkerEngine {
 
     fun resetEngineState() {
         SystemLogger.w(TAG, "Map Instance Shift Detected. Liquidating Stale Marker Collections.")
+        for (anim in activeAnimators.values) anim.cancel()
+        activeAnimators.clear()
         activeDeviceMarkerMap.clear()
         for (line in activeSpiderLines) line.remove()
         activeSpiderLines.clear()
         for (m in activeCentroidMarkers) m.remove()
         activeCentroidMarkers.clear()
-        iconCache.clear()
-        lastRenderedMeta.clear()
+        invalidateAllIconsOnly()
         userRoleCache.clear()
+        ssotNameMemCache.clear()
+        pendingUnlinkMemCache.clear()
+        deletedDevicesMemCache.clear()
+        latestCandidatesById.clear()
+        lastRosterFetchEpoch = 0L
+        lastScopedFetchEpoch = 0L
         RoadSmoothingEngine.clearAll()
-        AvatarLoader.clearCache()
+        AvatarLoader.clearBitmapOnlyCache()
+        AvatarCalloutGenerator.clearCache()
     }
 
+    @JvmStatic
     fun invalidateRoleAndNameCaches() {
         userRoleCache.clear()
+        ssotNameMemCache.clear()
+        pendingUnlinkMemCache.clear()
+        deletedDevicesMemCache.clear()
+        lastRosterFetchEpoch = 0L
+        lastScopedFetchEpoch = 0L
+        invalidateAllIconsOnly()
+    }
+
+    @JvmStatic
+    fun invalidateAllIconsOnly() {
+        globalIconEpoch.incrementAndGet()
         iconCache.clear()
         lastRenderedMeta.clear()
+        prewarmedCalloutBitmaps.clear()
+        pendingPrewarmKeys.clear()
     }
+
+    @JvmStatic
+    fun invalidateSelfMarkers() {
+        val selfKeys = listOf("SELF_USER", "You", FirebaseAuth.getInstance().currentUser?.uid ?: "")
+            .filter { it.isNotBlank() }
+        for (k in selfKeys) invalidateDevice(k)
+        // Also clear any agent-id-keyed self candidate currently tracked
+        for ((k, c) in latestCandidatesById) {
+            if (c.name.equals("You", true) || k == "SELF_USER") {
+                invalidateDevice(k)
+            }
+        }
+    }
+
+    @JvmStatic
+    fun invalidateDevice(deviceId: String?) {
+        if (deviceId.isNullOrBlank()) return
+        val clean = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(deviceId)
+        val rawClean = clean.removePrefix("HW_")
+        val keys = listOf(deviceId, clean, rawClean, "HW_$rawClean").distinct()
+        for (k in keys) {
+            deviceIconEpochs.getOrPut(k) { java.util.concurrent.atomic.AtomicLong(1L) }.incrementAndGet()
+            iconCache.remove(k)
+            lastRenderedMeta.remove(k)
+            userRoleCache.remove(k)
+            ssotNameMemCache.remove(k)
+            pendingUnlinkMemCache.remove(k)
+            deletedDevicesMemCache.remove(k)
+            prewarmedCalloutBitmaps.remove(k)
+        }
+        pendingPrewarmKeys.removeAll { key -> keys.any { k -> key.startsWith("$k|") } }
+    }
+
+    @JvmStatic
+    fun hasActiveMarkers(): Boolean = activeDeviceMarkerMap.isNotEmpty()
 }

@@ -8,6 +8,14 @@ import androidx.viewbinding.ViewBinding
 /**
  * BaseActivity to standardize ViewBinding and common UI logic.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "BaseActivity"
+ * [Dependencies]       : Bundle, LayoutInflater, AppCompatActivity
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 abstract class BaseActivity<VB : ViewBinding> : AppCompatActivity() {
 
     private var _binding: VB? = null

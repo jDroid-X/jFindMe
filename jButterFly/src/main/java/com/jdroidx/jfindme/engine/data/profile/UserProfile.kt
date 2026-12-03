@@ -5,6 +5,14 @@ package com.jdroidx.jfindme.engine.data.profile
  * QA Architecture: Anchors the Avatar Customization system directly into the Player's Profile identity.
  * Serves as the source of truth for generating their 2D Profile Picture from complex 3D arrays.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "UserProfile"
+ * [Dependencies]       : Android Core, Kotlin Stdlib
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 data class UserProfile(
     val userId: String,
     val username: String,

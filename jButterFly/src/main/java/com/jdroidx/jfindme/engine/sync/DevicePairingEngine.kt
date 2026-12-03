@@ -12,6 +12,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
  * Generates and validates explicit QR Code matrices and 6-Digit Alphanumeric tokens.
  * Binds discrete mobile hardware UUIDs directly into a shared 'Family/Group' security node.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "DevicePairingEngine"
+ * [Dependencies]       : Bitmap, Color, FirebaseDatabase
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object DevicePairingEngine {
     private const val TAG = "DevicePairingEngine"
     

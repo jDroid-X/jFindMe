@@ -1,6 +1,9 @@
 # Screen Requirement & Dual-Engine Database Audit Log: DatabaseManagementActivity & Cloud RTDB
 - Build: 248 (V1.0.24)
 - Subsystem: Dual-Engine Database (Firebase Realtime Database ⟷ Local SQLite V84)
+- Codename: `jDroid-X` | Lead Operator: `JEET`
+- Master Coordinate Tree Specification: [APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt](APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt) (`[BR]₁₁: Offline Data Vault, Multi-Tier Compaction & Firebase Spark Quota`)
+- Database Architecture: Tri-Tier Database Sub-Master Governance (`Master DB [Online/Offline] ⊃ Sub Master/Fact DB ⊃ Transaction DB`)
 
 ## 1. Verified Fleet Hardware Devices Ground Truth
 - `2T929153`: JEET (Master Guardian) | Redmi Note 7 Pro (violet / SDM675) | ACTIVE SSOT HOST
@@ -20,4 +23,22 @@
 
 ## 3. Architecture Invariant
 - Group-by-Device Schema Hierarchy: `Device Hardware ID ➔ Master ➔ Sub-Master ➔ Transactional`.
+
+## 4. Master & Sub-Master Offline Sync Engine (V85 SSOT)
+- Root Cause Analysis (RCA) on Master Offline Mutations:
+  - Addressed Gap where Master mutations (Profile, Safe Zone, Settings/Policy, Roster) previously risked being dropped by the 30-second deduplication breaker during offline queue drain.
+  - Implemented `forceDispatch = true` in `MasterDataSyncSentinel.notifyMasterDataChanged()` during offline queue flushing.
+  - Linked `SyncQueueTable` for Master/Sub-Master priority flushing (Priority: Masters ➔ Sub-Masters ➔ Transactional GPS Points).
+  - Added Monotonic Cloud Server-Time Reconciliation via `ServerValue.TIMESTAMP` in `FirebaseComm.updateProfileAtomic()` and `updateDeviceGroup()` to eliminate clock skew anomalies.
+  - Hardened self-healing phantom node purge in `DatabaseHelper.kt` to permanently erase synthetic IDs `B1108B1A` and `UNKNOWN0`.
+- Verified Clean Build: `:jButterFly:compileDebugSources` (BUILD SUCCESSFUL). All 19 pre-flight contract checks PASS. Zero regression.
 - Parallel OOPS-based MVC SSOT: All 13 screens and ViewModels subscribe directly in parallel to the Model SSOT without sequential waterfall chaining.
+
+
+---
+
+## Global UI Architect & Preferences Schema Sync Addendum
+> **SSOT Specification:** `requirement/ui_config_architect.txt` (`BR1..BR2`) | **Master Coordinate Plan:** `requirement/APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt` (`[BR]₁₂`)
+
+- **Schema Parity (`BR12.1`)**: `valuebase_schema.json` and `SettingsModel` (Section 14) MUST include `pref_system_default_theme`, `pref_aesthetic_os_shade_sync`, `theme_id`, `stage_override`, `borders_enabled`, `radius_override_enabled`, `radius_mode`, and `ui_config_hash` stored in `system_registry` with audit logging to `sys_log` (`audit_log.theme_polarity_transitions`).
+- **Shadow Registry Cleanup**: Deprecate shadow standalone objects in `SettingsModel.kt` (`L401-495`) in favor of `RegistryManager` SSOT.

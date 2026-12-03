@@ -205,14 +205,16 @@ object CellTowerSentinel {
     /**
      * Isolated method for 5G NR parsing, loaded only on Android 10+ (API 29+)
      */
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
     private fun parse5GNrCell(cell: CellInfo, defaultOp: String): ServingCellData {
         return try {
-            val identity = (cell as? CellInfoNr)?.cellIdentity as? CellIdentityNr
+            val nrCell = cell as? CellInfoNr
+            val identity = nrCell?.cellIdentity as? CellIdentityNr
             val mcc = identity?.mccString ?: "000"
             val mnc = identity?.mncString ?: "00"
             val nci = identity?.nci?.takeIf { it != Long.MAX_VALUE && it != -1L }?.toString() ?: "0000"
             val tac = identity?.tac?.takeIf { it != Int.MAX_VALUE && it != -1 }?.toString() ?: "0000"
-            val dbm = cell.cellSignalStrength.dbm
+            val dbm = nrCell?.cellSignalStrength?.dbm ?: -999
 
             ServingCellData(
                 slot = 0,

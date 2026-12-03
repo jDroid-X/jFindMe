@@ -128,8 +128,7 @@ object TelemetryFailoverRouter {
         val isSmsEnabled = RegistryManager.isFailoverSmsEnabled(appContext)
         val cleanAgentId = DeviceIdentityHelper.toCanonicalAgentId(agentId)
         val primeTarget = DeviceIdentityHelper.toCanonicalAgentId(RegistryManager.getPrimeTargetDeviceId(appContext))
-        val isChildDevice = cleanAgentId == primeTarget ||
-                cleanAgentId == "4379A761" ||
+        val isChildDevice = (primeTarget.isNotBlank() && cleanAgentId == primeTarget) ||
                 RegistryManager.getRoleFamily(appContext, "").equals("Child", true)
 
         val shouldAttemptSms = isSmsEnabled && (
@@ -234,6 +233,10 @@ object TelemetryFailoverRouter {
         agentId: String
     ): Boolean {
         return try {
+            if (!RegistryManager.isFailoverSmsEnabled(context)) {
+                SystemLogger.d(TAG, "SMS Beacon suppressed: Baseband SMS Failover is disabled in Settings.")
+                return false
+            }
             val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
             val guardianNumber = RegistryManager.getFailoverSmsTarget(context).trim()
 

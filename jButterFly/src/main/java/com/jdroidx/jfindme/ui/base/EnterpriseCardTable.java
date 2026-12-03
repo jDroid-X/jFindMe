@@ -15,6 +15,14 @@ import java.util.Map;
  * Manages all floating containers, dashboard backgrounds, and UI panels.
  * Follows the 10-property "Enterprise Matrix" and 5-stage Universal Design rules.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "EnterpriseCardTable"
+ * [Dependencies]       : Context, Color, GradientDrawable
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class EnterpriseCardTable {
 
     public static class CardRecord {

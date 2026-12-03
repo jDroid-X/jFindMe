@@ -751,10 +751,16 @@ class FamilyFriendsViewModel : ViewModel() {
             val selfAgentId = prefs.getString("agent_id", "") ?: ""
             val selfAuthUid = FirebaseAuth.getInstance().uid ?: ""
             val resolvedLocalAgentId = if (selfAuthUid.isNotEmpty()) localDb.resolveAgentIdLocally(selfAuthUid) else null
+            val focalId = if (selfAgentId.isNotBlank()) selfAgentId else (resolvedLocalAgentId ?: selfAuthUid)
+            val scopedIds = if (focalId.isNotBlank()) localDb.getConnectedDeviceIds(focalId) else emptySet()
+            val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, selfAgentId)
 
             for (item in offlineRoster) {
                 val u1 = item["uid_1"] as? String ?: ""
                 if (u1.isEmpty() || u1 == selfAgentId || u1 == selfAuthUid || (resolvedLocalAgentId != null && u1 == resolvedLocalAgentId) || seenAgentIds.contains(u1)) continue
+                val cleanU1 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(u1)
+                val inScope = if (isHost) true else (scopedIds.contains(u1) || scopedIds.contains(cleanU1))
+                if (!inScope) continue
                 seenAgentIds.add(u1)
 
                 val role = item["role_type"] as? String ?: "Member"
@@ -847,74 +853,35 @@ class FamilyFriendsViewModel : ViewModel() {
     /**
      * 🚀 Closed-Loop Device Unlink: Removes target from local SQLite ledger and Firebase Group Hub.
      */
+    // [Variables] grpId, cleanTid, localDb, updated | [Constants] None | [Dependencies] DeviceRepository, RegistryManager, LocationRepository | [Integration Points] FamilyFriendsActivity, MapActivity
     fun unlinkDevice(context: android.content.Context, targetUid: String, callback: ((Boolean) -> Unit)? = null) {
         val grpId = activeGroupId ?: context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE).getString("active_group", null)
-        val localDb = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
-        // [Variables] | [Constants] | [Dependencies] | [Integration Points]
-        // Group-Scoped Unlink: Purges group_members row for active group while preserving global user_identities
-        localDb.deleteRosterNode(targetUid, grpId)
-        if (!grpId.isNullOrEmpty()) {
-            val relRef = db.child(com.jdroidx.jfindme.data.remote.FirebaseComm.NODE_RELATIONSHIPS).child(grpId)
-            relRef.child("devices").child(targetUid).removeValue()
-            relRef.child("members").child(targetUid).removeValue()
-            relRef.child("citizen_dossiers").child(targetUid).removeValue()
-            relRef.child("direct_pairs").child(targetUid).removeValue()
-            db.child("users").child(targetUid).child("joined_circles").child(grpId).removeValue()
-            relRef.child("signals").child("refresh_roster").setValue(System.currentTimeMillis())
-        }
-
-        // 🧬 V68.0 Clean up direct device relationships sub-nodes
-        val finalMyId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
-        com.jdroidx.jfindme.data.remote.FirebaseComm.getRelationshipsRef(finalMyId).child(targetUid).removeValue()
-        com.jdroidx.jfindme.data.remote.FirebaseComm.getRelationshipsRef(targetUid).child(finalMyId).removeValue()
-
-        // Evict target listener, decommission from registry, and clear active cache from LocationRepository
         val cleanTid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(targetUid)
-        try {
-            com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context).removeTarget(targetUid)
-            com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context).removeTarget(cleanTid)
-            com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(context, targetUid)
-            com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(context, cleanTid)
-        } catch (_: Exception) {}
-
-        // Update in-memory LiveData immediately for zero perceived latency
-        rosterUnifiedMap.remove(targetUid)
-        rosterUnifiedMap.remove(cleanTid)
-        val updated = _rosterLiveData.value?.filter { it.uid != targetUid && it.uid != cleanTid } ?: emptyList()
-        _rosterLiveData.postValue(updated)
-        callback?.invoke(true)
+        val localDb = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
+        localDb.executeUnlinkMaster(context, targetUid, grpId) { success ->
+            // Update in-memory LiveData immediately for zero perceived latency
+            rosterUnifiedMap.remove(targetUid)
+            rosterUnifiedMap.remove(cleanTid)
+            val updated = _rosterLiveData.value?.filter { it.uid != targetUid && it.uid != cleanTid } ?: emptyList()
+            _rosterLiveData.postValue(updated)
+            callback?.invoke(success)
+        }
     }
 
     /**
-     * 🛡️ Master Administrative Purge: Atomically purges target device from all 22 tables and Firebase.
+     * 🛡️ Master Administrative Purge: Atomically purges target device from all 22 tables and Firebase via SSOT.
      */
     fun purgeDevice(context: android.content.Context, targetUid: String, callback: ((Boolean) -> Unit)? = null) {
         val grpId = activeGroupId ?: context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE).getString("active_group", null)
+        val cleanTid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(targetUid)
         val localDb = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
-        localDb.deleteRosterNode(targetUid, grpId)
-        localDb.purgeDeviceRecordsMaster(targetUid)
-        if (!grpId.isNullOrEmpty()) {
-            val relRef = db.child(com.jdroidx.jfindme.data.remote.FirebaseComm.NODE_RELATIONSHIPS).child(grpId)
-            relRef.child("devices").child(targetUid).removeValue()
-            relRef.child("members").child(targetUid).removeValue()
-            relRef.child("citizen_dossiers").child(targetUid).removeValue()
-            relRef.child("direct_pairs").child(targetUid).removeValue()
-            db.child("users").child(targetUid).child("joined_circles").child(grpId).removeValue()
-            relRef.child("signals").child("refresh_roster").setValue(System.currentTimeMillis())
+        localDb.executePurgeMaster(context, targetUid, grpId) { success ->
+            rosterUnifiedMap.remove(targetUid)
+            rosterUnifiedMap.remove(cleanTid)
+            val updated = _rosterLiveData.value?.filter { it.uid != targetUid && it.uid != cleanTid } ?: emptyList()
+            _rosterLiveData.postValue(updated)
+            callback?.invoke(success)
         }
-
-        val finalMyId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
-        com.jdroidx.jfindme.data.remote.FirebaseComm.getRelationshipsRef(finalMyId).child(targetUid).removeValue()
-        com.jdroidx.jfindme.data.remote.FirebaseComm.getRelationshipsRef(targetUid).child(finalMyId).removeValue()
-
-        try {
-            com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context).removeTarget(targetUid)
-        } catch (_: Exception) {}
-
-        rosterUnifiedMap.remove(targetUid)
-        val updated = _rosterLiveData.value?.filter { it.uid != targetUid } ?: emptyList()
-        _rosterLiveData.postValue(updated)
-        callback?.invoke(true)
     }
 
     companion object {
@@ -925,7 +892,7 @@ class FamilyFriendsViewModel : ViewModel() {
                 upper.contains("CHILD") || upper.contains("WARD") || upper.contains("SON") || upper.contains("DAUGHTER") || upper.contains("DEPENDENT") || upper.contains("KID") -> "DEPENDENT_CHILD"
                 isAdmin || upper.contains("CO_GUARDIAN") || upper.contains("CO-GUARDIAN") || upper.contains("GUARDIAN") || upper.contains("FATHER") || upper.contains("MOTHER") || upper.contains("PARENT") || upper.contains("ADMIN") -> "GUARDIAN"
                 isFriend || upper.contains("FRIEND") || upper.contains("COLLEAGUE") || upper.contains("PEER") || upper.contains("ACQUAINTANCE") || upper.contains("NEIGHBOR") -> "FRIEND"
-                else -> "GUARDIAN" // Default family adult members to GUARDIAN, never misclassify as Friend
+                else -> "FRIEND" // Default unclassified members to FRIEND; only explicit guardian/parent/admin roles go to Family tab
             }
         }
     }

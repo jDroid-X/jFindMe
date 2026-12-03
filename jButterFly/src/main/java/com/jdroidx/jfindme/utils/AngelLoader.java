@@ -158,6 +158,20 @@ public class AngelLoader {
         }
     }
     
+    public static boolean isShowing(Activity context) {
+        if (context == null || context.isFinishing() || context.isDestroyed()) return false;
+        try {
+            ViewGroup root = (ViewGroup) context.getWindow().getDecorView().findViewById(android.R.id.content);
+            return root != null && root.findViewWithTag(TAG_NODE) != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static boolean isShowing() {
+        return false;
+    }
+
     // [Variables] context: Activity, statusMessage: String, root: ViewGroup, rawText: View | [Constants] TAG_TEXT | [Dependencies] Looper, Activity, TextView | [Integration Points] AngelLoader status updates
     public static void setStatus(Activity context, String statusMessage) {
         if (context == null || context.isFinishing() || context.isDestroyed()) return;

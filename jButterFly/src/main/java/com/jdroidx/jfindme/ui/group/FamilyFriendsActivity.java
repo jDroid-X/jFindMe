@@ -53,6 +53,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
+ * ============================================================================
+ * [Variables]          : viewModel, searchInput, activeTab, memberList
+ * [Constants]          : TAG, TAB_FAMILY, TAB_FRIENDS
+ * [Dependencies]       : BaseActivityJava, FamilyFriendsViewModel, NavigationContracts
+ * [Integration Points] : MapActivity, PersonDetailsActivity, AcousticSirenActivity
+ * ============================================================================
  * 👨‍👩‍👧‍👦 ENTERPRISE FAMILY & FRIENDS RELATIONAL ACTIVITY (L7 OOPS-MVVM)
  * Human-in-the-Loop Architectural Due Diligence:
  * 1. Dual-Tab Navigation with Dynamic Member Count Badges.
@@ -126,6 +132,18 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         header.setGravity(Gravity.CENTER_VERTICAL);
         applyGlobalHeaderGeometry(header);
 
+        // [Variables] backBtn, bPad | [Constants] None | [Dependencies] ImageView, UiArchitect | [Integration Points] FamilyFriends Header Navigation SSOT
+        ImageView backBtn = new ImageView(this);
+        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
+        backBtn.setColorFilter(getGradientOverlayText());
+        int bPad = scale(10);
+        backBtn.setPadding(0, bPad, bPad * 2, bPad);
+        backBtn.setContentDescription("Back to Map");
+        backBtn.setClickable(true);
+        backBtn.setFocusable(true);
+        backBtn.setOnClickListener(v -> finish());
+        header.addView(backBtn);
+
         LinearLayout titleCluster = new LinearLayout(this);
         titleCluster.setOrientation(LinearLayout.VERTICAL);
         titleCluster.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
@@ -168,38 +186,41 @@ public class FamilyFriendsActivity extends BaseActivityJava {
 
         header.addView(titleCluster);
 
+        int hdrActSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int hdrPad = Math.max(4, hdrActSize / 6);
+
         // Header Action 0: Privacy Mode Selector
         ImageView btnPrivacy = new ImageView(this);
         btnPrivacy.setImageResource(android.R.drawable.ic_menu_view);
         btnPrivacy.setColorFilter(getGradientOverlayText());
-        btnPrivacy.setPadding(scale(10), scale(10), scale(10), scale(10));
+        btnPrivacy.setPadding(hdrPad, hdrPad, hdrPad, hdrPad);
         btnPrivacy.setClickable(true);
         btnPrivacy.setFocusable(true);
         btnPrivacy.setOnClickListener(v -> showPrivacyTierDialog());
-        header.addView(btnPrivacy, new LinearLayout.LayoutParams(scale(48), scale(48)));
+        header.addView(btnPrivacy, new LinearLayout.LayoutParams(hdrActSize, hdrActSize));
 
         // Header Action 1: Refresh / Re-Sync Socket Button
         ImageView btnSync = new ImageView(this);
         btnSync.setImageResource(android.R.drawable.ic_popup_sync);
         btnSync.setColorFilter(getGradientOverlayText());
-        btnSync.setPadding(scale(10), scale(10), scale(10), scale(10));
+        btnSync.setPadding(hdrPad, hdrPad, hdrPad, hdrPad);
         btnSync.setClickable(true);
         btnSync.setFocusable(true);
         btnSync.setOnClickListener(v -> {
             Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_familyfriends_synchronizing_relational_matrix), Toast.LENGTH_SHORT).show();
             if (viewModel != null) viewModel.initializeCloudSync(this);
         });
-        header.addView(btnSync, new LinearLayout.LayoutParams(scale(48), scale(48)));
+        header.addView(btnSync, new LinearLayout.LayoutParams(hdrActSize, hdrActSize));
 
         // Header Action 2: Add / Pair Member FAB
         ImageView btnAdd = new ImageView(this);
         btnAdd.setImageResource(android.R.drawable.ic_input_add);
         btnAdd.setColorFilter(getGradientOverlayText());
-        btnAdd.setPadding(scale(10), scale(10), scale(10), scale(10));
+        btnAdd.setPadding(hdrPad, hdrPad, hdrPad, hdrPad);
         btnAdd.setClickable(true);
         btnAdd.setFocusable(true);
         btnAdd.setOnClickListener(v -> showAddMemberOptionsDialog());
-        header.addView(btnAdd, new LinearLayout.LayoutParams(scale(48), scale(48)));
+        header.addView(btnAdd, new LinearLayout.LayoutParams(hdrActSize, hdrActSize));
 
         mainRoot.addView(header);
 
@@ -220,7 +241,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
 
         tvFamily = new TextView(this);
         tvFamily.setText("FAMILY");
-        tvFamily.setTextSize(14);
+        tvFamily.setTextSize(UiArchitect.getResponsiveTextSize(this, "BUTTON_TEXT"));
         tvFamily.setTypeface(null, Typeface.BOLD);
         tabFamily.addView(tvFamily);
 
@@ -234,7 +255,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
 
         tvFriends = new TextView(this);
         tvFriends.setText("FRIENDS");
-        tvFriends.setTextSize(14);
+        tvFriends.setTextSize(UiArchitect.getResponsiveTextSize(this, "BUTTON_TEXT"));
         tvFriends.setTypeface(null, Typeface.BOLD);
         tabFriends.addView(tvFriends);
 
@@ -272,7 +293,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         btnPairUnified.setPadding(scale(24), scale(15), scale(24), scale(15));
         btnPairUnified.setGravity(Gravity.CENTER);
         btnPairUnified.setTypeface(null, Typeface.BOLD);
-        btnPairUnified.setTextSize(14);
+        btnPairUnified.setTextSize(UiArchitect.getResponsiveTextSize(this, "BUTTON_TEXT"));
         UiArchitect.applyCardWithOverride(this, btnPairUnified, "CARD_CAPSULE_BUTTON");
         btnPairUnified.setOnClickListener(v -> startActivity(new Intent(this, NetworkGatewayActivity.class)));
         bottomActionDock.addView(btnPairUnified, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -280,7 +301,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         TextView btnReclaimSubtle = new TextView(this);
         btnReclaimSubtle.setText("🔄 Restore Cloud Circle / Re-Sync Roster");
         btnReclaimSubtle.setTextColor(getSecondaryTextColor());
-        btnReclaimSubtle.setTextSize(11);
+        btnReclaimSubtle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         btnReclaimSubtle.setGravity(Gravity.CENTER);
         btnReclaimSubtle.setPadding(0, scale(6), 0, 0);
         btnReclaimSubtle.setClickable(true);
@@ -327,6 +348,17 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                 nameStr = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, myAgentId, rawNameStr, true);
             }
             tvOwnerName.setText("👤 " + (nameStr.isEmpty() ? "Owner" : nameStr));
+        }
+        if (!currentRoster.isEmpty()) {
+            renderCurrentTab();
+        }
+    }
+
+    private void renderCurrentTab() {
+        if (activeTab == TAB_FAMILY) {
+            renderFamilyTab();
+        } else {
+            renderFriendsTab();
         }
     }
 
@@ -382,10 +414,17 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         String myDevUid = RegistryManager.getString(this, "device_uid", "");
         com.jdroidx.jfindme.data.repository.DeviceRepository repoLocal = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
         String resolvedLocalAgentId = (myUid != null) ? repoLocal.resolveAgentIdLocally(myUid) : null;
+        String focalAgent = (finalAgentId != null && !finalAgentId.isEmpty()) ? finalAgentId : (resolvedLocalAgentId != null ? resolvedLocalAgentId : myUid);
+        java.util.Set<String> scopedIds = (focalAgent != null && !focalAgent.isEmpty()) ? repoLocal.getConnectedDeviceIds(focalAgent) : java.util.Collections.emptySet();
+        boolean isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(this, focalAgent);
 
         for (RosterNode n : currentRoster) {
             String uid = n.getUid();
             if (uid.equals(myUid) || uid.equals(finalAgentId) || (!myDevUid.isEmpty() && uid.equals(myDevUid)) || (resolvedLocalAgentId != null && uid.equals(resolvedLocalAgentId))) {
+                continue;
+            }
+            String cleanNodeUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid);
+            if (!isHost && scopedIds != null && !scopedIds.isEmpty() && !scopedIds.contains(uid) && !scopedIds.contains(cleanNodeUid)) {
                 continue;
             }
             // [Variables] cat, roleTitle, primeWardId, n, uid | [Constants] "GUARDIAN", "SPOUSE", "CHILD", "DEPENDENT_CHILD", "FRIEND" | [Dependencies] RosterNode, RegistryManager | [Integration Points] Family Tab Tree Branching Dynamic SSOT
@@ -393,14 +432,17 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                 String cat = n.getCategory();
                 String roleTitle = n.getRoleTitle() != null ? n.getRoleTitle() : "";
                 String primeWardId = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetDeviceId(this);
+                com.jdroidx.jfindme.data.repository.DeviceRepository devRepo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
                 if ("SPOUSE".equalsIgnoreCase(cat) || "Spouse".equalsIgnoreCase(roleTitle) || "Wife".equalsIgnoreCase(roleTitle) || "Husband".equalsIgnoreCase(roleTitle) || "Partner".equalsIgnoreCase(roleTitle)) {
                     spouses.add(n);
-                } else if ("CHILD".equalsIgnoreCase(cat) || "DEPENDENT_CHILD".equalsIgnoreCase(cat) || "Child".equalsIgnoreCase(roleTitle) || "Ward".equalsIgnoreCase(roleTitle) || (primeWardId != null && !primeWardId.isEmpty() && primeWardId.equalsIgnoreCase(uid))) {
+                } else if ("CHILD".equalsIgnoreCase(cat) || "DEPENDENT_CHILD".equalsIgnoreCase(cat) || devRepo.isChildOrWard(this, uid) || (primeWardId != null && !primeWardId.isEmpty() && primeWardId.equalsIgnoreCase(uid))) {
                     children.add(n);
-                } else if ("GUARDIAN".equalsIgnoreCase(cat) || "Guardian".equalsIgnoreCase(roleTitle) || "Parent".equalsIgnoreCase(roleTitle) || "Admin".equalsIgnoreCase(roleTitle) || n.isAdministrator()) {
+                } else if ("GUARDIAN".equalsIgnoreCase(cat) || devRepo.isGuardianOrParent(this, uid, roleTitle) || n.isAdministrator()) {
                     admins.add(n);
                 } else {
-                    admins.add(n); // Safe adult / co-guardian default, never misallocate adults into children
+                    // 🛡️ Unclassified MEMBER/FRIEND nodes: DO NOT force into Co-Guardians section.
+                    // These nodes render in the Friends tab via renderFriendsTab() category match.
+                    // Only explicitly marked guardian/parent/admin roles belong in Family admins.
                 }
             }
         }
@@ -445,14 +487,21 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         String finalAgentId = RegistryManager.getAgentId(this);
         com.jdroidx.jfindme.data.repository.DeviceRepository repoLocal = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
         String resolvedLocalAgentId = (myUid != null) ? repoLocal.resolveAgentIdLocally(myUid) : null;
+        String focalAgent = (finalAgentId != null && !finalAgentId.isEmpty()) ? finalAgentId : (resolvedLocalAgentId != null ? resolvedLocalAgentId : myUid);
+        java.util.Set<String> scopedIds = (focalAgent != null && !focalAgent.isEmpty()) ? repoLocal.getConnectedDeviceIds(focalAgent) : java.util.Collections.emptySet();
+        boolean isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(this, focalAgent);
 
         for (RosterNode n : currentRoster) {
             String uid = n.getUid();
             if (uid.equals(myUid) || uid.equals(finalAgentId) || (resolvedLocalAgentId != null && uid.equals(resolvedLocalAgentId))) {
                 continue;
             }
+            String cleanNodeUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid);
+            if (!isHost && scopedIds != null && !scopedIds.isEmpty() && !scopedIds.contains(uid) && !scopedIds.contains(cleanNodeUid)) {
+                continue;
+            }
             // [Variables] n, uid | [Constants] "FRIEND" | [Dependencies] RosterNode | [Integration Points] Friends Tab Inclusion
-            if (matchesSearch(n) && (n.isFriend() || "FRIEND".equalsIgnoreCase(n.getCategory()))) {
+            if (matchesSearch(n) && (n.isFriend() || "FRIEND".equalsIgnoreCase(n.getCategory()) || "MEMBER".equalsIgnoreCase(n.getCategory()))) {
                 friends.add(n);
             }
         }
@@ -602,9 +651,8 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         if (name != null && !primeName.isEmpty() && name.toUpperCase(Locale.US).contains(primeName.toUpperCase(Locale.US))) return true;
         String cat = n.getCategory();
         if ("DEPENDENT_CHILD".equalsIgnoreCase(cat)) return true;
-        String role = n.getRoleTitle();
-        return role != null && (role.contains("Child") || role.contains("Daughter") || 
-            role.contains("Son") || role.contains("Ward") || role.contains("Dependent"));
+        com.jdroidx.jfindme.data.repository.DeviceRepository repo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
+        return repo.isChildOrWard(this, uid);
     }
 
     private boolean matchesSearch(RosterNode node) {
@@ -628,13 +676,14 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         ImageView searchIcon = new ImageView(this);
         searchIcon.setImageResource(android.R.drawable.ic_menu_search);
         searchIcon.setColorFilter(getSecondaryTextColor());
-        searchBar.addView(searchIcon, new LinearLayout.LayoutParams(scale(24), scale(24)));
+        int sIconSize = scaleIcon(24);
+        searchBar.addView(searchIcon, new LinearLayout.LayoutParams(sIconSize, sIconSize));
 
         etSearchInput = new EditText(this);
         etSearchInput.setHint("Search family & friends...");
         etSearchInput.setHintTextColor(getSecondaryTextColor());
         etSearchInput.setTextColor(getTextColor());
-        etSearchInput.setTextSize(13);
+        etSearchInput.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
         etSearchInput.setBackground(null);
         etSearchInput.setSingleLine(true);
         etSearchInput.setPadding(scale(12), scale(8), scale(12), scale(8));
@@ -670,7 +719,8 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             etSearchInput.setText("");
             searchFilter = "";
         });
-        searchBar.addView(ivClearSearch, new LinearLayout.LayoutParams(scale(36), scale(36)));
+        int searchActSize = scaleIcon(36);
+        searchBar.addView(ivClearSearch, new LinearLayout.LayoutParams(searchActSize, searchActSize));
 
         ImageView sortIcon = new ImageView(this);
         sortIcon.setImageResource(android.R.drawable.ic_menu_sort_by_size);
@@ -679,13 +729,21 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         sortIcon.setClickable(true);
         sortIcon.setFocusable(true);
         sortIcon.setOnClickListener(v -> showSortOptionsDialog());
-        searchBar.addView(sortIcon, new LinearLayout.LayoutParams(scale(36), scale(36)));
+        searchBar.addView(sortIcon, new LinearLayout.LayoutParams(searchActSize, searchActSize));
 
         cluster.addView(searchBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return cluster;
     }
 
+    /**
+     * 🛡️ Lifecycle Safety Guard: Prevents WindowManager$BadTokenException during Activity destruction / recreation.
+     */
+    private boolean isSafe() {
+        return !isFinishing() && !isDestroyed();
+    }
+
     private void showSortOptionsDialog() {
+        if (!isSafe()) return;
         UiArchitect.OptionItem[] options = new UiArchitect.OptionItem[]{
             new UiArchitect.OptionItem("⚡ Default Order", "Display members by registration order", android.R.drawable.ic_menu_sort_by_size),
             new UiArchitect.OptionItem("🟢 Online Devices First", "Prioritize currently active and broadcasting nodes", com.jdroidx.jfindme.R.drawable.ic_nav_map),
@@ -694,6 +752,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         };
 
         UiArchitect.showRichOptionsDialog(this, "Sort Device Roster", options, (which, label) -> {
+            if (!isSafe()) return;
             activeSortMode = which;
             if (activeTab == TAB_FAMILY) renderFamilyTab();
             else renderFriendsTab();
@@ -754,13 +813,14 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             tvSub.setText("📱 " + userRole + "  •  🟢 Connected Peer Node");
         }
 
+        boolean isDarkModeRoot = com.jdroidx.jfindme.ui.base.ThemeManager.isDarkTheme(getResolvedThemeId());
         tvTitle.setTextColor(getTextColor());
-        tvTitle.setTextSize(14);
+        tvTitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
         tvTitle.setTypeface(null, Typeface.BOLD);
         text.addView(tvTitle);
 
-        tvSub.setTextColor(Color.parseColor("#00E676"));
-        tvSub.setTextSize(11);
+        tvSub.setTextColor(isDarkModeRoot ? Color.parseColor("#00E676") : Color.parseColor("#047857"));
+        tvSub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         text.addView(tvSub);
 
         rootCard.addView(text);
@@ -768,7 +828,8 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         ImageView arrow = new ImageView(this);
         arrow.setImageResource(android.R.drawable.ic_media_play);
         arrow.setColorFilter(getGradientStart());
-        rootCard.addView(arrow, new LinearLayout.LayoutParams(scale(24), scale(24)));
+        int arrowSize = scaleIcon(24);
+        rootCard.addView(arrow, new LinearLayout.LayoutParams(arrowSize, arrowSize));
 
         return rootCard;
     }
@@ -786,7 +847,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         TextView tvHeader = new TextView(this);
         tvHeader.setText(branchTitle + " (" + nodes.size() + ")");
         tvHeader.setTextColor(getGradientStart());
-        tvHeader.setTextSize(12);
+        tvHeader.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
         tvHeader.setTypeface(null, Typeface.BOLD);
         tvHeader.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         headerRow.addView(tvHeader);
@@ -794,7 +855,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         TextView tvCaret = new TextView(this);
         tvCaret.setText(isCollapsed ? "▼ EXPAND" : "▲ COLLAPSE");
         tvCaret.setTextColor(getSecondaryTextColor());
-        tvCaret.setTextSize(11);
+        tvCaret.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         headerRow.addView(tvCaret);
 
         headerRow.setOnClickListener(v -> {
@@ -811,7 +872,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             TextView emptyRow = new TextView(this);
             emptyRow.setText("   └── (No " + branchType.toLowerCase(Locale.getDefault()) + "s linked)");
             emptyRow.setTextColor(getSecondaryTextColor());
-            emptyRow.setTextSize(12);
+            emptyRow.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
             emptyRow.setTypeface(Typeface.MONOSPACE, Typeface.ITALIC);
             emptyRow.setPadding(scale(16), scale(4), scale(16), scale(8));
             rosterContainer.addView(emptyRow);
@@ -833,7 +894,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         TextView treeLine = new TextView(this);
         treeLine.setText(isLast ? " └── " : " ├── ");
         treeLine.setTextColor(getGradientStart());
-        treeLine.setTextSize(16);
+        treeLine.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
         treeLine.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         treeLine.setPadding(scale(8), 0, scale(4), 0);
         branchRow.addView(treeLine);
@@ -885,7 +946,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         TextView tvTitle = new TextView(this);
         tvTitle.setText(friendlyTitle);
         tvTitle.setTextColor(rag.isDesaturated() ? getSecondaryTextColor() : getTextColor());
-        tvTitle.setTextSize(14);
+        tvTitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
         tvTitle.setTypeface(null, Typeface.BOLD);
         textBlock.addView(tvTitle);
 
@@ -893,7 +954,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             TextView tvRenameHint = new TextView(this);
             tvRenameHint.setText("✏️ Tap to assign custom name");
             tvRenameHint.setTextColor(getSecondaryTextColor());
-            tvRenameHint.setTextSize(10);
+            tvRenameHint.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
             tvRenameHint.setPadding(0, scale(1), 0, scale(2));
             textBlock.addView(tvRenameHint);
         }
@@ -906,7 +967,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         String permStatus = isTrackingActive ? "" : "  \u2022  \uD83D\uDEAB GPS Paused";
         tvDetail.setText(roleText + permStatus + "  •  " + rag.getStatusText());
         tvDetail.setTextColor(rag.getStatusColor());
-        tvDetail.setTextSize(11);
+        tvDetail.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         textBlock.addView(tvDetail);
 
         // 🛡️ SAFE ZONE TREE LINK: Displays assigned Safe Zone name and address for the respective device
@@ -920,7 +981,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             String szAddress = (node.getSafeZoneAddress() != null && !node.getSafeZoneAddress().isEmpty()) ? " • " + node.getSafeZoneAddress() : "";
             szText.setText("🛡️ Safe Zone: " + node.getSafeZoneName() + szAddress);
             szText.setTextColor(getGradientStart());
-            szText.setTextSize(10.5f);
+            szText.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
             szText.setTypeface(null, Typeface.BOLD);
             szText.setMaxLines(1);
             szText.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -969,7 +1030,8 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             mapIntent.putExtra("target_uid", node.getUid());
             startActivity(mapIntent);
         });
-        logCard.addView(locateBtn, new LinearLayout.LayoutParams(scale(56), scale(56)));
+        int cardActSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        logCard.addView(locateBtn, new LinearLayout.LayoutParams(cardActSize, cardActSize));
 
         // Action 2: More Options Dialog
         ImageView moreBtn = new ImageView(this);
@@ -979,65 +1041,57 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         moreBtn.setClickable(true);
         moreBtn.setFocusable(true);
         moreBtn.setOnClickListener(v -> showNodeQuickActionsDialog(node));
-        logCard.addView(moreBtn, new LinearLayout.LayoutParams(scale(56), scale(56)));
+        logCard.addView(moreBtn, new LinearLayout.LayoutParams(cardActSize, cardActSize));
 
         branchRow.addView(logCard);
         return branchRow;
     }
 
     private void showNodeQuickActionsDialog(RosterNode node) {
-        // [Variables] isChild: boolean, actionsList: List<UiArchitect.OptionItem>, actions: UiArchitect.OptionItem[], actLabel: String
-        // [Constants] OptionItem descriptions and icons
-        // [Dependencies] UiArchitect, FirebaseComm, PairingRepository, DatabaseHelper, DevicePairingTable
-        // [Integration Points] MapActivity, HistoryActivity, PersonDetailsActivity, GeofenceActivity, showRoleChangeDialog, showLinkCoParentDialog, confirmUnlinkDevice
-        boolean isChild = node.getRoleTitle() != null && (
-            "Child".equalsIgnoreCase(node.getRoleTitle())
-            || node.getRoleTitle().toLowerCase().contains("child")
-            || node.getRoleTitle().toLowerCase().contains("ward")
-        );
+        // [Variables] groups: UiArchitect.OptionGroup[], actLabel: String
+        // [Constants] 3 Peer Context Clusters (Navigation, Safety, Manage) — Butterfly Sharing moved to Host
+        // [Dependencies] UiArchitect, TacticalActionDispatcher, FirebaseComm, PairingRepository
+        // [Integration Points] MapActivity, HistoryActivity, PersonDetailsActivity, GeofenceActivity, showRoleChangeDialog, showDeviceSharingHubForNode, confirmUnlinkDevice
+        UiArchitect.OptionGroup[] groups = new UiArchitect.OptionGroup[]{
+            new UiArchitect.OptionGroup("Navigation", new UiArchitect.OptionItem[]{
+                new UiArchitect.OptionItem("Track Live", "Open real-time GPS tracking stream", android.R.drawable.ic_dialog_map),
+                new UiArchitect.OptionItem("History", "View past telemetry logs and timeline", android.R.drawable.ic_menu_recent_history)
+            }),
+            new UiArchitect.OptionGroup("Safety", new UiArchitect.OptionItem[]{
+                new UiArchitect.OptionItem("Ring Device", "Trigger 30s high-volume acoustic siren", android.R.drawable.ic_lock_idle_alarm),
+                new UiArchitect.OptionItem("Safe Zone", "Configure geofence boundary perimeter", com.jdroidx.jfindme.R.drawable.ic_safe_zone)
+            }),
+            new UiArchitect.OptionGroup("Manage", new UiArchitect.OptionItem[]{
+                new UiArchitect.OptionItem("Member Details", "Inspect full dossier, permissions & contacts", com.jdroidx.jfindme.R.drawable.ic_user_profile),
+                new UiArchitect.OptionItem("Rename Device", "Assign an identifiable custom callsign", com.jdroidx.jfindme.R.drawable.ic_edit),
+                new UiArchitect.OptionItem("Change Role", "Reclassify as Guardian, Spouse, Child, or Friend", com.jdroidx.jfindme.R.drawable.ic_family_friends),
+                new UiArchitect.OptionItem("Unlink Peer", "Remove pairing between " + node.getDisplayName() + " and peer", android.R.drawable.ic_menu_close_clear_cancel),
+                new UiArchitect.OptionItem("Unlink Device", "Revoke authorization and remove from network", android.R.drawable.ic_menu_delete)
+            })
+        };
 
-        List<UiArchitect.OptionItem> actionsList = new ArrayList<>();
-        actionsList.add(new UiArchitect.OptionItem("📱 Device Sharing", "Share " + node.getDisplayName() + " (Device B) to peer device(s) (Device C) with dynamic roles, multi-tickbox selection, or 1-code mesh sync", com.jdroidx.jfindme.R.drawable.ic_family_friends));
-        actionsList.add(new UiArchitect.OptionItem("📍 Track on Live Map", "Open real-time GPS tracking stream", android.R.drawable.ic_dialog_map));
-        actionsList.add(new UiArchitect.OptionItem("⏱️ View Location History", "View past telemetry logs and timeline", android.R.drawable.ic_menu_recent_history));
-        actionsList.add(new UiArchitect.OptionItem("🔊 Ring Device (30s Acoustic Alarm)", "Override DND and trigger high-volume siren", android.R.drawable.ic_lock_idle_alarm));
-        actionsList.add(new UiArchitect.OptionItem("✏️ Rename Device (Custom Callsign)", "Assign an identifiable custom name or nickname to this node", android.R.drawable.ic_menu_edit));
-        actionsList.add(new UiArchitect.OptionItem("📝 View / Edit Dossier & Role", "Inspect full profile, permissions, and contacts", com.jdroidx.jfindme.R.drawable.ic_user_profile));
-        actionsList.add(new UiArchitect.OptionItem("🛡️ Assign Safe Zone", "Configure geofence boundary perimeter", com.jdroidx.jfindme.R.drawable.ic_safe_zone));
-        actionsList.add(new UiArchitect.OptionItem("👑 Change Relationship Category", "Reclassify as Guardian, Spouse, Child, or Friend", com.jdroidx.jfindme.R.drawable.ic_family_friends));
-        actionsList.add(new UiArchitect.OptionItem("🗑️ Remove Device B from Device C", "Unlink shared peer pairing between " + node.getDisplayName() + " and connected nodes", android.R.drawable.ic_menu_close_clear_cancel));
-        actionsList.add(new UiArchitect.OptionItem("🗑️ Unlink Device from Group", "Revoke authorization and remove from network", android.R.drawable.ic_menu_delete));
-
-        UiArchitect.OptionItem[] actions = actionsList.toArray(new UiArchitect.OptionItem[0]);
-
-        UiArchitect.showRichOptionsDialog(this, node.getDisplayName() + " (" + node.getRoleTitle() + ")", actions, (which, label) -> {
+        UiArchitect.showGroupedOptionsDialog(this, node.getDisplayName() + " (" + node.getRoleTitle() + ")", groups, (which, label) -> {
             String actLabel = label != null ? label : "";
-            if (actLabel.contains("Remove Device B from Device C") || actLabel.contains("Remove from Peer")) {
+            if (actLabel.contains("Unlink Peer")) {
                 showUnlinkPeerDialogForNode(node);
-            } else if (actLabel.contains("Device Sharing") || actLabel.contains("Connect with Device C") || actLabel.contains("Connect Another Device") || actLabel.contains("Link Other Parent")) {
-                showDeviceSharingHubForNode(node);
-            } else if (actLabel.contains("Live Map")) {
+            } else if (actLabel.contains("Track Live")) {
                 FirebaseComm.triggerRemoteLocateDevice(node.getUid());
                 Intent mapIntent = new Intent(this, MapActivity.class);
                 mapIntent.putExtra("TARGET_UID", node.getUid());
                 mapIntent.putExtra("target_uid", node.getUid());
                 startActivity(mapIntent);
-            } else if (actLabel.contains("Location History")) {
+            } else if (actLabel.contains("History")) {
                 com.jdroidx.jfindme.engine.action.TacticalActionDispatcher.launchHistory(this, node.getUid(), node.getDisplayName());
             } else if (actLabel.contains("Ring Device")) {
                 com.jdroidx.jfindme.engine.action.TacticalActionDispatcher.triggerAcousticSiren(this, node.getUid(), node.getDisplayName(), node.isOnline());
             } else if (actLabel.contains("Rename Device")) {
                 showRenameNodeDialog(node);
-            } else if (actLabel.contains("View / Edit Dossier")) {
+            } else if (actLabel.contains("Member Details")) {
                 com.jdroidx.jfindme.engine.action.TacticalActionDispatcher.launchDossierDetails(this, node.getUid(), node.getDisplayName(), node.getRoleTitle(), "None", "None");
-            } else if (actLabel.contains("Assign Safe Zone")) {
+            } else if (actLabel.contains("Safe Zone")) {
                 com.jdroidx.jfindme.engine.action.TacticalActionDispatcher.launchSafeZone(this, node.getUid(), node.getDisplayName(), 0.0, 0.0);
-            } else if (actLabel.contains("Change Relationship")) {
+            } else if (actLabel.contains("Change Role")) {
                 showRoleChangeDialog(node);
-            } else if (actLabel.contains("Connect Another Device")) {
-                showConnectDeviceDialogForNode(node);
-            } else if (actLabel.contains("Link Other Parent")) {
-                showLinkCoParentDialog(node);
             } else if (actLabel.contains("Unlink Device")) {
                 confirmUnlinkDevice(node);
             }
@@ -1058,6 +1112,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
     // [Variables] devBUid, devBName, myGrp, candidates, items | [Constants] None | [Dependencies] DeviceRepository, PairingRepository, UiArchitect, AngelLoader | [Integration Points] FamilyFriendsActivity
     private void showUnlinkPeerDialogForNode(RosterNode node) {
         if (node == null || node.getUid() == null) return;
+        if (!isSafe()) return;
         String devBUid = node.getUid();
         String devBName = (node.getDisplayName() != null) ? node.getDisplayName() : "Device " + devBUid;
         String myGrp = RegistryManager.getEffectiveActiveGroup(this);
@@ -1076,10 +1131,11 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             items[i] = "🗑️ Remove from " + c.second + " (" + c.first + ")";
         }
 
-        new android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog unlinkDialog = new android.app.AlertDialog.Builder(this)
             .setTitle("Remove " + devBName + " from Peer")
             .setItems(items, (dialog, which) -> {
                 dialog.dismiss();
+                if (!isSafe()) return;
                 Pair<String, String> chosen = candidates.get(which);
                 UiArchitect.showConfirmationDialog(
                     this,
@@ -1088,10 +1144,12 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                     "UNLINK NOW",
                     "CANCEL",
                     () -> {
+                        if (!isSafe()) return;
                         AngelLoader.show(this);
                         AngelLoader.setStatus(this, "Unlinking " + devBName + " ↔ " + chosen.second + "...");
                         PairingRepository.unlinkPeerDevices(this, myGrp, devBUid, chosen.first, (success, err) -> {
                             runOnUiThread(() -> {
+                                if (!isSafe()) return;
                                 AngelLoader.hide(this);
                                 if (success) {
                                     String msg = "Successfully removed " + devBName + " from " + chosen.second + ".";
@@ -1112,7 +1170,8 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                 );
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            .create();
+        showSafeDialog(unlinkDialog);
     }
 
     // [Variables] selfAgentId, myGrp, code, msg | [Constants] None | [Dependencies] PairingRepository, AngelLoader, UiArchitect | [Integration Points] FamilyFriendsActivity, NetworkGatewayActivity
@@ -1130,6 +1189,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             5,
             code -> {
                 runOnUiThread(() -> {
+                    if (!isSafe()) return;
                     com.jdroidx.jfindme.utils.AngelLoader.hide(this);
                     if (code == null || code.trim().isEmpty()) {
                         UiArchitect.showValidationDialog(this, "Generation Failed", "Unable to generate pairing code. Please check network connection.", null);
@@ -1148,6 +1208,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
 
     private void showConnectBToCDialogForNode(RosterNode node) {
         if (node == null || node.getUid() == null) return;
+        if (!isSafe()) return;
         // [Variables] devBUid, devBName, selfAgentId, selfUid, seenIds, candidates, displayList, items | [Constants] None | [Dependencies] DeviceRepository, RegistryManager, FirebaseAuth | [Integration Points] Device Sharing Wizard
         String devBUid = node.getUid();
         String devBName = (node.getDisplayName() != null) ? node.getDisplayName() : "Device " + devBUid;
@@ -1176,10 +1237,11 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         displayList.add("⌨️ Enter Device C ID Manually...");
 
         String[] items = displayList.toArray(new String[0]);
-        new android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog step1Dialog = new android.app.AlertDialog.Builder(this)
             .setTitle("📱 Device Sharing: Share " + devBName + " (Step 1 of 3)")
             .setItems(items, (dialog, which) -> {
                 dialog.dismiss();
+                if (!isSafe()) return;
                 if (which < candidateCount) {
                     Pair<String, String> chosen = candidates.get(which);
                     boolean isLinked = connectedToB.contains(chosen.first.toUpperCase(Locale.getDefault()));
@@ -1188,10 +1250,11 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                             "🔄 Re-sync / Update Relationship Role",
                             "🗑️ Remove " + devBName + " from " + chosen.second + " (Unlink Peer)"
                         };
-                        new android.app.AlertDialog.Builder(this)
+                        android.app.AlertDialog mngDialog = new android.app.AlertDialog.Builder(this)
                             .setTitle("Device Pairing Management: " + devBName + " ↔ " + chosen.second)
                             .setItems(mngOptions, (mDialog, mWhich) -> {
                                 mDialog.dismiss();
+                                if (!isSafe()) return;
                                 if (mWhich == 0) {
                                     showRelationshipChoiceDialogForNode(devBUid, devBName, chosen.first, chosen.second);
                                 } else {
@@ -1199,6 +1262,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                                     AngelLoader.setStatus(this, "Unlinking " + devBName + " ↔ " + chosen.second + "...");
                                     PairingRepository.unlinkPeerDevices(this, RegistryManager.getEffectiveActiveGroup(this), devBUid, chosen.first, (success, err) -> {
                                         runOnUiThread(() -> {
+                                            if (!isSafe()) return;
                                             AngelLoader.hide(this);
                                             if (success) {
                                                 String msg = "Successfully removed " + devBName + " from " + chosen.second + ".";
@@ -1214,7 +1278,8 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                                 }
                             })
                             .setNegativeButton("CANCEL", null)
-                            .show();
+                            .create();
+                        showSafeDialog(mngDialog);
                     } else {
                         showRelationshipChoiceDialogForNode(devBUid, devBName, chosen.first, chosen.second);
                     }
@@ -1255,7 +1320,8 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            .create();
+        showSafeDialog(step1Dialog);
     }
 
     /**
@@ -1271,10 +1337,11 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             "🤝 Friends Relationship (Best Friend, Close Friend, Peer)"
         };
 
-        new android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog catDialog = new android.app.AlertDialog.Builder(this)
             .setTitle("Relationship: " + devBName + " ↔ " + devCName)
             .setItems(catOptions, (dialog, which) -> {
                 dialog.dismiss();
+                if (!isSafe()) return;
                 if (which == 0) {
                     // Family Selection from SSOT Catalog
                     List<DeviceRoleEntry> familyEntries = DeviceRoleCatalog.INSTANCE.getFAMILY_ROLES();
@@ -1283,10 +1350,11 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                         DeviceRoleEntry entry = familyEntries.get(i);
                         familyRoles[i] = entry.getIcon() + " " + entry.getTitle() + "\n   " + entry.getDescription();
                     }
-                    new android.app.AlertDialog.Builder(this)
+                    android.app.AlertDialog famDialog = new android.app.AlertDialog.Builder(this)
                         .setTitle("👨‍👩‍👧 Family Role: " + devBName)
-                        .setItems(familyRoles, (famDialog, famWhich) -> {
-                            famDialog.dismiss();
+                        .setItems(familyRoles, (fDialog, famWhich) -> {
+                            fDialog.dismiss();
+                            if (!isSafe()) return;
                             DeviceRoleEntry chosenEntry = familyEntries.get(famWhich);
                             String roleB;
                             String roleC;
@@ -1309,7 +1377,8 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                             showSharingPermissionsWizardForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, true, chosenEntry.getIcon(), chosenEntry.getDescription());
                         })
                         .setNegativeButton("BACK", (d, w) -> showRelationshipChoiceDialogForNode(devBUid, devBName, devCUid, devCName))
-                        .show();
+                        .create();
+                    showSafeDialog(famDialog);
                 } else {
                     // Friends Selection from SSOT Catalog
                     List<DeviceRoleEntry> friendEntries = DeviceRoleCatalog.INSTANCE.getFRIEND_ROLES();
@@ -1318,21 +1387,24 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                         DeviceRoleEntry entry = friendEntries.get(i);
                         friendRoles[i] = entry.getIcon() + " " + entry.getTitle() + "\n   " + entry.getDescription();
                     }
-                    new android.app.AlertDialog.Builder(this)
+                    android.app.AlertDialog frDialog = new android.app.AlertDialog.Builder(this)
                         .setTitle("🤝 Friends Role: " + devBName)
-                        .setItems(friendRoles, (frDialog, frWhich) -> {
-                            frDialog.dismiss();
+                        .setItems(friendRoles, (fDialog, frWhich) -> {
+                            fDialog.dismiss();
+                            if (!isSafe()) return;
                             DeviceRoleEntry chosenEntry = friendEntries.get(frWhich);
                             String roleB = chosenEntry.getTitle();
                             String roleC = chosenEntry.getTitle();
                             showSharingPermissionsWizardForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, false, chosenEntry.getIcon(), chosenEntry.getDescription());
                         })
                         .setNegativeButton("BACK", (d, w) -> showRelationshipChoiceDialogForNode(devBUid, devBName, devCUid, devCName))
-                        .show();
+                        .create();
+                    showSafeDialog(frDialog);
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            .create();
+        showSafeDialog(catDialog);
     }
 
     /**
@@ -1350,44 +1422,50 @@ public class FamilyFriendsActivity extends BaseActivityJava {
 
         TextView header = new TextView(this);
         header.setText(icon + " " + roleB + " ↔ " + roleC);
-        header.setTextSize(16f);
+        header.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
         header.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         header.setTextColor(getTextColor());
         container.addView(header);
 
         TextView sub = new TextView(this);
         sub.setText("Connecting " + devBName + " with " + devCName + "\n" + desc);
-        sub.setTextSize(12.5f);
+        sub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         sub.setTextColor(getSecondaryTextColor());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, scale(6), 0, scale(12));
         sub.setLayoutParams(lp);
         container.addView(sub);
 
-        final boolean[] permissions = new boolean[]{true, true};
+        // 🛡️ DYNAMIC PERMISSION BASELINE (Configurable in Settings, Deny-by-default SSOT)
+        boolean defGps = com.jdroidx.jfindme.utils.RegistryManager.getDefaultSharingGps(this);
+        boolean defSos = com.jdroidx.jfindme.utils.RegistryManager.getDefaultSharingSos(this);
+        final boolean[] permissions = new boolean[]{defGps, defSos};
 
-        View gpsSwitch = UiArchitect.createSwitchWithLabel(this, "🛰️ GPS Telemetry Sharing", "Live location tracking & history exchange", true, isChecked -> permissions[0] = isChecked);
+        View gpsSwitch = UiArchitect.createSwitchWithLabel(this, "🛰️ GPS Telemetry Sharing", "Live location tracking & history exchange", defGps, isChecked -> permissions[0] = isChecked);
         container.addView(gpsSwitch);
 
         View space = new View(this);
         space.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, scale(8)));
         container.addView(space);
 
-        View sosSwitch = UiArchitect.createSwitchWithLabel(this, "🚨 Emergency SOS Sharing", "Emergency siren override & distress broadcasts", true, isChecked -> permissions[1] = isChecked);
+        View sosSwitch = UiArchitect.createSwitchWithLabel(this, "🚨 Emergency SOS Sharing", "Emergency siren override & distress broadcasts", defSos, isChecked -> permissions[1] = isChecked);
         container.addView(sosSwitch);
 
-        new android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog permDialog = new android.app.AlertDialog.Builder(this)
             .setTitle(getString(com.jdroidx.jfindme.R.string.title_familyfriends_share_permissions_step_3_of))
             .setView(container)
             .setPositiveButton("CONNECT NOW", (dialog, which) -> {
                 dialog.dismiss();
-                executeDirectBToCConnectionForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily);
+                if (!isSafe()) return;
+                executeDirectBToCConnectionForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, permissions[0], permissions[1]);
             })
             .setNegativeButton("BACK", (dialog, which) -> {
                 dialog.dismiss();
+                if (!isSafe()) return;
                 showRelationshipChoiceDialogForNode(devBUid, devBName, devCUid, devCName);
             })
-            .show();
+            .create();
+        showSafeDialog(permDialog);
     }
 
     // [Variables] devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, selfDevId, myGrp, STANDARD_SYNC_TIMEOUT_MS, startTime, isFinished, timeoutHandler, timeoutRunnable, latency, metaMsg, reasonMsg, failMsg
@@ -1396,12 +1474,98 @@ public class FamilyFriendsActivity extends BaseActivityJava {
     // [Integration Points] FamilyFriendsActivity, MapActivity, PairingRepository
     // [Variables] devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, selfDevId, myGrp, famRoleB, frRoleB, famRoleC, frRoleC, profUpdateB, profUpdateC, metaMsg | [Constants] None | [Dependencies] PairingRepository, AngelLoader, UiArchitect, DatabaseHelper, FirebaseComm | [Integration Points] FamilyFriendsActivity, PairingRepository, TrackingService, FCMService
     private void executeDirectBToCConnectionForNode(String devBUid, String devBName, String devCUid, String devCName, String roleB, String roleC, boolean isFamily) {
+        executeDirectBToCConnectionForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, true, true);
+    }
+
+    private void executeDirectBToCConnectionForNode(String devBUid, String devBName, String devCUid, String devCName, String roleB, String roleC, boolean isFamily, boolean allowGps, boolean allowSos) {
+        if (!isSafe()) return;
         String selfDevId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
         String myGrp = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(this);
 
-        com.jdroidx.jfindme.utils.AngelLoader.show(this);
-        com.jdroidx.jfindme.utils.AngelLoader.setStatus(this, "Syncing " + devBName + " ↔ " + devCName + "...");
+        // 🛡️ LOCAL-FIRST OPTIMISTIC COMMIT (OOPS MVC SSOT):
+        // Immediately commit relationship & sharing to SQLite so UI transitions smoothly without popup cycling
+        com.jdroidx.jfindme.data.repository.DeviceRepository repoLocal = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
+        com.jdroidx.jfindme.data.local.DatabaseHelper sLocalDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this);
 
+        String famRoleB = isFamily ? roleB : "None";
+        String frRoleB = isFamily ? "None" : roleB;
+        String famRoleC = isFamily ? roleC : "None";
+        String frRoleC = isFamily ? "None" : roleC;
+
+        repoLocal.updateCitizenRole(devBUid, famRoleB, frRoleB, !isFamily, myGrp);
+        repoLocal.updateCitizenRole(devCUid, famRoleC, frRoleC, !isFamily, myGrp);
+
+        repoLocal.saveRosterNode(devBUid, devBName, roleB, "LIVE", false, !isFamily);
+        repoLocal.saveRosterNode(devCUid, devCName, roleC, "LIVE", false, !isFamily);
+
+        int permMask = (allowGps ? 0x01 : 0x00) | (allowSos ? 0x08 : 0x00);
+        String shareId = "DSH_" + devBUid + "_" + devCUid;
+        repoLocal.upsertDeviceSharing(shareId, devBUid, devCUid, selfDevId, roleB, permMask);
+        repoLocal.updateMemberPermissionsMask(devCUid, permMask);
+
+        try {
+            String pairId = "PAIR_" + devBUid + "_" + devCUid;
+            com.jdroidx.jfindme.data.local.tables.DevicePairingTable.logPairingWithRoles(
+                sLocalDb.getWritableDatabase(),
+                pairId,
+                devBUid,
+                devCUid,
+                roleB,
+                roleC,
+                "",
+                "PAIRED"
+            );
+            sLocalDb.appendValidLinkedAgent(devBUid, devCUid);
+            sLocalDb.appendValidLinkedAgent(devCUid, devBUid);
+            if (selfDevId != null && !selfDevId.isEmpty()) {
+                if (!selfDevId.equalsIgnoreCase(devBUid)) {
+                    sLocalDb.appendValidLinkedAgent(selfDevId, devBUid);
+                    sLocalDb.appendValidLinkedAgent(devBUid, selfDevId);
+                }
+                if (!selfDevId.equalsIgnoreCase(devCUid)) {
+                    sLocalDb.appendValidLinkedAgent(selfDevId, devCUid);
+                    sLocalDb.appendValidLinkedAgent(devCUid, selfDevId);
+                }
+            }
+        } catch (Exception ex) {
+            com.jdroidx.jfindme.utils.SystemLogger.e(TAG, "Local pairing log notice: " + ex.getMessage());
+        }
+
+        // Firebase Cloud profile updates dispatched asynchronously
+        try {
+            java.util.Map<String, Object> profUpdateB = new java.util.HashMap<>();
+            profUpdateB.put("role_family", famRoleB);
+            profUpdateB.put("role_friend", frRoleB);
+            profUpdateB.put("role_title", roleB);
+            profUpdateB.put("is_friend", !isFamily);
+            com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(devBUid).updateChildren(profUpdateB);
+
+            java.util.Map<String, Object> profUpdateC = new java.util.HashMap<>();
+            profUpdateC.put("role_family", famRoleC);
+            profUpdateC.put("role_friend", frRoleC);
+            profUpdateC.put("role_title", roleC);
+            profUpdateC.put("is_friend", !isFamily);
+            com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(devCUid).updateChildren(profUpdateC);
+
+            com.jdroidx.jfindme.data.remote.FirebaseComm.getRelationshipsRef().child(myGrp).child("signals").child("refresh_roster").setValue(System.currentTimeMillis());
+        } catch (Exception ex) {
+            com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "Cloud profile update note: " + ex.getMessage());
+        }
+
+        // Immediate deterministic UI resolution: Dismiss loaders, show banner, refresh roster
+        com.jdroidx.jfindme.utils.AngelLoader.hide(this);
+        String metaMsg = "Device " + devBName + " connected with " + devCName + " [" + roleB + " ↔ " + roleC + "] in " + myGrp;
+        UiArchitect.showSlideNotificationBanner(this, "DEVICES CONNECTED & SHARED", metaMsg, false, 4500, null, null);
+        Toast.makeText(this, "✅ " + metaMsg, Toast.LENGTH_LONG).show();
+
+        if (activeTab == TAB_FAMILY) renderFamilyTab();
+        else renderFriendsTab();
+
+        if (viewModel != null) {
+            viewModel.initializeCloudSync(this);
+        }
+
+        // Background peer command dispatch & passive ACK listener (non-blocking)
         com.jdroidx.jfindme.data.repository.PairingRepository.executeClosedLoopDeviceSharing(
             this,
             myGrp,
@@ -1412,82 +1576,22 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             new com.jdroidx.jfindme.data.repository.PairingRepository.DeviceSharingSyncCallback() {
                 @Override
                 public void onSyncDispatched(String syncSessionId) {
-                    runOnUiThread(() -> com.jdroidx.jfindme.utils.AngelLoader.setStatus(FamilyFriendsActivity.this, "Awaiting peer acknowledgment from " + devCName + "..."));
+                    com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Background sync dispatched: " + syncSessionId);
                 }
 
                 @Override
                 public void onSyncComplete(String devAId, String devBId, long latencyMs) {
-                    runOnUiThread(() -> {
-                        com.jdroidx.jfindme.utils.AngelLoader.hide(FamilyFriendsActivity.this);
-                        com.jdroidx.jfindme.data.repository.DeviceRepository repoLocal = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(FamilyFriendsActivity.this);
-
-                        String famRoleB = isFamily ? roleB : "None";
-                        String frRoleB = isFamily ? "None" : roleB;
-                        String famRoleC = isFamily ? roleC : "None";
-                        String frRoleC = isFamily ? "None" : roleC;
-
-                        repoLocal.updateCitizenRole(devBUid, famRoleB, frRoleB, !isFamily, myGrp);
-                        repoLocal.updateCitizenRole(devCUid, famRoleC, frRoleC, !isFamily, myGrp);
-
-                        repoLocal.saveRosterNode(devBUid, devBName, roleB, "LIVE", false, !isFamily);
-                        repoLocal.saveRosterNode(devCUid, devCName, roleC, "LIVE", false, !isFamily);
-
-                        java.util.Map<String, Object> profUpdateB = new java.util.HashMap<>();
-                        profUpdateB.put("role_family", famRoleB);
-                        profUpdateB.put("role_friend", frRoleB);
-                        profUpdateB.put("role_title", roleB);
-                        profUpdateB.put("is_friend", !isFamily);
-                        com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(devBUid).updateChildren(profUpdateB);
-
-                        java.util.Map<String, Object> profUpdateC = new java.util.HashMap<>();
-                        profUpdateC.put("role_family", famRoleC);
-                        profUpdateC.put("role_friend", frRoleC);
-                        profUpdateC.put("role_title", roleC);
-                        profUpdateC.put("is_friend", !isFamily);
-                        com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(devCUid).updateChildren(profUpdateC);
-
-                        com.jdroidx.jfindme.data.remote.FirebaseComm.getRelationshipsRef().child(myGrp).child("signals").child("refresh_roster").setValue(System.currentTimeMillis());
-
-                        if (viewModel != null) {
-                            viewModel.initializeCloudSync(FamilyFriendsActivity.this);
-                        }
-
-                        String metaMsg = "Device " + devBName + " is synced with Device " + devCName + " [Role: " + roleB + " ↔ " + roleC + "] | Circle: " + myGrp + " | Latency: " + latencyMs + "ms";
-                        UiArchitect.showSlideNotificationBanner(FamilyFriendsActivity.this, "DEVICE SHARING SYNCHRONIZED", metaMsg, false, 5000, null, null);
-                        Toast.makeText(FamilyFriendsActivity.this, "✅ " + metaMsg, Toast.LENGTH_LONG).show();
-                    });
+                    com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Background mutual sync complete: " + devAId + " <-> " + devBId + " (" + latencyMs + "ms)");
                 }
 
                 @Override
                 public void onSyncTimeout(String diagnosticReason) {
-                    runOnUiThread(() -> {
-                        com.jdroidx.jfindme.utils.AngelLoader.hide(FamilyFriendsActivity.this);
-                        UiArchitect.showConfirmationDialog(
-                            FamilyFriendsActivity.this,
-                            "⚠️ Device Sharing: Sync Timeout",
-                            diagnosticReason + "\n\nWould you like to retry synchronization now or exit and try later?",
-                            "RETRY",
-                            "EXIT (TRY LATER)",
-                            () -> executeDirectBToCConnectionForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily),
-                            () -> Toast.makeText(FamilyFriendsActivity.this, getString(com.jdroidx.jfindme.R.string.notif_familyfriends_sync_deferred_will_resume), Toast.LENGTH_SHORT).show()
-                        );
-                    });
+                    com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "Background sync queued for offline retry: " + diagnosticReason);
                 }
 
                 @Override
                 public void onSyncFailed(String errorMessage) {
-                    runOnUiThread(() -> {
-                        com.jdroidx.jfindme.utils.AngelLoader.hide(FamilyFriendsActivity.this);
-                        UiArchitect.showConfirmationDialog(
-                            FamilyFriendsActivity.this,
-                            "⚠️ Device Sharing Failed",
-                            "Synchronization failed: " + errorMessage + "\n\nWould you like to retry or exit?",
-                            "RETRY",
-                            "EXIT",
-                            () -> executeDirectBToCConnectionForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily),
-                            null
-                        );
-                    });
+                    com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "Background sync failed: " + errorMessage);
                 }
             }
         );
@@ -1672,12 +1776,14 @@ public class FamilyFriendsActivity extends BaseActivityJava {
      * 👨‍👩‍👧 Prompt to link a secondary parent/co-guardian when a member is marked as a Child
      */
     private void promptAddOtherParentDialog(RosterNode childNode) {
-        new AlertDialog.Builder(this)
+        if (!isSafe()) return;
+        AlertDialog d = new AlertDialog.Builder(this)
             .setTitle("👨‍👩‍👧 Link Other Parent / Co-Guardian")
             .setMessage("Child role assigned to " + childNode.getDisplayName() + "!\n\nWould you like to link a second parent or co-guardian (such as your spouse) to co-manage this child?\n\nThis assigns shared parental oversight so both parents can track and protect this child with the same device identity.")
-            .setPositiveButton("Link Co-Parent", (d, w) -> showLinkCoParentDialog(childNode))
+            .setPositiveButton("Link Co-Parent", (di, w) -> showLinkCoParentDialog(childNode))
             .setNegativeButton("Skip for Now", null)
-            .show();
+            .create();
+        showSafeDialog(d);
     }
 
     /**
@@ -1828,8 +1934,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                     })
                     .setNegativeButton("Done", null)
                     .create();
-                codeDialog.show();
-                applyDialogTheme(codeDialog);
+                showSafeDialog(codeDialog);
             });
         });
     }
@@ -1854,8 +1959,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             .setNegativeButton("Cancel", null)
             .create();
 
-        dialog.show();
-        applyDialogTheme(dialog);
+        showSafeDialog(dialog);
     }
 
     private void confirmUnlinkDevice(RosterNode node) {
@@ -1903,7 +2007,8 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             memberUpdates.put("role", role);
             memberUpdates.put("circle_type", isFamily ? "FAMILY" : "FRIEND");
             memberUpdates.put("is_friend", !isFamily);
-            memberUpdates.put("is_admin", "Guardian".equalsIgnoreCase(role) || "Spouse".equalsIgnoreCase(role));
+            com.jdroidx.jfindme.data.repository.DeviceRepository devRepo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
+            memberUpdates.put("is_admin", devRepo.isGuardianOrParent(this, uid, role) || "Spouse".equalsIgnoreCase(role));
             FirebaseComm.getRelationshipsRef().child(myGrp).child("members").child(uid).updateChildren(memberUpdates);
             FirebaseComm.getRelationshipsRef().child(myGrp).child("signals").child("refresh_roster").setValue(System.currentTimeMillis());
         }
@@ -1985,13 +2090,13 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         TextView tvDeviceUid = new TextView(this);
         tvDeviceUid.setText("📱 Device ID: " + deviceId);
         tvDeviceUid.setTextColor(getSecondaryTextColor());
-        tvDeviceUid.setTextSize(10);
+        tvDeviceUid.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         textBlock.addView(tvDeviceUid);
 
         TextView tvNetworkId = new TextView(this);
         tvNetworkId.setText("🌐 Network Node: " + finalAgentId);
         tvNetworkId.setTextColor(getSecondaryTextColor());
-        tvNetworkId.setTextSize(10);
+        tvNetworkId.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         textBlock.addView(tvNetworkId);
 
         row.addView(textBlock);

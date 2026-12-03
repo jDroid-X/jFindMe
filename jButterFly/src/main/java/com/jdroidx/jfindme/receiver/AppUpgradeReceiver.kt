@@ -105,11 +105,7 @@ class AppUpgradeReceiver : BroadcastReceiver() {
     private fun restartTrackingService(context: Context) {
         try {
             val serviceIntent = Intent(context, TrackingService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(serviceIntent)
-            } else {
-                context.startService(serviceIntent)
-            }
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.startForegroundServiceCompat(context, serviceIntent)
             SystemLogger.i(TAG, "TrackingService restarted after upgrade.")
         } catch (e: Exception) {
             SystemLogger.e(TAG, "Failed to restart TrackingService after upgrade", e)

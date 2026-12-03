@@ -66,6 +66,9 @@ test_*.txt
 *.pyc
 **/__pycache__/
 keystore.properties
+patch_*.py
+*_prefs.xml
+deploy_to_device.bat
 
 # Third-party / generated
 node_modules/
@@ -86,6 +89,8 @@ jFindMeWeb/
 # Scratch databases and SQLite binary caches
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

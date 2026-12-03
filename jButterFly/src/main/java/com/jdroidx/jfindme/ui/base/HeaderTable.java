@@ -11,6 +11,14 @@ import java.util.Map;
  * Manages all hero branding zones, top gradients, and title headers.
  * Follows the 10-property "Enterprise Matrix" and 5-stage Universal Design rules.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "HeaderTable"
+ * [Dependencies]       : Context, Color, LinearLayout
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class HeaderTable {
 
     public static class HeaderRecord {

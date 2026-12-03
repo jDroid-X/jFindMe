@@ -17,6 +17,12 @@ import com.jdroidx.jfindme.utils.SystemLogger
 import com.jdroidx.jfindme.utils.RegistryManager
 
 /**
+ * ============================================================================
+ * [Variables]          : mediaPlayer, originalVolume, isSirenActive, autoStopRunnable
+ * [Constants]          : TAG = "AcousticBeaconEngine"
+ * [Dependencies]       : MediaPlayer, AudioManager, RingtoneManager
+ * [Integration Points] : AcousticSirenActivity, AlertManager, FCMService
+ * ============================================================================
  * AcousticBeaconEngine: Handles acoustic sirens and remote ringing with DND bypass.
  * Rings device at maximum volume on AudioManager.STREAM_ALARM even on silent mode.
  */
@@ -42,6 +48,12 @@ object AcousticBeaconEngine {
     @Synchronized
     @JvmStatic
     fun startSiren(context: Context, durationSec: Int = -1, initiatorName: String = "Guardian") {
+        val policy = NotificationPolicyController.getInstance(context)
+        if (!policy.isRemoteRingAllowed()) {
+            SystemLogger.d(TAG, "Acoustic Siren / Remote Ring suppressed by NotificationPolicyController.")
+            return
+        }
+
         val effectiveDuration = if (durationSec > 0) durationSec else RegistryManager.getSirenDurationSec(context)
         if (isSirenActive) {
             SystemLogger.d(TAG, "Siren is already active. Refreshing timer.")

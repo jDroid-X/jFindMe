@@ -34,15 +34,31 @@ import java.util.List;
  * 3. Predefined & custom frequency selection with battery-impact advisories.
  * 4. Real-time "Last Executed" and "Status" telemetry indicators.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "BackgroundJobsConfigDialog"
+ * [Dependencies]       : AlertDialog, Dialog, Context
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class BackgroundJobsConfigDialog {
 
     private static int resolveThemeId(Context context) {
-        return context.getSharedPreferences("system_registry", Context.MODE_PRIVATE).getInt("theme_id", 0);
+        return ThemeManager.resolveThemeId(context);
     }
 
     public static void show(BaseActivityJava activity) {
+        show(activity, null);
+    }
+
+    public static void show(BaseActivityJava activity, Runnable onDialogDismissed) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         Dialog dialog = new Dialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        if (onDialogDismissed != null) {
+            dialog.setOnDismissListener(d -> onDialogDismissed.run());
+        }
 
         int themeId = resolveThemeId(activity);
         int screenBg = ThemeManager.getScreenBackgroundColor(themeId);
@@ -96,7 +112,7 @@ public class BackgroundJobsConfigDialog {
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
         dialog.setContentView(root);
-        dialog.show();
+        activity.showSafeDialog(dialog);
 
         if (dialog.getWindow() != null) {
             android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams();
@@ -160,7 +176,7 @@ public class BackgroundJobsConfigDialog {
             toggleSwitch.setOnClickListener(v -> {
                 boolean targetState = toggleSwitch.isChecked();
                 if (!targetState && (job.getJobId().equals("JOB_TRACKING_SERVICE") || job.getJobId().equals("JOB_LOCATION_WATCHDOG"))) {
-                    new AlertDialog.Builder(activity)
+                    BaseActivityJava.showNestedSafeAlert(activity, new AlertDialog.Builder(activity)
                             .setTitle("⚠️ Pause Critical Engine Sentinel?")
                             .setMessage("Pausing \"" + job.getTitle() + "\" may cause live location updates to halt or allow the operating system to terminate background tracking. Are you sure?")
                             .setPositiveButton("PAUSE JOB", (d, w) -> {
@@ -171,8 +187,7 @@ public class BackgroundJobsConfigDialog {
                             .setNegativeButton("KEEP ACTIVE", (d, w) -> {
                                 toggleSwitch.setChecked(true);
                             })
-                            .setOnCancelListener(d -> toggleSwitch.setChecked(true))
-                            .show();
+                            .setOnCancelListener(d -> toggleSwitch.setChecked(true)));
                 } else {
                     BackgroundJobManager.INSTANCE.toggleJobEnabled(activity, job.getJobId(), targetState);
                     Toast.makeText(activity, job.getTitle() + (targetState ? " ACTIVATED" : " PAUSED"), Toast.LENGTH_SHORT).show();
@@ -236,11 +251,10 @@ public class BackgroundJobsConfigDialog {
                     activity.runOnUiThread(() -> {
                         runNowBtn.setEnabled(true);
                         runNowBtn.setText("⚡ RUN NOW");
-                        new AlertDialog.Builder(activity)
+                        BaseActivityJava.showNestedSafeAlert(activity, new AlertDialog.Builder(activity)
                                 .setTitle(success ? "✅ Execution Triggered" : "⚠️ Notice")
                                 .setMessage(message)
-                                .setPositiveButton("OK", (d, w) -> renderJobList(activity, container, parentDialog))
-                                .show();
+                                .setPositiveButton("OK", (d, w) -> renderJobList(activity, container, parentDialog)));
                     });
                     return null;
                 });
@@ -284,7 +298,7 @@ public class BackgroundJobsConfigDialog {
         optionNames[optionCount - 1] = "⚙️ Custom Interval (Manual Entry)...";
         optionValues[optionCount - 1] = -1L;
 
-        new AlertDialog.Builder(activity)
+        BaseActivityJava.showNestedSafeAlert(activity, new AlertDialog.Builder(activity)
                 .setTitle("⏱️ Frequency: " + job.getTitle())
                 .setSingleChoiceItems(optionNames, selectedIndex, (dialog, which) -> {
                     long chosenInterval = optionValues[which];
@@ -295,7 +309,7 @@ public class BackgroundJobsConfigDialog {
                     } else {
                         // Check for battery impact warning on high frequencies
                         if (chosenInterval <= 7000L && job.getJobId().equals("JOB_TRACKING_SERVICE")) {
-                            new AlertDialog.Builder(activity)
+                            BaseActivityJava.showNestedSafeAlert(activity, new AlertDialog.Builder(activity)
                                     .setTitle("⚠️ High Battery Consumption Notice")
                                     .setMessage("Running live GPS tracking at high speed (" + optionNames[which] + ") will increase battery drain significantly. Continue?")
                                     .setPositiveButton("ENABLE", (d, w) -> {
@@ -303,8 +317,7 @@ public class BackgroundJobsConfigDialog {
                                         Toast.makeText(activity, "Frequency set to " + optionNames[which], Toast.LENGTH_SHORT).show();
                                         if (onUpdated != null) onUpdated.run();
                                     })
-                                    .setNegativeButton("CANCEL", null)
-                                    .show();
+                                    .setNegativeButton("CANCEL", null));
                         } else {
                             BackgroundJobManager.INSTANCE.updateJobFrequency(activity, job.getJobId(), chosenInterval);
                             Toast.makeText(activity, "Frequency set to " + optionNames[which], Toast.LENGTH_SHORT).show();
@@ -312,8 +325,7 @@ public class BackgroundJobsConfigDialog {
                         }
                     }
                 })
-                .setNegativeButton("CANCEL", null)
-                .show();
+                .setNegativeButton("CANCEL", null));
     }
 
     private static void showCustomIntervalInputDialog(BaseActivityJava activity, BackgroundJobManager.JobMetadata job, Runnable onUpdated) {
@@ -349,7 +361,7 @@ public class BackgroundJobsConfigDialog {
         input.setHint("Enter " + unit + " (" + minVal + " - " + maxVal + ")");
         input.setPadding(activity.scale(30), activity.scale(20), activity.scale(30), activity.scale(20));
 
-        new AlertDialog.Builder(activity)
+        BaseActivityJava.showNestedSafeAlert(activity, new AlertDialog.Builder(activity)
                 .setTitle("⚙️ Custom Interval (" + job.getTitle() + ")")
                 .setMessage("Enter the custom running frequency in " + finalUnit + ":")
                 .setView(input)
@@ -373,7 +385,6 @@ public class BackgroundJobsConfigDialog {
                         Toast.makeText(activity, "Invalid number entered.", Toast.LENGTH_SHORT).show();
                     }
                 })
-                .setNegativeButton("CANCEL", null)
-                .show();
+                .setNegativeButton("CANCEL", null));
     }
 }

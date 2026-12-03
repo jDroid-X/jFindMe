@@ -9,23 +9,30 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import com.jdroidx.jfindme.utils.RegistryManager
 import com.jdroidx.jfindme.utils.SystemLogger
 
 /**
  * [Variables] manufacturer, brand, pkg, intents, pm, dialog
  * [Constants] TAG = "OEMPowerWhitelist", PREF_OEM_WHITELIST_CHECKED = "pref_oem_whitelist_prompted"
- * [Dependencies] android.content.Intent, android.content.ComponentName, android.os.Build, PowerManager
+ * [Dependencies] android.content.Intent, android.content.ComponentName, android.os.Build, PowerManager, RegistryManager
  * [Integration Points] SplashActivity, ProfileActivity, SettingsActivity, TrackingService, DeviceIdentityHelper
  *
  * 🔋 Cross-OEM Background Power & Autostart Whitelist Manager (SSOT)
  * Defeats proprietary aggressive background task killers across the top 15-20 Android OEMs:
  * Samsung, Xiaomi/Redmi/Poco, Realme, Oppo, OnePlus, Vivo, iQOO, Huawei, Honor,
- * Motorola, Pixel, Nothing, Asus, Transsion (Tecno/Infinix/Itel), Sony.
+ * Motorola, Pixel, Nothing, Asus, Transsion (Tecno/Infinix/Itel), Sony, Lenovo, Nokia.
  */
 object OEMPowerWhitelistManager {
 
     private const val TAG = "OEMPowerWhitelist"
-    private const val PREF_PROMPTED = "pref_oem_whitelist_prompted_v3"
+    const val PREF_PROMPTED = "pref_oem_whitelist_prompted_v3"
+    private const val PREF_DISMISSED_EPOCH = "pref_oem_whitelist_dismissed_epoch_v1"
+    private const val DISMISS_COOLDOWN_MS = 7L * 24L * 60L * 60L * 1000L // 7 days
+
+    @Volatile
+    private var promptedThisProcessSession: Boolean = false
+    private var activeDialogRef: java.lang.ref.WeakReference<AlertDialog>? = null
 
     @JvmStatic
     fun getNormalizedManufacturer(): String {
@@ -49,10 +56,43 @@ object OEMPowerWhitelistManager {
     @JvmStatic
     fun checkAndPromptWhitelist(activity: Activity) {
         if (activity.isFinishing || activity.isDestroyed) return
+        if (promptedThisProcessSession) return
+        if (activeDialogRef?.get()?.isShowing == true) return
+
         val prefs = activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
         if (prefs.getBoolean(PREF_PROMPTED, false)) return
 
-        if (!isBatteryOptimizationIgnored(activity) || isAggressiveOem()) {
+        val dismissedAt = prefs.getLong(PREF_DISMISSED_EPOCH, 0L)
+        if (dismissedAt > 0L && (System.currentTimeMillis() - dismissedAt) < DISMISS_COOLDOWN_MS) {
+            return
+        }
+
+        // Check if soft-disabled or if battery optimization is already ignored
+        val softDisabled = prefs.getBoolean("perm_gate_soft_disabled_gate_oem_autostart", false)
+        if (softDisabled) return
+
+        val isIgnored = isBatteryOptimizationIgnored(activity)
+        if (isIgnored) return
+
+        // Respect human-in-the-loop choice: if user only granted foreground location ("while using app"),
+        // do not block their map with background autostart prompts until background tracking is activated
+        val hasBgLoc = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isBackgroundLocationGranted(activity)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasBgLoc) {
+            return
+        }
+
+        // Fix for Redmi 5 / Android 8.1 (Android < Q): Suppress intrusive popups during foreground map usage
+        // Foreground location display on map never requires background autostart setup
+        if (activity is com.jdroidx.jfindme.ui.map.MapActivity) {
+            val bgGateActive = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(
+                activity, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_BACKGROUND_LOCATION
+            )
+            val softDisabledBg = prefs.getBoolean("perm_gate_soft_disabled_gate_background_location", false)
+            if (!bgGateActive || softDisabledBg) return
+        }
+
+        val activeVerify = RegistryManager.isOemActiveVerificationEnabled(activity)
+        if (activeVerify || isAggressiveOem()) {
             showOemGuidanceDialog(activity)
         }
     }
@@ -72,31 +112,68 @@ object OEMPowerWhitelistManager {
     @JvmStatic
     fun showOemGuidanceDialog(activity: Activity) {
         if (activity.isFinishing || activity.isDestroyed) return
+        if (activeDialogRef?.get()?.isShowing == true) return
 
-        val oemName = Build.MANUFACTURER?.uppercase() ?: "DEVICE"
+        promptedThisProcessSession = true
+        val rawOem = Build.MANUFACTURER?.trim() ?: "Device"
+        val oemName = if (rawOem.equals("xiaomi", ignoreCase = true)) "Xiaomi" else rawOem.replaceFirstChar { it.uppercase() }
         val instructions = getBrandInstructions()
 
-        AlertDialog.Builder(activity)
-            .setTitle("⚡ 24/7 Background Tracking Setup ($oemName)")
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle("🛡️ Keep jFindMe Running in Background ($oemName)")
             .setMessage(
-                "To prevent $oemName's aggressive task manager from pausing location tracking when your screen turns off, please authorize:\n\n" +
+                "To keep your family updated even when your screen is locked or phone is in your pocket, $oemName requires two quick settings:\n\n" +
                 instructions + "\n\n" +
-                "Without these settings, tracking will pause when your phone locks."
+                "You can set this up now, or anytime later in Settings."
             )
-            .setPositiveButton("CONFIGURE NOW") { dialog, _ ->
-                dialog.dismiss()
+            .setPositiveButton("SET UP NOW") { d, _ ->
+                d.dismiss()
                 activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
                     .edit()
                     .putBoolean(PREF_PROMPTED, true)
+                    .putLong(PREF_DISMISSED_EPOCH, System.currentTimeMillis())
                     .apply()
                 launchOemAutostartSettings(activity)
             }
-            .setNeutralButton("BATTERY SAVER") { dialog, _ ->
-                dialog.dismiss()
+            .setNeutralButton("BATTERY SETTINGS") { d, _ ->
+                d.dismiss()
+                activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(PREF_PROMPTED, true)
+                    .putLong(PREF_DISMISSED_EPOCH, System.currentTimeMillis())
+                    .apply()
                 launchStandardBatterySettings(activity)
             }
-            .setNegativeButton("LATER", null)
-            .show()
+            .setNegativeButton("MAYBE LATER") { d, _ ->
+                d.dismiss()
+                activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(PREF_PROMPTED, true)
+                    .putLong(PREF_DISMISSED_EPOCH, System.currentTimeMillis())
+                    .apply()
+            }
+            .setOnCancelListener {
+                activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(PREF_PROMPTED, true)
+                    .putLong(PREF_DISMISSED_EPOCH, System.currentTimeMillis())
+                    .apply()
+            }
+            .setOnDismissListener {
+                promptedThisProcessSession = true
+                activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(PREF_PROMPTED, true)
+                    .putLong(PREF_DISMISSED_EPOCH, System.currentTimeMillis())
+                    .apply()
+            }
+            .create()
+        if (activity is com.jdroidx.jfindme.ui.base.BaseActivityJava) {
+            activity.showSafeDialog(dialog)
+        } else if (!activity.isFinishing && !activity.isDestroyed) {
+            dialog.show()
+        }
+        activeDialogRef = java.lang.ref.WeakReference(dialog)
     }
 
     @JvmStatic
@@ -105,21 +182,21 @@ object OEMPowerWhitelistManager {
         val b = getNormalizedBrand()
         return when {
             m.contains("xiaomi") || b.contains("redmi") || b.contains("poco") ->
-                "1. Enable Autostart in Security Center.\n2. Set Battery Saver to 'No Restrictions'."
+                "1. Turn ON 'Autostart' for jFindMe in Security.\n2. Set Battery Saver to 'No restrictions'."
             m.contains("realme") || m.contains("oppo") || m.contains("oneplus") ->
-                "1. Enable Auto-Launch & Secondary Launch.\n2. Set App Battery to 'Allow background activity'.\n3. Turn OFF 'Quick App Freeze'."
+                "1. Turn ON 'Auto-launch' for jFindMe.\n2. Set Battery to 'Allow background activity'."
             m.contains("vivo") || b.contains("iqoo") ->
-                "1. Set Background Power Consumption to 'High background power consumption'.\n2. Add jFindMe to Autostart Whitelist."
+                "1. Turn ON 'High background power' for jFindMe.\n2. Add jFindMe to Autostart list."
             m.contains("samsung") ->
                 "1. Add jFindMe to 'Never sleeping apps'.\n2. Set Battery usage to 'Unrestricted'."
             m.contains("huawei") || b.contains("honor") ->
                 "1. Set App Launch to 'Manage manually' (Enable Auto-launch & Run in background)."
             m.contains("asus") ->
-                "1. Open Mobile Manager -> Enable Auto-Start for jFindMe."
+                "1. Open Mobile Manager -> Turn ON Auto-Start for jFindMe."
             m.contains("transsion") || b.contains("infinix") || b.contains("tecno") ->
-                "1. Open Phone Master -> Enable 'Auto-run' in Power Marathon."
+                "1. In Phone Master -> Turn ON 'Auto-run' in Power Marathon."
             else ->
-                "1. Set App Battery Usage to 'Unrestricted'.\n2. Disable Adaptive Battery for jFindMe."
+                "1. Set Battery Usage to 'Unrestricted'.\n2. Turn OFF battery saver restrictions for jFindMe."
         }
     }
 
@@ -145,7 +222,7 @@ object OEMPowerWhitelistManager {
     }
 
     private fun getBrandTargetIntents(context: Context): List<Intent> {
-        return listOf(
+        val intents = mutableListOf<Intent>(
             // Xiaomi / Redmi / POCO (MIUI / HyperOS)
             Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")),
             Intent("miui.intent.action.OP_AUTO_START"),
@@ -176,13 +253,39 @@ object OEMPowerWhitelistManager {
             // Asus Mobile Manager
             Intent().setComponent(ComponentName("com.asus.mobilemanager", "com.asus.mobilemanager.autostart.AutoStartActivity")),
             
-            // Transsion / Infinix / Tecno
+            // Transsion / Infinix / Tecno (HiOS / XOS)
             Intent().setComponent(ComponentName("com.transsion.phonemanager", "com.transsion.phonemanager.settings.AutoRunActivity")),
             Intent().setComponent(ComponentName("com.transsion.phonemanager", "com.transsion.phonemanager.view.AutoRunListActivity")),
+            Intent().setComponent(ComponentName("com.transsion.phonecleaner", "com.transsion.phonecleaner.AutoRunActivity")),
             
+            // Lenovo ZUI
+            Intent().setComponent(ComponentName("com.lenovo.safecenter", "com.lenovo.safecenter.permission.startup.StartupAppListActivity")),
+            Intent().setComponent(ComponentName("com.lenovo.security", "com.lenovo.security.purebackground.PureBackgroundActivity")),
+
+            // Nokia / Evenwell
+            Intent().setComponent(ComponentName("com.evenwell.powersaving.g3", "com.evenwell.powersaving.g3.PowerSavingMainActivity")),
+
             // Sony STAMINA Mode
             Intent().setComponent(ComponentName("com.sonymobile.superstamina", "com.sonymobile.superstamina.xperiax_stamina.StaminaActivity"))
         )
+
+        // Dynamically inject custom configured OEM intents from RegistryManager (Zero Hardcode Standard)
+        try {
+            val customIntentsStr = RegistryManager.getCustomOemIntents(context)
+            if (customIntentsStr.isNotBlank()) {
+                val entries = customIntentsStr.split(";")
+                for (entry in entries) {
+                    val parts = entry.trim().split(":")
+                    if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                        intents.add(Intent().setComponent(ComponentName(parts[0].trim(), parts[1].trim())))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            SystemLogger.w(TAG, "Failed parsing custom OEM intents: ${e.message}")
+        }
+
+        return intents
     }
 
     @JvmStatic
@@ -198,7 +301,19 @@ object OEMPowerWhitelistManager {
                     return true
                 }
             } catch (e: Exception) {
-                SystemLogger.w(TAG, "Standard battery optimization launch failed: ${e.message}")
+                SystemLogger.w(TAG, "Standard direct battery optimization request failed: ${e.message}")
+            }
+
+            try {
+                val listIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (listIntent.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(listIntent)
+                    return true
+                }
+            } catch (listEx: Exception) {
+                SystemLogger.w(TAG, "Battery optimization list launch failed: ${listEx.message}")
             }
         }
         return launchAppDetails(context)

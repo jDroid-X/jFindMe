@@ -12,6 +12,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
  * Catches ACTION_STEALTH_PULSE fired by AlarmManager.setAlarmClock() and executes
  * the autonomous 90-second background telemetry pulse.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "StealthAlarmReceiver"
+ * [Dependencies]       : BroadcastReceiver, Context, Intent
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 class StealthAlarmReceiver : BroadcastReceiver() {
 
     companion object {

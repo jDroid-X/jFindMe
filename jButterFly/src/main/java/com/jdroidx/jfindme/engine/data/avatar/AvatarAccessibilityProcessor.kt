@@ -5,6 +5,14 @@ package com.jdroidx.jfindme.engine.data.avatar
  * QA ARCHITECTURE MANDATE: Enforces [Tab] sequential focus loop and [Enter] interaction criteria dynamically.
  * Computes distances to determine visual focus order (Closest to Farthest).
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "AvatarAccessibilityProcessor"
+ * [Dependencies]       : Android Core, Kotlin Stdlib
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object AvatarAccessibilityProcessor {
 
     /**

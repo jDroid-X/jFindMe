@@ -8,6 +8,14 @@ import kotlin.math.roundToInt
  * Guarantees consistent conversion from Android/GNSS canonical standard (meters/second)
  * to user-facing formats (km/h) and motion states.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "SpeedTelemetryFormatter"
+ * [Dependencies]       : Locale, roundToInt
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object SpeedTelemetryFormatter {
 
     const val MPS_TO_KMH_FACTOR: Float = 3.6f

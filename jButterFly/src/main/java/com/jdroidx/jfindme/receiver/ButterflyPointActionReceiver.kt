@@ -19,6 +19,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
  * the operator to launch the full activity.
  * ============================================================================
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "ButterflyPointActionReceiver"
+ * [Dependencies]       : NotificationManager, BroadcastReceiver, Context
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 class ButterflyPointActionReceiver : BroadcastReceiver() {
 
     companion object {

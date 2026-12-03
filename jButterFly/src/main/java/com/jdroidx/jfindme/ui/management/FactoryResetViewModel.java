@@ -257,7 +257,7 @@ public class FactoryResetViewModel extends AndroidViewModel {
                 // 3. Remove Active OS Geofences
                 syncStatus.postValue("3/5: Removing OS Geofence Registrations...");
                 try {
-                    Intent geofenceIntent = new Intent("com.jdroidx.jfindme.ACTION_GEOFENCE_EVENT");
+                    Intent geofenceIntent = new Intent(context, com.jdroidx.jfindme.receiver.GeofenceBroadcastReceiver.class);
                     android.app.PendingIntent pendingIntent = android.app.PendingIntent.getBroadcast(
                         context, 0, geofenceIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_MUTABLE
                     );

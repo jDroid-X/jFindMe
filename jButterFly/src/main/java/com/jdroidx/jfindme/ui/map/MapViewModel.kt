@@ -41,7 +41,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     
     // ≡ƒÅ╖∩╕Å Filter State Matrix
     private var currentFilterMode = "ALL" // Default
-    private val rawLocationCache = mutableListOf<UserLocation>()
+    private val rawLocationCache = java.util.concurrent.CopyOnWriteArrayList<UserLocation>()
     private val deletedDeviceCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     private val pairedDeviceCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     private val roleDeviceCache = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -53,8 +53,8 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val _safeZones = MutableLiveData<List<com.jdroidx.jfindme.data.model.SafeZoneModel>>()
     val safeZones: LiveData<List<com.jdroidx.jfindme.data.model.SafeZoneModel>> = _safeZones
 
-    // 🛡️ Security Matrix: Restricts the visible universe to local verified family members only
-    private val familyMeshIds = mutableSetOf<String>()
+    // 🛡️ Security Matrix: Restricts the visible universe to local verified family members only (Thread-Safe)
+    private val familyMeshIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private var activeGroupAlertListener: com.google.firebase.database.ChildEventListener? = null
     private var activeAlertRef: com.google.firebase.database.DatabaseReference? = null
     private val activeValueListeners = mutableMapOf<com.google.firebase.database.Query, com.google.firebase.database.ValueEventListener>()
@@ -69,7 +69,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         SystemLogger.i(TAG, "MapViewModel initialized")
-        syncLocalMeshIds()
+        viewModelScope.launch(Dispatchers.IO) {
+            syncLocalMeshIds()
+        }
         repository.startListening()
         fetchCurrentUserRole()
         bindSecureFamilyMesh()
@@ -78,7 +80,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         userLocationsObserver = androidx.lifecycle.Observer { rawLocations ->
             rawLocationCache.clear()
             rawLocationCache.addAll(rawLocations)
-            applyTacticalFilter()
+            viewModelScope.launch(Dispatchers.Default) {
+                applyTacticalFilter()
+            }
         }
         repository.userLocations.observeForever(userLocationsObserver!!)
         
@@ -171,7 +175,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         deletedDeviceCache.clear()
         pairedDeviceCache.clear()
         roleDeviceCache.clear()
-        syncLocalMeshIds()
+        viewModelScope.launch(Dispatchers.IO) {
+            syncLocalMeshIds()
+        }
         com.jdroidx.jfindme.engine.map.MultiMarkerEngine.invalidateRoleAndNameCaches()
         fetchCurrentUserRole()
         bindSecureFamilyMesh()
@@ -296,51 +302,56 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                dbRole.contains("Dependent", ignoreCase = true)
     }
     
+    private fun seedHostOfflineRoster(finalId: String) {
+        val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(getApplication(), finalId)
+        if (!isHost) return
+        try {
+            val db = DeviceRepository.getInstance(getApplication())
+            for (node in db.getOfflineRoster()) {
+                val u1 = node["uid_1"] as? String
+                val u2 = node["uid_2"] as? String
+                if (!u1.isNullOrBlank()) familyMeshIds.add(u1.trim())
+                if (!u2.isNullOrBlank()) familyMeshIds.add(u2.trim())
+            }
+        } catch (e: Exception) {
+            SystemLogger.e(TAG, "Offline roster mesh seed error", e)
+        }
+    }
+
     private fun bindSecureFamilyMesh() {
         val safeUid = auth.uid ?: return
         val rootDb = com.google.firebase.database.FirebaseDatabase.getInstance().reference
-        
-                // 🚀 V67.2: Relational Bridge - Use Agent Hub, NOT Legacy users node
-                FirebaseComm.resolveHardwareIdentity(safeUid) { agentId ->
-                    val finalId = agentId ?: safeUid
-                    val deviceRef = rootDb.child(FirebaseComm.NODE_DEVICES).child(finalId)
-                    
-                    activeValueListeners[deviceRef]?.let { deviceRef.removeEventListener(it) }
 
-                    val deviceListener = object : com.google.firebase.database.ValueEventListener {
-                        override fun onDataChange(snapshot: com.google.firebase.database.DataSnapshot) {
-                            val myGroupId = snapshot.child("profile").child("active_group").getValue(String::class.java)
-                            val linkCsvRaw = snapshot.child("profile").child("valid_linked_uids").getValue(String::class.java) ?: ""
-                            
-                            // Construct Explicit One-Scan-One-Device Allowed List
-                            val approvedUids = linkCsvRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                            
-                            val friendMatrix = snapshot.child("profile").child("friend_matrix")
-                            val explicitFriendUids = mutableSetOf<String>()
-                            friendMatrix.children.forEach { explicitFriendUids.add(it.key ?: "") }
-                            
-                            // Seed mesh from local SQLite Roster (SSOT) - Host only
-                            val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(getApplication(), finalId)
-                            if (isHost) {
-                                try {
-                                    val db = DeviceRepository.getInstance(getApplication())
-                                    val offlineRoster = db.getOfflineRoster()
-                                    for (node in offlineRoster) {
-                                        val u1 = node["uid_1"] as? String
-                                        val u2 = node["uid_2"] as? String
-                                        if (!u1.isNullOrBlank()) familyMeshIds.add(u1.trim())
-                                        if (!u2.isNullOrBlank()) familyMeshIds.add(u2.trim())
-                                    }
-                                } catch (e: Exception) {
-                                    SystemLogger.e(TAG, "Offline roster mesh seed error", e)
+        // 🚀 V67.2: Relational Bridge - Use Agent Hub, NOT Legacy users node
+        FirebaseComm.resolveHardwareIdentity(safeUid) { agentId ->
+            val finalId = agentId ?: safeUid
+            val deviceRef = rootDb.child(FirebaseComm.NODE_DEVICES).child(finalId)
+
+            activeValueListeners[deviceRef]?.let { deviceRef.removeEventListener(it) }
+
+            val deviceListener = object : com.google.firebase.database.ValueEventListener {
+                override fun onDataChange(snapshot: com.google.firebase.database.DataSnapshot) {
+                    val myGroupId = snapshot.child("profile").child("active_group").getValue(String::class.java)
+                    val linkCsvRaw = snapshot.child("profile").child("valid_linked_uids").getValue(String::class.java) ?: ""
+
+                    // Construct Explicit One-Scan-One-Device Allowed List
+                    val approvedUids = linkCsvRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+                    val friendMatrix = snapshot.child("profile").child("friend_matrix")
+                    val explicitFriendUids = mutableSetOf<String>()
+                    friendMatrix.children.forEach { explicitFriendUids.add(it.key ?: "") }
+
+                    if (myGroupId == null || myGroupId.isEmpty()) {
+                        familyMeshIds.addAll(explicitFriendUids)
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    seedHostOfflineRoster(finalId)
+                                    syncLocalMeshIds()
+                                    applyTacticalFilter()
                                 }
-                            }
-
-                            if (myGroupId == null || myGroupId.isEmpty()) {
-                                familyMeshIds.addAll(explicitFriendUids) // 🚀 QA Fix: P2P Friendship Stability (V9.8)
-                                syncLocalMeshIds()
-                                applyTacticalFilter()
                                 return
+                            }
+                            viewModelScope.launch(Dispatchers.IO) {
+                                seedHostOfflineRoster(finalId)
                             }
                             
                             val effectiveGroup = if (!myGroupId.isNullOrBlank() && myGroupId != "DEFAULT_GROUP") myGroupId else com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(getApplication())
@@ -386,8 +397,10 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                                     }
 
                                     familyMeshIds.addAll(newMesh)
-                                    syncLocalMeshIds()
-                                    applyTacticalFilter()
+                                    viewModelScope.launch(Dispatchers.IO) {
+                                        syncLocalMeshIds()
+                                        applyTacticalFilter()
+                                    }
                                 }
                                 override fun onCancelled(e: com.google.firebase.database.DatabaseError) {
                                     SystemLogger.e(TAG, "Relationships Sync Dropped: ${e.message}")
@@ -497,7 +510,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         val friendMatrixListener = object : com.google.firebase.database.ValueEventListener {
             override fun onDataChange(snapshot: com.google.firebase.database.DataSnapshot) {
                 snapshot.children.forEach { familyMeshIds.add(it.key ?: "") }
-                applyTacticalFilter()
+                viewModelScope.launch(Dispatchers.Default) {
+                    applyTacticalFilter()
+                }
             }
             override fun onCancelled(error: com.google.firebase.database.DatabaseError) {}
         }
@@ -534,21 +549,16 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             
             val userName = if (!fullName.isNullOrBlank()) fullName else (customName ?: currentUser?.displayName ?: currentUser?.email ?: "User Identity")
             
-            // Fix Firebase Broadcast Overwrite Bug: Must strictly enforce positive integer modulo math mathematically.
             val rawBaseId = prefs.getInt("equipped_avatar_id", 1)
-            val genderStr = prefs.getString("user_gender", "Male") ?: "Male"
-            
-            // ≡ƒÜÇ QA Fix: Dynamic Gender-Based Proxy for Cloud Sync (V8 Fallback)
-            val safeBaseId = if (rawBaseId == -1) {
-                 if (genderStr.contains("Female", true)) 4 else 1 // Fallback to 'Student' (F) or 'Walker' (M)
-            } else {
-                 rawBaseId 
-            }
-            
-            val dynamicIdx = if (safeBaseId % 22 == 0) 22 else Math.abs(safeBaseId % 22)
-            val resolvedAvatarId = "avatar_custom_$dynamicIdx"
+            val photoSeq = prefs.getInt("custom_avatar_seq", 1)
             
             val publish = { finalAgentId: String ->
+                val resolvedAvatarId = if (rawBaseId == -1 || rawBaseId == 999) {
+                    String.format(java.util.Locale.US, "AV_%s_%02d", finalAgentId, photoSeq)
+                } else {
+                    val dynamicIdx = com.jdroidx.jfindme.utils.AvatarLoader.getResolvedAvatarIndex(rawBaseId)
+                    "avatar_custom_$dynamicIdx"
+                }
                 val userLocation = UserLocation(
                     userId = finalAgentId,
                     userName = userName,

@@ -10,6 +10,14 @@ package com.jdroidx.jfindme.utils
  * All Firebase error codes documented at:
  * https://firebase.google.com/docs/auth/admin/errors
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "FirebaseErrorMapper"
+ * [Dependencies]       : Android Core, Kotlin Stdlib
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object FirebaseErrorMapper {
 
     private const val TAG = "FirebaseErrorMapper"

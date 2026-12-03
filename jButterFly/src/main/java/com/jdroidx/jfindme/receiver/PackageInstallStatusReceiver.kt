@@ -10,6 +10,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
  * 📦 PackageInstallStatusReceiver: Captures PackageInstaller Session Callbacks.
  * Handles unattended upgrade progress, user-action requests, and error diagnostics.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "PackageInstallStatusReceiver"
+ * [Dependencies]       : BroadcastReceiver, Context, Intent
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 class PackageInstallStatusReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {

@@ -64,21 +64,22 @@ Follow this protocol for every new screen or major refactor:
 
 | Design Stage | Target Device Profile | Screen Padding (dp) | Header Top Gap (dp) | Text Scale Factor |
 | :--- | :--- | :--- | :--- | :--- |
-| **LIBERAL** | Tablets / Large Displays | 25dp | 30dp | 1.6x |
-| **STANDARD** | Standard Sized Smartphones | 20dp | 20dp | 1.3x |
+| **LIBERAL** | Tablets / Large Displays | 25dp | 30dp | 1.4x |
+| **STANDARD** | Standard Sized Smartphones | 20dp | 20dp | 1.2x |
 | **COMPACT** | High-Density Phablets | 15dp | 15dp | 1.0x |
-| **SLIM** | Small/Legacy Smartphones | 10dp | 10dp | 0.8x |
-| **ULTRA_SLIM** | Micro Screens / HW | 5dp | 5dp | 0.65x |
+| **SLIM** | Small/Legacy Smartphones | 10dp | 10dp | 0.9x |
+| **ULTRA_SLIM** | Micro Screens / HW | 5dp | 5dp | 0.8x |
 
-### II. Iconography Scaling (Vitals)
+### II. Iconography Scaling (Vitals) & Stage-Invariant Avatars
 
-| Icon Tier | Base Size (Compact) | Liberal (1.6x) | Slim (0.8x) | Ultra (0.65x) |
+| Icon Tier | Base Size (Compact) | Liberal (1.4x) | Slim (0.9x) | Ultra (0.8x) |
 | :--- | :--- | :--- | :--- | :--- |
-| **ICON_TINY** | 90px | 144px | 72px | 58px |
-| **ICON_SMALL** | 110px | 176px | 88px | 71px |
-| **ICON_STANDARD** | 140px | 224px | 112px | 91px |
-| **ICON_LARGE** | 180px | 288px | 144px | 117px |
-| **ICON_HERO** | 250px | 400px | 200px | 162px |
+| **ICON_TINY** | 80px | 112px | 72px | 64px |
+| **ICON_SMALL** | 100px | 140px | 90px | 80px |
+| **ICON_STANDARD** | 120px | 168px | 108px | 96px |
+| **ICON_LARGE** | 140px | 196px | 126px | 112px |
+| **ICON_HERO** | 400px | 560px | 360px | 320px |
+| **AVATAR_STANDARD** | **44dp (`dpToPx`) Fixed** | **44dp Fixed** | **44dp Fixed** | **44dp Fixed** |
 
 ### III. Shadow Elevation (Depth Physics)
 
@@ -126,14 +127,14 @@ The `UiConfigActivity` acts as the command-and-control center for UI scaling. It
 9. **Marquees (MarqueeTable)**: Real-time scrolling system status bars.
 10. **Status Pills (StatusPillTable)**: Color-coded health badges and status levels.
 11. **System Geometry (SystemGeometryTable)**: Centralized shadow, radius, and padding quotas.
-12. **Themes (ThemeManager)**: 7-theme multi-palette color coordination engine.
+12. **Themes (ThemeManager)**: 12-theme (`0..11`) multi-palette WCAG contrast engine with OS Default & Global Aesthetic OS Shade Sync.
 
 ### II. Real-Time QA Monitors
 
 - **Geometric Depth Monitor**: Visualizes elevation (4f to 50f) recalculated by active stage.
-- **Scaling Awareness Monitor**: Reports the active structural multiplier (x0.65 to x1.6).
+- **Scaling Awareness Monitor**: Reports the active structural multiplier (x0.80 to x1.40).
 - **Component Density Monitor**: Validates padding/header quotas (5dp to 30dp).
-- **Vector Icon Density Monitor**: Validates icon bounds (50px to 250px).
+- **Vector Icon Density Monitor**: Validates icon bounds (64px to 560px) while keeping Avatars stage-invariant (`44dp`).
 - **Widget Tint Monitor**: Tracks theme-integrated luminance and alpha states.
 
 ---

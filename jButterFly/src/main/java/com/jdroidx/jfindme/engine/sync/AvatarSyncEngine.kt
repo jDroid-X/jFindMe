@@ -12,6 +12,7 @@ import com.jdroidx.jfindme.engine.EngineRegistry
 import com.jdroidx.jfindme.utils.DeviceIdentityHelper
 import com.jdroidx.jfindme.utils.SystemLogger
 import java.io.File
+import kotlinx.coroutines.*
 
 /**
  * AvatarSyncEngine — Avatar customization sync with debounce, version control,
@@ -40,8 +41,11 @@ object AvatarSyncEngine {
     private var syncJobHandler: Handler = Handler(Looper.getMainLooper())
     private var syncRunnable: Runnable? = null
     
-    // Memory Cache
+    // Memory Cache & Bounded Worker Pool (Prevents main-thread Firebase callback Base64/File I/O stalls)
     private var localVersionCounter: Long = 0L
+    private val avatarIoExecutor = java.util.concurrent.Executors.newFixedThreadPool(3)
+    @Volatile private var lastLocalAvatarSyncEpoch: Long = 0L
+    @Volatile private var lastUploadedAvatarHash: Int = 0
 
     /**
      * 2. CUSTOMIZATION FLOW: Applied instantly to the local avatar, queued for the network.
@@ -253,7 +257,12 @@ object AvatarSyncEngine {
                 }
             }
         }
-        com.jdroidx.jfindme.utils.AvatarLoader.clearCache()
+        if (isSelf) {
+            com.jdroidx.jfindme.utils.AvatarLoader.evictSelf()
+            com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(cleanId)
+        } else {
+            com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(cleanId)
+        }
         SystemLogger.i(TAG, "LOOP-001 Avatar propagation complete: agentId=$agentId avatar=$newAvatarId isSelf=$isSelf")
         closedLoopCallbacks.forEach { cb -> cb(agentId, update) }
     }
@@ -263,88 +272,112 @@ object AvatarSyncEngine {
      * [Variables] prefs, agentId, equippedId, avatarsDir, selfCustom, agentCustom, nickname, db, photoSeq, customAvatarTag, targetFile, bmp, baos, thumb, b64, devRef, dynIdx, avId | [Constants] "system_registry", "equipped_avatar_id", "avatars", "custom_photo.png", "_custom.png" | [Dependencies] Context, SharedPreferences, File, DeviceIdentityHelper, DatabaseHelper, AvatarLoader, MasterDataSyncSentinel, FirebaseComm, SystemLogger | [Integration Points] MapActivity, TrackingService, ProfileViewModel, AvatarCropActivity
      */
     @JvmStatic
-    fun ensureLocalAvatarSynchronized(context: android.content.Context) {
-        val prefs = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
-        val agentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
-        if (agentId.isBlank()) return
-
-        val equippedId = prefs.getInt("equipped_avatar_id", 1)
-        val avatarsDir = java.io.File(context.filesDir, "avatars")
-        if (!avatarsDir.exists()) avatarsDir.mkdirs()
-
-        val selfCustom = java.io.File(avatarsDir, "custom_photo.png")
-        val agentCustom = java.io.File(avatarsDir, "${agentId}_custom.png")
-
-        // Ensure agent-named photo file exists if custom_photo exists
-        if (!agentCustom.exists() && selfCustom.exists()) {
-            try { selfCustom.copyTo(agentCustom, overwrite = true) } catch (_: Exception) {}
-        } else if (agentCustom.exists() && !selfCustom.exists()) {
-            try { agentCustom.copyTo(selfCustom, overwrite = true) } catch (_: Exception) {}
+    @JvmOverloads
+    fun ensureLocalAvatarSynchronized(context: android.content.Context, force: Boolean = false) {
+        val callNow = System.currentTimeMillis()
+        if (!force && (callNow - lastLocalAvatarSyncEpoch < 20000L)) {
+            return
         }
+        lastLocalAvatarSyncEpoch = callNow
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                val prefs = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
+                val agentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+                if (agentId.isBlank()) return@launch
 
-        val nickname = prefs.getString("user_nickname", "Active Tracker") ?: "Active Tracker"
-        val db = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
+                val equippedId = prefs.getInt("equipped_avatar_id", 1)
+                val avatarsDir = java.io.File(context.filesDir, "avatars")
+                if (!avatarsDir.exists()) avatarsDir.mkdirs()
 
-        if (equippedId == -1 || agentCustom.exists() || selfCustom.exists()) {
-            val photoSeq = prefs.getInt("custom_avatar_seq", 1)
-            val customAvatarTag = String.format(java.util.Locale.US, "AV_%s_%02d", agentId, photoSeq)
+                val selfCustom = java.io.File(avatarsDir, "custom_photo.png")
+                val agentCustom = java.io.File(avatarsDir, "${agentId}_custom.png")
 
-            prefs.edit()
-                .putInt("equipped_avatar_id", -1)
-                .putString("avatar_id", customAvatarTag)
-                .apply()
-
-            db.updateDeviceIdentityAndAvatar(agentId, nickname, customAvatarTag)
-            db.commitAnalyticalDossier(agentId, mapOf("avatar_id" to customAvatarTag, "equipped_avatar_id" to "-1"))
-
-            val syncPayload = mutableMapOf<String, Any>(
-                "avatar_id" to customAvatarTag,
-                "name" to nickname,
-                "equipped_avatar_id" to -1
-            )
-
-            val targetFile = if (agentCustom.exists()) agentCustom else selfCustom
-            if (targetFile.exists() && targetFile.length() > 0) {
-                try {
-                    val bmp = android.graphics.BitmapFactory.decodeFile(targetFile.absolutePath)
-                    if (bmp != null) {
-                        val baos = java.io.ByteArrayOutputStream()
-                        val thumb = android.graphics.Bitmap.createScaledBitmap(bmp, 180, 180, true)
-                        thumb.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, baos)
-                        val b64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
-                        syncPayload["avatar_data"] = b64
-
-                        // 🛡️ Pre-emptive Queue Flush: Ensure avatar thumbnail write is not blocked by stale queues
-                        FirebaseComm.purgeOutstandingWrites()
-
-                        val devRef = FirebaseComm.devicesRef.child(agentId)
-                        devRef.child("profile").child("avatar_data").setValue(b64)
-                        devRef.child("profile").child("avatar_id").setValue(customAvatarTag)
-                        devRef.child("profile").child("equipped_avatar_id").setValue(-1)
-                        devRef.child("device").child("live").child("avatar_data").setValue(b64)
-                        devRef.child("device").child("live").child("avatar_id").setValue(customAvatarTag)
-                        devRef.child("Identity").child("avatar_id").setValue(customAvatarTag)
-                        SystemLogger.i(TAG, "Uploaded Base64 custom avatar thumbnail to RTDB for $agentId ($customAvatarTag)")
-                    }
-                } catch (e: Exception) {
-                    SystemLogger.e(TAG, "Error encoding custom avatar thumbnail: ${e.message}")
+                // Ensure agent-named photo file exists if custom_photo exists
+                if (!agentCustom.exists() && selfCustom.exists()) {
+                    try { selfCustom.copyTo(agentCustom, overwrite = true) } catch (_: Exception) {}
+                } else if (agentCustom.exists() && !selfCustom.exists()) {
+                    try { agentCustom.copyTo(selfCustom, overwrite = true) } catch (_: Exception) {}
                 }
-            }
 
-            propagateAvatarUpdate(agentId, customAvatarTag, nickname)
-            MasterDataSyncSentinel.notifyMasterDataChanged(
-                context,
-                MasterDataSyncSentinel.CATEGORY_PROFILE,
-                MasterDataSyncSentinel.TYPE_UPDATE,
-                agentId,
-                syncPayload
-            )
-        } else {
-            val dynIdx = com.jdroidx.jfindme.utils.AvatarLoader.getResolvedAvatarIndex(equippedId)
-            val avId = "avatar_custom_$dynIdx"
-            prefs.edit().putString("avatar_id", avId).apply()
-            db.updateDeviceIdentityAndAvatar(agentId, nickname, avId)
-            propagateAvatarUpdate(agentId, avId, nickname)
+                val nickname = prefs.getString("user_nickname", "Active Tracker") ?: "Active Tracker"
+                val db = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
+
+                if (equippedId == -1 || agentCustom.exists() || selfCustom.exists()) {
+                    val photoSeq = prefs.getInt("custom_avatar_seq", 1)
+                    val customAvatarTag = String.format(java.util.Locale.US, "AV_%s_%02d", agentId, photoSeq)
+
+                    prefs.edit()
+                        .putInt("equipped_avatar_id", -1)
+                        .putString("avatar_id", customAvatarTag)
+                        .apply()
+
+                    db.updateDeviceIdentityAndAvatar(agentId, nickname, customAvatarTag, notifyCloud = false)
+                    db.commitAnalyticalDossier(agentId, mapOf("avatar_id" to customAvatarTag, "equipped_avatar_id" to "-1"))
+
+                    val syncPayload = mutableMapOf<String, Any>(
+                        "avatar_id" to customAvatarTag,
+                        "name" to nickname,
+                        "equipped_avatar_id" to -1
+                    )
+
+                    val targetFile = if (agentCustom.exists()) agentCustom else selfCustom
+                    if (targetFile.exists() && targetFile.length() > 0 && FirebaseComm.isAuthenticated()) {
+                        try {
+                            val bmp = android.graphics.BitmapFactory.decodeFile(targetFile.absolutePath)
+                            if (bmp != null) {
+                                val thumb = android.graphics.Bitmap.createScaledBitmap(bmp, 120, 120, true)
+                                var b64 = ""
+                                for (q in intArrayOf(65, 45, 30)) {
+                                    val baos = java.io.ByteArrayOutputStream()
+                                    thumb.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, baos)
+                                    val candidate = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+                                    b64 = candidate
+                                    if (candidate.length < 7500) break
+                                }
+                                if (b64.isNotEmpty() && b64.length < 9500) {
+                                    syncPayload["avatar_data"] = b64
+                                    val bHash = "$agentId:$customAvatarTag:${b64.hashCode()}".hashCode()
+                                    if (force || lastUploadedAvatarHash != bHash) {
+                                        lastUploadedAvatarHash = bHash
+                                        val devRef = FirebaseComm.devicesRef.child(agentId)
+                                        devRef.child("profile").child("avatar_data").setValue(b64)
+                                            .addOnFailureListener { e ->
+                                                SystemLogger.w(TAG, "profile/avatar_data write rejected (len=${b64.length}): ${e.message}")
+                                            }
+                                        devRef.child("profile").child("avatar_id").setValue(customAvatarTag)
+                                        devRef.child("profile").child("equipped_avatar_id").setValue(-1)
+                                        devRef.child("device").child("live").child("avatar_data").removeValue()
+                                        devRef.child("device").child("live").child("avatar_id").setValue(customAvatarTag)
+                                        devRef.child("Identity").child("avatar_id").setValue(customAvatarTag)
+                                        SystemLogger.i(TAG, "Uploaded Base64 custom avatar thumbnail to RTDB for $agentId ($customAvatarTag, len=${b64.length})")
+                                    }
+                                }
+                            }
+                        } catch (e: Exception) {
+                            SystemLogger.e(TAG, "Error encoding custom avatar thumbnail: ${e.message}")
+                        }
+                    }
+
+                    propagateAvatarUpdate(agentId, customAvatarTag, nickname)
+                    if (FirebaseComm.isAuthenticated()) {
+                        MasterDataSyncSentinel.notifyMasterDataChanged(
+                            context,
+                            MasterDataSyncSentinel.CATEGORY_PROFILE,
+                            MasterDataSyncSentinel.TYPE_UPDATE,
+                            agentId,
+                            syncPayload
+                        )
+                    }
+                } else {
+                    val dynIdx = com.jdroidx.jfindme.utils.AvatarLoader.getResolvedAvatarIndex(equippedId)
+                    val avId = "avatar_custom_$dynIdx"
+                    prefs.edit().putString("avatar_id", avId).apply()
+                    db.updateDeviceIdentityAndAvatar(agentId, nickname, avId, notifyCloud = false)
+                    propagateAvatarUpdate(agentId, avId, nickname)
+                }
+            } catch (e: Exception) {
+                SystemLogger.w(TAG, "ensureLocalAvatarSynchronized error: ${e.message}")
+            }
         }
     }
 
@@ -355,85 +388,94 @@ object AvatarSyncEngine {
     @JvmStatic
     fun fetchAndCachePeerAvatars(context: Context) {
         if (!FirebaseComm.isAuthenticated()) return
-        val appContext = context.applicationContext
-        val db = DatabaseHelper.getInstance(appContext)
-        val myAgentId = DeviceIdentityHelper.getOrGenerateAgentId(appContext)
-        val prefs = appContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-        val linkedCsv = prefs.getString("linked_devices_csv", "") ?: ""
-        
-        val targetPeers = mutableSetOf<String>()
-        if (linkedCsv.isNotBlank()) {
-            linkedCsv.split(",").map { it.trim() }.filter { it.isNotBlank() && it != myAgentId }.forEach { targetPeers.add(it) }
-        }
-        targetPeers.addAll(db.getAllPairedDeviceIds().filter { it != myAgentId })
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                val appContext = context.applicationContext
+                val db = DatabaseHelper.getInstance(appContext)
+                val myAgentId = DeviceIdentityHelper.getOrGenerateAgentId(appContext)
+                val prefs = appContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                val linkedCsv = prefs.getString("linked_devices_csv", "") ?: ""
+                
+                val targetPeers = mutableSetOf<String>()
+                if (linkedCsv.isNotBlank()) {
+                    linkedCsv.split(",").map { it.trim() }.filter { it.isNotBlank() && it != myAgentId }.forEach { targetPeers.add(it) }
+                }
+                targetPeers.addAll(db.getAllPairedDeviceIds().filter { it != myAgentId })
 
-        for (rawPeer in targetPeers) {
-            val cleanPeer = DeviceIdentityHelper.toCanonicalAgentId(rawPeer)
-            if (!FirebaseComm.isAgentIdValid(cleanPeer)) continue
+                for (rawPeer in targetPeers) {
+                    val cleanPeer = DeviceIdentityHelper.toCanonicalAgentId(rawPeer)
+                    if (!FirebaseComm.isAgentIdValid(cleanPeer)) continue
 
-            val dir = java.io.File(appContext.filesDir, "avatars")
-            val targetFile = java.io.File(dir, "${cleanPeer}_custom.png")
-            // Fetch if file doesn't exist or is empty
-            if (!targetFile.exists() || targetFile.length() == 0L) {
-                FirebaseComm.devicesRef.child(cleanPeer).child("profile").get().addOnSuccessListener { profSnap ->
-                    var avData = profSnap.child("avatar_data").value?.toString()
-                        ?: profSnap.child(cleanPeer).child("avatar_data").value?.toString()
-                    val avId = profSnap.child("avatar_id").value?.toString() ?: "AV_${cleanPeer}_01"
-                    val name = profSnap.child("name").value?.toString()
-                        ?: profSnap.child("fullName").value?.toString()
-                        ?: profSnap.child("userName").value?.toString()
+                    val dir = java.io.File(appContext.filesDir, "avatars")
+                    val targetFile = java.io.File(dir, "${cleanPeer}_custom.png")
+                    // Fetch if file doesn't exist or is empty (offload Firebase callbacks to avatarIoExecutor!)
+                    if (!targetFile.exists() || targetFile.length() == 0L) {
+                        FirebaseComm.devicesRef.child(cleanPeer).child("profile").get().addOnSuccessListener(avatarIoExecutor) { profSnap ->
+                            var avData = profSnap.child("avatar_data").value?.toString()
+                                ?: profSnap.child(cleanPeer).child("avatar_data").value?.toString()
+                            val avId = profSnap.child("avatar_id").value?.toString() ?: "AV_${cleanPeer}_01"
+                            val name = profSnap.child("name").value?.toString()
+                                ?: profSnap.child("fullName").value?.toString()
+                                ?: profSnap.child("userName").value?.toString()
 
-                    val applyAvatarBytes: (String) -> Unit = { rawB64 ->
-                        try {
-                            val cleanB64 = if (rawB64.contains(",")) rawB64.substringAfter(",") else rawB64
-                            val bytes = android.util.Base64.decode(cleanB64, android.util.Base64.DEFAULT)
-                            if (!dir.exists()) dir.mkdirs()
-                            for (fname in listOf(cleanPeer, "HW_$cleanPeer", rawPeer).distinct()) {
-                                java.io.File(dir, "${fname}_custom.png").writeBytes(bytes)
-                            }
-                            db.updateDeviceIdentityAndAvatar(cleanPeer, name, avId)
-                            db.commitAnalyticalDossier(cleanPeer, mapOf("avatar_id" to avId, "equipped_avatar_id" to "-1"))
-                            com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(cleanPeer)
-                            com.jdroidx.jfindme.utils.AvatarLoader.clearCache()
-                            SystemLogger.i(TAG, "Successfully fetched and cached remote avatar for peer $cleanPeer")
-                        } catch (e: Exception) {
-                            SystemLogger.e(TAG, "Failed to decode/save avatar bytes for $cleanPeer", e)
-                        }
-                    }
-
-                    if (!avData.isNullOrBlank()) {
-                        applyAvatarBytes(avData)
-                    } else {
-                        // 🛰️ Dual Fallback: Check device/live/avatar_data if profile node is blank
-                        FirebaseComm.devicesRef.child(cleanPeer).child("device").child("live").child("avatar_data").get()
-                            .addOnSuccessListener { liveSnap ->
-                                val liveAv = liveSnap.value?.toString()
-                                if (!liveAv.isNullOrBlank()) {
-                                    applyAvatarBytes(liveAv)
-                                } else if (!avId.isNullOrBlank() && avId != "1" && avId != "butterfly") {
-                                    // 🛡️ Catalog Avatar Reconciliation: Ensure custom avatar ID (e.g. avatar_custom_14) updates in SQLite
-                                    db.updateDeviceIdentityAndAvatar(cleanPeer, name, avId)
+                            val applyAvatarBytes: (String) -> Unit = { rawB64 ->
+                                try {
+                                    val cleanB64 = if (rawB64.contains(",")) rawB64.substringAfter(",") else rawB64
+                                    val bytes = android.util.Base64.decode(cleanB64, android.util.Base64.DEFAULT)
+                                    if (!dir.exists()) dir.mkdirs()
+                                    for (fname in listOf(cleanPeer, "HW_$cleanPeer", rawPeer).distinct()) {
+                                        java.io.File(dir, "${fname}_custom.png").writeBytes(bytes)
+                                    }
+                                    db.updateDeviceIdentityAndAvatar(cleanPeer, name, avId, notifyCloud = false)
+                                    db.commitAnalyticalDossier(cleanPeer, mapOf("avatar_id" to avId, "equipped_avatar_id" to "-1"))
                                     com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(cleanPeer)
-                                    com.jdroidx.jfindme.utils.AvatarLoader.clearCache()
+                                    val closedPayload = mapOf<String, Any>("avatar_id" to avId, "name" to (name ?: ""))
+                                    closedLoopCallbacks.forEach { cb -> cb(cleanPeer, closedPayload) }
+                                    SystemLogger.i(TAG, "Successfully fetched and cached remote avatar for peer $cleanPeer")
+                                } catch (e: Exception) {
+                                    SystemLogger.e(TAG, "Failed to decode/save avatar bytes for $cleanPeer", e)
                                 }
                             }
-                    }
-                }.addOnFailureListener { e ->
-                    SystemLogger.w(TAG, "fetchAndCachePeerAvatars failed for $cleanPeer: ${e.message}")
-                }
-            } else {
-                // 🛡️ Disk file already exists, but verify whether avatar_id in cloud has changed
-                FirebaseComm.devicesRef.child(cleanPeer).child("profile").child("avatar_id").get().addOnSuccessListener { idSnap ->
-                    val remoteAvId = idSnap.value?.toString()
-                    if (!remoteAvId.isNullOrBlank() && remoteAvId != "1" && remoteAvId != "butterfly") {
-                        val localAv = db.getDeviceCentricAvatar(cleanPeer)
-                        if (localAv != remoteAvId) {
-                            db.updateDeviceIdentityAndAvatar(cleanPeer, null, remoteAvId)
-                            com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(cleanPeer)
-                            com.jdroidx.jfindme.utils.AvatarLoader.clearCache()
+
+                            if (!avData.isNullOrBlank()) {
+                                applyAvatarBytes(avData)
+                            } else {
+                                // 🛰️ Dual Fallback: Check device/live/avatar_data if profile node is blank
+                                FirebaseComm.devicesRef.child(cleanPeer).child("device").child("live").child("avatar_data").get()
+                                    .addOnSuccessListener(avatarIoExecutor) { liveSnap ->
+                                        val liveAv = liveSnap.value?.toString()
+                                        if (!liveAv.isNullOrBlank()) {
+                                            applyAvatarBytes(liveAv)
+                                        } else if (!avId.isNullOrBlank() && avId != "1" && avId != "butterfly") {
+                                            // 🛡️ Catalog Avatar Reconciliation: Ensure custom avatar ID (e.g. avatar_custom_14) updates in SQLite
+                                            db.updateDeviceIdentityAndAvatar(cleanPeer, name, avId, notifyCloud = false)
+                                            com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(cleanPeer)
+                                            val closedPayload = mapOf<String, Any>("avatar_id" to avId, "name" to (name ?: ""))
+                                            closedLoopCallbacks.forEach { cb -> cb(cleanPeer, closedPayload) }
+                                        }
+                                    }
+                            }
+                        }.addOnFailureListener { e ->
+                            SystemLogger.w(TAG, "fetchAndCachePeerAvatars failed for $cleanPeer: ${e.message}")
+                        }
+                    } else {
+                        // 🛡️ Disk file already exists, but verify whether avatar_id in cloud has changed
+                        FirebaseComm.devicesRef.child(cleanPeer).child("profile").child("avatar_id").get().addOnSuccessListener(avatarIoExecutor) { idSnap ->
+                            val remoteAvId = idSnap.value?.toString()
+                            if (!remoteAvId.isNullOrBlank() && remoteAvId != "1" && remoteAvId != "butterfly") {
+                                val localAv = db.getDeviceCentricAvatar(cleanPeer)
+                                if (localAv != remoteAvId) {
+                                    db.updateDeviceIdentityAndAvatar(cleanPeer, null, remoteAvId, notifyCloud = false)
+                                    com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(cleanPeer)
+                                    val closedPayload = mapOf<String, Any>("avatar_id" to remoteAvId)
+                                    closedLoopCallbacks.forEach { cb -> cb(cleanPeer, closedPayload) }
+                                }
+                            }
                         }
                     }
                 }
+            } catch (e: Exception) {
+                SystemLogger.w(TAG, "fetchAndCachePeerAvatars error: ${e.message}")
             }
         }
     }

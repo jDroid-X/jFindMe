@@ -9,6 +9,14 @@ import com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager
  * ⚡ Backward-Compatible Call-by-Reference Wrapper for Xiaomi / Redmi / MIUI Optimization
  * Delegates all logic to canonical SSOT [OEMPowerWhitelistManager] (zero code duplication).
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "MiuiOptimizationHelper"
+ * [Dependencies]       : Activity, Context, Build
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object MiuiOptimizationHelper {
 
     @JvmStatic

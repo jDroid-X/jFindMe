@@ -303,7 +303,7 @@ public class FactoryResetActivity extends BaseActivityJava {
             displayItems[i] = nodes.get(i).name.toUpperCase() + " (" + nodes.get(i).count + " rows)";
         }
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        showSafeDialog(new AlertDialog.Builder(this)
             .setTitle("SELECT DUAL-STACK PURGE TARGETS")
             .setMultiChoiceItems(displayItems, selected, (d, which, isChecked) -> selected[which] = isChecked)
             .setPositiveButton("WIPE SELECTED (LOCAL+CLOUD)", (d, which) -> {
@@ -312,13 +312,11 @@ public class FactoryResetActivity extends BaseActivityJava {
                 if (!toDelete.isEmpty()) viewModel.executeSelectivePurge(toDelete);
                 else Toast.makeText(this, "No nodes selected for purge.", Toast.LENGTH_SHORT).show();
             })
-            .setNegativeButton("ABORT", null)
-            .show();
-        applyDialogTheme(dialog);
+            .setNegativeButton("ABORT", null));
     }
 
     private void showPreUninstallConfirmationDialog() {
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        showSafeDialog(new AlertDialog.Builder(this)
             .setTitle("🚀 PRE-UNINSTALL GRACEFUL TEARDOWN")
             .setMessage("This protocol will gracefully prepare your device for complete uninstallation:\n\n" +
                         "1. Halt active background tracking service\n" +
@@ -330,9 +328,7 @@ public class FactoryResetActivity extends BaseActivityJava {
             .setPositiveButton("EXECUTE TEARDOWN", (d, which) -> {
                 viewModel.executeFullSystemTeardown();
             })
-            .setNegativeButton("CANCEL", null)
-            .show();
-        applyDialogTheme(dialog);
+            .setNegativeButton("CANCEL", null));
     }
 
     // [Variables] | [Constants] | [Dependencies] | [Integration Points]

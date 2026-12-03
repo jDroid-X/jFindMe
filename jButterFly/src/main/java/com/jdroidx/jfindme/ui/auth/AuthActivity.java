@@ -30,6 +30,14 @@ import com.airbnb.lottie.LottieDrawable;
  * RESTORED: Matches 11:53 PM Production Snapshot.
  * Features: Butterfly Header, jButterFly Auth Card, Multi-Action Grid.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "AuthActivity"
+ * [Dependencies]       : Intent, Color, Typeface
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class AuthActivity extends BaseActivityJava {
 
     private AuthViewModel viewModel;
@@ -88,7 +96,11 @@ public class AuthActivity extends BaseActivityJava {
             }
         };
         try {
-            registerReceiver(gpsProviderReceiver, new android.content.IntentFilter(android.location.LocationManager.PROVIDERS_CHANGED_ACTION));
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(
+                this, gpsProviderReceiver,
+                new android.content.IntentFilter(android.location.LocationManager.PROVIDERS_CHANGED_ACTION),
+                true
+            );
             SystemLogger.i(TAG, "GPS Provider Change Receiver Registered");
         } catch (Exception e) {
             SystemLogger.e(TAG, "Failed to register GPS Provider Receiver", e);
@@ -281,8 +293,7 @@ public class AuthActivity extends BaseActivityJava {
 
         // 🧬 V63.2: L7 Full Library Cycle - Safe Recreate Integration
         row.addView(createSmallButton("UI THEME", v -> {
-            int current = prefs.getInt("theme_id", 0);
-            prefs.edit().putInt("theme_id", (current + 1) % 8).apply();
+            com.jdroidx.jfindme.ui.base.ThemeManager.cycleNextAestheticTheme(this);
             safeRecreate(); // 🛡️ Forensic Stability Patch: Bypasses BinderProxy crash
         }));
 
@@ -427,24 +438,29 @@ public class AuthActivity extends BaseActivityJava {
         // 🚀 QA Fix: Resolve Geographic Anchor for Registration Field
         try {
             android.location.LocationManager lm = (android.location.LocationManager) getSystemService(android.content.Context.LOCATION_SERVICE);
-            if (androidx.core.app.ActivityCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                androidx.core.app.ActivityCompat.requestPermissions(this, new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION}, 100);
+            if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasAnyLocationPermission(this)) {
+                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestMandatoryBatch(this, 100);
                 return;
             }
             
             // 🧬 Multi-Provider Probe Sequence (V66.2 Optimization)
-            android.location.Location last = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER);
-            if (last == null) last = lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER);
-            if (last == null) last = lm.getLastKnownLocation(android.location.LocationManager.PASSIVE_PROVIDER);
+            boolean hasFineLoc = androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            boolean hasCoarseLoc = androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            android.location.Location last = null;
+            if (hasFineLoc) {
+                last = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER);
+            }
+            if (last == null && (hasFineLoc || hasCoarseLoc)) last = lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER);
+            if (last == null && (hasFineLoc || hasCoarseLoc)) last = lm.getLastKnownLocation(android.location.LocationManager.PASSIVE_PROVIDER);
             
             if (last != null) {
                 updateGeoMatrix(last);
             } else {
                 // 📡 Active Burst: Request fresh update if last known is null (Cold Start)
                 SystemLogger.i(TAG, "Cold Start: Requesting fresh GNSS/Network baseline.");
-                if (lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)) {
+                if ((hasFineLoc || hasCoarseLoc) && lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)) {
                     lm.requestSingleUpdate(android.location.LocationManager.NETWORK_PROVIDER, safeLocationListener, null);
-                } else if (lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)) {
+                } else if (hasFineLoc && lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)) {
                     lm.requestSingleUpdate(android.location.LocationManager.GPS_PROVIDER, safeLocationListener, null);
                 } else {
                     UiArchitect.showConfirmationDialog(this, "Enable Location", 
@@ -463,13 +479,11 @@ public class AuthActivity extends BaseActivityJava {
     }
 
     private void showAutoSetupDialog() {
-        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle(com.jdroidx.jfindme.R.string.title_auth_authentication_intercept)
             .setMessage(com.jdroidx.jfindme.R.string.notif_auth_forensic_credentials_not_detected_would)
             .setPositiveButton("AUTO SETUP", (d, w) -> performAutoSetup())
-            .setNegativeButton("CANCEL", null)
-            .show();
-        applyDialogTheme(dialog);
+            .setNegativeButton("CANCEL", null));
     }
 
     @Override
@@ -514,8 +528,8 @@ public class AuthActivity extends BaseActivityJava {
         // 🧬 V63.5: Reactive Geolocation Auto-Sync (Display as per current location)
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
             try {
-                if (androidx.core.app.ActivityCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                    androidx.core.app.ActivityCompat.requestPermissions(this, new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION}, 100);
+                if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasAnyLocationPermission(this)) {
+                    com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestMandatoryBatch(this, 100);
                 } else {
                     probeLocation();
                 }
@@ -590,18 +604,23 @@ public class AuthActivity extends BaseActivityJava {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == 100 && grantResults.length > 0 && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            probeLocation();
+        if (requestCode == 100) {
+            if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasAnyLocationPermission(this)) {
+                probeLocation();
+            }
         }
     }
 
     private void probeLocation() {
         try {
             android.location.LocationManager lm = (android.location.LocationManager) getSystemService(android.content.Context.LOCATION_SERVICE);
-            if (androidx.core.app.ActivityCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                android.location.Location last = lm.getLastKnownLocation(android.location.LocationManager.PASSIVE_PROVIDER);
-                if (last == null) last = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER);
+            if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasAnyLocationPermission(this)) {
+                android.location.Location last = null;
+                if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasPreciseLocationPermission(this)) {
+                    last = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER);
+                }
                 if (last == null) last = lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER);
+                if (last == null) last = lm.getLastKnownLocation(android.location.LocationManager.PASSIVE_PROVIDER);
                 
                 if (last != null) {
                     updateGeoMatrix(last);
@@ -609,11 +628,14 @@ public class AuthActivity extends BaseActivityJava {
                     // Force a single update if no last known location is available
                     if (lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)) {
                         lm.requestSingleUpdate(android.location.LocationManager.NETWORK_PROVIDER, safeLocationListener, null);
-                    } else if (lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)) {
+                    } else if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasPreciseLocationPermission(this) &&
+                               lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)) {
                         lm.requestSingleUpdate(android.location.LocationManager.GPS_PROVIDER, safeLocationListener, null);
                     }
                 }
             }
+        } catch (SecurityException se) {
+            SystemLogger.w(TAG, "Location permission not granted for probe: " + se.getMessage());
         } catch (Exception e) {
             SystemLogger.e(TAG, "Proactive Probe Failed", e);
         }
@@ -633,16 +655,25 @@ public class AuthActivity extends BaseActivityJava {
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
             if (!isDestroyed() && !isFinishing()) {
                 // 🚀 QA Fix: Identity Matrix Integrity Gate
-                // Check if profile is complete OR if the user chose to 'Save Later' (Bypass Nudge)
+                // Check if profile is complete OR if this is an existing verified hardware device (canonical roster or persistent anchor)
                 com.jdroidx.jfindme.data.repository.DeviceRepository db = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
                 String agentId = getSharedPreferences("system_registry", MODE_PRIVATE).getString("agent_id", "");
                 boolean bypassNudge = getSharedPreferences("system_registry", MODE_PRIVATE).getBoolean("profile_bypass_nudge", false);
+                boolean isExistingDevice = com.jdroidx.jfindme.utils.DeviceIdentityHelper.isCanonicalRosterId(agentId) ||
+                                           com.jdroidx.jfindme.utils.DeviceIdentityHelper.isExistingDevice(this);
+
+                if (isExistingDevice) {
+                    getSharedPreferences("system_registry", MODE_PRIVATE).edit()
+                        .putBoolean("profile_onboarded", true)
+                        .putBoolean("profile_bypass_nudge", true)
+                        .apply();
+                }
                 
-                if (!bypassNudge && (agentId.isEmpty() || !db.isProfileComplete(agentId))) {
+                if (!isExistingDevice && !bypassNudge && (agentId.isEmpty() || !db.isProfileComplete(agentId))) {
                     SystemLogger.w(TAG, "Incomplete Profile Detected. Redirecting to Identity Hub.");
                     startActivity(new Intent(AuthActivity.this, com.jdroidx.jfindme.ui.settings.ProfileActivity.class));
                 } else {
-                    SystemLogger.i(TAG, "Profile Verified or Bypassed. Granting Dashboard Access.");
+                    SystemLogger.i(TAG, "Profile Verified or Existing Device. Granting Dashboard Access.");
                     startActivity(new Intent(AuthActivity.this, com.jdroidx.jfindme.ui.map.MapActivity.class));
                 }
                 finish();

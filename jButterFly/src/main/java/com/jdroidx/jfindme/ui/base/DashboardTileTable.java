@@ -20,6 +20,14 @@ import java.util.Map;
  * Manages all functional dashboard grids and monitoring tiles.
  * Follows the 10-property "Enterprise Matrix" and 5-stage Universal Design rules.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "DashboardTileTable"
+ * [Dependencies]       : Context, Color, Typeface
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class DashboardTileTable {
 
     public static class TileRecord {

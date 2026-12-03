@@ -3,6 +3,12 @@ package com.jdroidx.jfindme.data.model
 import com.google.firebase.database.IgnoreExtraProperties
 
 /**
+ * ============================================================================
+ * [Variables]          : sessionId, userId, pairCode, status, primaryDevice
+ * [Constants]          : STATUS_PENDING = "pending", STATUS_ACTIVE = "active"
+ * [Dependencies]       : Firebase IgnoreExtraProperties
+ * [Integration Points] : PairingRepository, QRScannerActivity, DevicePairingTable
+ * ============================================================================
  * PairingSession: State machine for secure device linking.
  * States: PENDING -> VALIDATED -> LINKED -> ACTIVE -> SYNCED
  * 🛡️ Multi-Device Architecture: Supports up to 5 simultaneous devices using 1 pairing code.

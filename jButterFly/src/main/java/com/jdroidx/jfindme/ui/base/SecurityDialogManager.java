@@ -55,6 +55,53 @@ public final class SecurityDialogManager {
         if (activity == null || activity.isFinishing())
             return;
 
+        // 🛡️ GATE 0: CHILD ANTI-TAMPER SECURITY GATE (Dynamic Role Keywords SSOT)
+        // A dependent child node cannot unlink or remove a parent or guardian from the network!
+        String selfAgentId = DeviceIdentityHelper.getOrGenerateAgentId(activity);
+        DeviceRepository repo = DeviceRepository.getInstance(activity);
+        boolean isSelfChild = repo.isChildOrWard(activity, selfAgentId);
+        String targetRole = repo.getRoleForDevice(targetUid);
+        boolean isTargetGuardian = repo.isGuardianOrParent(activity, targetUid, targetRole);
+
+        if (isSelfChild && isTargetGuardian) {
+            UiArchitect.showValidationDialog(
+                activity,
+                "Action Prohibited",
+                "Dependent child accounts cannot unlink or remove a Parent or Guardian from the circle.\n\nThis security rule prevents accidental or unauthorized tracking revocation.",
+                null
+            );
+            if (listener != null) listener.onActionCancelled();
+            return;
+        }
+
+        // 🛡️ GUARDIAN PIN SECURITY GATE: If required by settings and PIN is established, authenticate operator
+        String storedPin = com.jdroidx.jfindme.utils.RegistryManager.getGuardianPin(activity);
+        if (com.jdroidx.jfindme.utils.RegistryManager.isUnlinkGuardianPinRequired(activity) && storedPin != null && !storedPin.trim().isEmpty()) {
+            UiArchitect.showSecurePinPromptDialog(
+                activity,
+                "🛡️ Master Guardian PIN Required",
+                "Enter Master Guardian PIN to authorize unlinking " + targetName + ":",
+                enteredPin -> {
+                    if (enteredPin != null && com.jdroidx.jfindme.utils.RegistryManager.verifyMasterPin(activity, enteredPin)) {
+                        proceedWithUnlinkFlow(activity, targetUid, targetName, currentGroupId, listener);
+                    } else {
+                        UiArchitect.showValidationDialog(activity, "Access Denied", "Incorrect Guardian PIN. Unlink action cancelled.", null);
+                        if (listener != null) listener.onActionCancelled();
+                    }
+                }
+            );
+            return;
+        }
+
+        proceedWithUnlinkFlow(activity, targetUid, targetName, currentGroupId, listener);
+    }
+
+    private static void proceedWithUnlinkFlow(
+            BaseActivityJava activity,
+            String targetUid,
+            String targetName,
+            String currentGroupId,
+            OnDialogActionListener listener) {
         // 🛡️ HIERARCHICAL SUBSET DEPENDENCY GATE:
         // Inspect if this node has subordinate children, active bilateral pairings,
         // safe zones or butterfly points
@@ -129,13 +176,8 @@ public final class SecurityDialogManager {
                 SystemLogger.i(TAG, "Cascading subset unlink: type=" + depType + ", id=" + depId);
 
                 if ("PAIRING".equals(depType) || "WARD".equals(depType)) {
-                    db.deleteRosterNode(depId, currentGroupId);
-                    if (currentGroupId != null && !currentGroupId.isEmpty()) {
-                        FirebaseComm.getRelationshipsRef().child(currentGroupId).child("members").child(depId)
-                                .removeValue();
-                        FirebaseComm.getRelationshipsRef().child(currentGroupId).child("direct_pairs").child(depId)
-                                .removeValue();
-                    }
+                    // 🚀 Cascading subset unlink via SSOT Master Unlink
+                    db.executeUnlinkMaster(context, depId, currentGroupId, null);
                 } else if ("SAFE_ZONE".equals(depType)) {
                     db.getDbHelper().getWritableDatabase().delete(
                             com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.TABLE_NAME,
@@ -180,7 +222,7 @@ public final class SecurityDialogManager {
         // Header Explainer
         android.widget.TextView tvHeader = new android.widget.TextView(activity);
         tvHeader.setText("⚠️ Hierarchical Subset Gate\nSelected: " + targetName + " (" + targetUid + ")");
-        tvHeader.setTextSize(16f);
+        tvHeader.setTextSize(UiArchitect.getResponsiveTextSize(activity, "TEXT_TITLE"));
         tvHeader.setTypeface(null, android.graphics.Typeface.BOLD);
         tvHeader.setTextColor(activity.getTextColor());
         root.addView(tvHeader);
@@ -188,7 +230,7 @@ public final class SecurityDialogManager {
         android.widget.TextView tvSub = new android.widget.TextView(activity);
         tvSub.setText(
                 "This entity has subordinate links or dependencies in the hierarchy. Select all subset items to unlink or purge together with this device. Level-above data cannot be deleted if active critical wards are unticked.");
-        tvSub.setTextSize(12f);
+        tvSub.setTextSize(UiArchitect.getResponsiveTextSize(activity, "TEXT_SUB"));
         tvSub.setTextColor(activity.getSecondaryTextColor());
         tvSub.setPadding(0, activity.scale(4), 0, activity.scale(12));
         root.addView(tvSub);
@@ -213,7 +255,7 @@ public final class SecurityDialogManager {
             cb.setText(prefix + dep.getTitle() + "\n" + dep.getDetails());
             cb.setChecked(true);
             cb.setTextColor(dep.isCritical() ? 0xFFD32F2F : activity.getTextColor());
-            cb.setTextSize(13f);
+            cb.setTextSize(UiArchitect.getResponsiveTextSize(activity, "TEXT_BODY"));
             cb.setPadding(0, activity.scale(6), 0, activity.scale(6));
             root.addView(cb);
             checkBoxes[i] = cb;
@@ -222,7 +264,7 @@ public final class SecurityDialogManager {
             cb.setOnCheckedChangeListener((btn, isChecked) -> checkedStates[idx] = isChecked);
         }
 
-        new android.app.AlertDialog.Builder(activity)
+        android.app.AlertDialog.Builder confirmBuilder = new android.app.AlertDialog.Builder(activity)
                 .setTitle("Confirm Selective Deletion Scope")
                 .setView(scrollView)
                 .setPositiveButton("PROCEED", (dialog, which) -> {
@@ -252,13 +294,14 @@ public final class SecurityDialogManager {
                     dialog.dismiss();
                     showUnlinkOptionsPrompt(activity, targetUid, targetName, currentGroupId, selectedSubsets, listener);
                 })
-                .setNegativeButton("CANCEL", null)
-                .show();
+                .setNegativeButton("CANCEL", null);
+        activity.showSafeDialog(confirmBuilder);
     }
 
     /**
      * Executes standard unlinking across SQLite and Firebase RTDB.
      */
+    // [Variables] db | [Constants] None | [Dependencies] DeviceRepository | [Integration Points] Security & Privacy Dialog Standard Unlink
     public static void performStandardUnlink(
             Context context,
             String targetUid,
@@ -267,66 +310,24 @@ public final class SecurityDialogManager {
         try {
             DeviceRepository db = DeviceRepository.getInstance(context);
             if (currentGroupId == null || currentGroupId.isEmpty()) {
-                currentGroupId = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-                        .getString("active_group", null);
+                currentGroupId = db.getRelativeOrCorrespondingGroup(targetUid);
             }
 
-            String cleanTargetId = DeviceIdentityHelper.toCanonicalAgentId(targetUid);
-            if (cleanTargetId == null || cleanTargetId.isEmpty()) {
-                cleanTargetId = targetUid;
-            }
-
-            db.deleteRosterNode(cleanTargetId, currentGroupId);
-
-            if (currentGroupId != null && !currentGroupId.isEmpty()) {
-                FirebaseComm.getRelationshipsRef().child(currentGroupId).child("devices").child(cleanTargetId)
-                        .removeValue();
-                FirebaseComm.getRelationshipsRef().child(currentGroupId).child("members").child(cleanTargetId)
-                        .removeValue();
-                FirebaseComm.getRelationshipsRef().child(currentGroupId).child("citizen_dossiers").child(cleanTargetId)
-                        .removeValue();
-                FirebaseComm.getRelationshipsRef().child(currentGroupId).child("direct_pairs").child(cleanTargetId)
-                        .removeValue();
-                com.google.firebase.database.FirebaseDatabase.getInstance().getReference("users").child(cleanTargetId)
-                        .child("joined_circles").child(currentGroupId).removeValue();
-                FirebaseComm.getRelationshipsRef().child(currentGroupId).child("signals").child("refresh_roster")
-                        .setValue(System.currentTimeMillis());
-            }
-
-            String finalMyId = DeviceIdentityHelper.getOrGenerateAgentId(context);
-            FirebaseComm.getRelationshipsRef(finalMyId).child(cleanTargetId).removeValue();
-            FirebaseComm.getRelationshipsRef(cleanTargetId).child(finalMyId).removeValue();
-
-            // Evict target listener and active cache from LocationRepository
-            try {
-                com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context).removeTarget(cleanTargetId);
-                com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context).removeTarget(targetUid);
-            } catch (Exception ignored) {
-            }
-
-            // Anchor into decommission sentinel and broadcast UI refresh
-            try {
-                RegistryManager.decommissionDevice(context, cleanTargetId);
-                RegistryManager.decommissionDevice(context, targetUid);
-                android.content.Intent refreshIntent = new android.content.Intent(
-                        "com.jdroidx.jfindme.ACTION_MASTER_DATA_UPDATED");
-                refreshIntent.setPackage(context.getPackageName());
-                refreshIntent.putExtra("category", "ROSTER");
-                refreshIntent.putExtra("EXTRA_CATEGORY", "ROSTER");
-                context.sendBroadcast(refreshIntent);
-            } catch (Exception ignored) {
-            }
-
-            Toast.makeText(context, "Device " + targetName + " unlinked successfully.", Toast.LENGTH_SHORT).show();
-            SystemLogger.i(TAG, "Unlinked device " + cleanTargetId + " (" + targetName + ")");
+            // 🚀 Unified SSOT Master Unlink: Handles 7 cloud paths, tombstone, SQLite silent eviction, and memory purge
+            db.executeUnlinkMaster(context, targetUid, currentGroupId, success -> {
+                Toast.makeText(context, "Device " + targetName + " unlinked successfully.", Toast.LENGTH_SHORT).show();
+                SystemLogger.i(TAG, "Unlinked device " + targetUid + " (" + targetName + ")");
+                return kotlin.Unit.INSTANCE;
+            });
         } catch (Exception e) {
             SystemLogger.e(TAG, "Error executing standard unlink: " + e.getMessage());
         }
     }
 
     /**
-     * Executes Master Administrative Force Purge across all 22 tables.
+     * Executes Master Administrative Force Purge across all 22 tables via SSOT.
      */
+    // [Variables] repo | [Constants] None | [Dependencies] DeviceRepository | [Integration Points] Security & Privacy Dialog Master Purge
     public static void performMasterPurge(
             Context context,
             String targetUid,
@@ -334,27 +335,17 @@ public final class SecurityDialogManager {
             String currentGroupId) {
         try {
             DeviceRepository repo = DeviceRepository.getInstance(context);
-            repo.purgeDeviceRecords(targetUid, success -> {
-                try {
-                    com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context).removeTarget(targetUid);
-                    String cleanTid = DeviceIdentityHelper.toCanonicalAgentId(targetUid);
-                    com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context).removeTarget(cleanTid);
-                    RegistryManager.decommissionDevice(context, targetUid);
-                    RegistryManager.decommissionDevice(context, cleanTid);
-                    android.content.Intent refreshIntent = new android.content.Intent(
-                            "com.jdroidx.jfindme.ACTION_MASTER_DATA_UPDATED");
-                    refreshIntent.setPackage(context.getPackageName());
-                    refreshIntent.putExtra("category", "ROSTER");
-                    refreshIntent.putExtra("EXTRA_CATEGORY", "ROSTER");
-                    context.sendBroadcast(refreshIntent);
-                } catch (Exception ignored) {
-                }
-                if (success) {
+            if (currentGroupId == null || currentGroupId.isEmpty()) {
+                currentGroupId = repo.getRelativeOrCorrespondingGroup(targetUid);
+            }
+            repo.executePurgeMaster(context, targetUid, currentGroupId, success -> {
+                if (Boolean.TRUE.equals(success)) {
                     Toast.makeText(context, "🛡️ Master Administrative Force Purge Completed for " + targetName,
                             Toast.LENGTH_LONG).show();
                 } else {
                     Toast.makeText(context, "Purge finished for " + targetName, Toast.LENGTH_SHORT).show();
                 }
+                return kotlin.Unit.INSTANCE;
             });
         } catch (Exception e) {
             SystemLogger.e(TAG, "Error executing master purge: " + e.getMessage());
@@ -419,7 +410,7 @@ public final class SecurityDialogManager {
             }
         }
 
-        new AlertDialog.Builder(activity)
+        android.app.AlertDialog.Builder ttlBuilder = new AlertDialog.Builder(activity)
                 .setTitle("⏱️ Pairing PIN Expiry TTL")
                 .setSingleChoiceItems(options, selectedIdx, (dialog, which) -> {
                     int chosen = values[which];
@@ -433,8 +424,8 @@ public final class SecurityDialogManager {
                     if (callback != null)
                         callback.onTtlSelected(chosen);
                 })
-                .setNegativeButton("CANCEL", null)
-                .show();
+                .setNegativeButton("CANCEL", null);
+        activity.showSafeDialog(ttlBuilder);
     }
 
     public interface OnTtlSelectedCallback {

@@ -10,19 +10,29 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.jdroidx.jfindme.data.local.tables.*
 import com.jdroidx.jfindme.data.remote.FirebaseComm
+import com.jdroidx.jfindme.utils.IdSanitizer
+import com.jdroidx.jfindme.utils.ForensicTimeUtils
+import com.jdroidx.jfindme.data.sync.RemoteSyncCoordinator
 import com.jdroidx.jfindme.utils.SystemLogger
 import java.text.SimpleDateFormat
 import java.util.*
 
 /**
+ * ============================================================================
+ * [Variables]          : context, writableDatabase, readableDatabase
+ * [Constants]          : DATABASE_NAME, DATABASE_VERSION, TABLE_*
+ * [Dependencies]       : SQLiteOpenHelper, IdSanitizer, ForensicTimeUtils, RemoteSyncCoordinator
+ * [Integration Points] : DeviceRepository, LocationRepository, All Table DAOs
+ * ============================================================================
  * Enterprise Database Engine (L7 Global Architect) - V57 ANALYTICAL REDESIGN
  * Handles Normalized 5-Tier Architecture logic.
  */
 class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
 
     companion object {
-        const val DATABASE_NAME = "JFindMe_CitizenData.db"
-        const val DATABASE_VERSION = 84 // 🚀 V84: System Update History & Siren Execution Audit Tables (Gap Analysis & REA Resolution) // 🚀 V83: Sub-Master DeviceSharing & DeviceSharingTransaction Ledger Architecture // 🚀 V82: Butterfly Point Rendezvous Master & Sub-Master Subsystem // 🚀 V81: Complete 25-Table Tri-Tier Enterprise Schema Refabrication, Offline-to-Online Parity & Compatibility Views // 🚀 V80: Zero-Loss Sensor Telemetry Sync (Accuracy, Altitude, Motion State & Compound Sync Index) // 🛡️ V79: Master REA Schema Refabrication (Motion State, Parental Master PIN, Watchdog Ledger, Device Policy Sentinel & Dual-Module Parity) // 🛡️ V78: Granular Permission Mask & Zero-Regression Network Gateway Hardening // 🧬 V77: Stealth Schedule Config & Security Evasion Audit Log // 🧬 V76: Closed-Loop Telemetry Vitals & Failover Route Caching // 🧬 V75: Master Hardware Specifications & Dual-SIM Parity
+        const val DATABASE_NAME = "jButterFly.db"
+        const val LEGACY_DATABASE_NAME = "JFindMe_CitizenData.db"
+        const val DATABASE_VERSION = 1 // 🚀 jDroid-X-Butterfly_V1.0 Production Baseline (Consolidated 25+ Table Enterprise Schema)
         const val MAX_DATETIME = 253402300799000L
         
         // --- RELATIONAL ANCHORS ---
@@ -47,6 +57,11 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         const val TABLE_GEOFENCE_LOGS = "geofence_events" 
         const val TABLE_DEVICE = "devices" 
         const val TABLE_SYS_LOG = "sys_log" 
+
+        private val isMaintenanceScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+        private val maintenanceExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "jFindMe-AsyncDbMaintenance").apply { priority = Thread.MIN_PRIORITY }
+        } 
 
         // 🚀 V81 Master Key, Failover, P2P Mesh & Invitation Tables
         const val TABLE_SECURITY_KEYS = "security_master_keys"
@@ -335,7 +350,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         val set = mutableSetOf<String>()
         try {
             val db = readableDatabase
-            val clean = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(targetId)
+            val clean = IdSanitizer.sanitizeAgentId(targetId)
             val sql = "SELECT ${UserIdentityTable.COL_UID_1}, ${UserIdentityTable.COL_UID_2}, ${UserIdentityTable.COL_CONNECTED_ID}, ${UserIdentityTable.COL_AUTH_UID} FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} = ? OR ${UserIdentityTable.COL_UID_2} = ? OR ${UserIdentityTable.COL_CONNECTED_ID} = ? OR ${UserIdentityTable.COL_AUTH_UID} = ?"
             db.rawQuery(sql, arrayOf(clean, clean, clean, clean)).use { c ->
                 while (c.moveToNext()) {
@@ -355,10 +370,10 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
      * ensuring scopedIds and LocationRepository tracking include newly connected peers.
      */
     fun appendValidLinkedAgent(focalAgentId: String, peerAgentId: String) {
-        val cleanFocal = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(focalAgentId)
-        val cleanPeer = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(peerAgentId)
-        if (!com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(cleanFocal) ||
-            !com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(cleanPeer) ||
+        val cleanFocal = IdSanitizer.sanitizeAgentId(focalAgentId)
+        val cleanPeer = IdSanitizer.sanitizeAgentId(peerAgentId)
+        if (!IdSanitizer.isAgentIdValid(cleanFocal) ||
+            !IdSanitizer.isAgentIdValid(cleanPeer) ||
             cleanFocal == cleanPeer) return
         try {
             val db = writableDatabase
@@ -608,34 +623,148 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             // 5. 🛡️ Self-Healing SSOT Identity & Role Normalization:
             // Migrates old database records with role-in-name or pronoun-in-profile placeholders to unified identities
             val hostId = com.jdroidx.jfindme.utils.DevicePresentationResolver.getCircleHostDeviceId(context)
-            val hostName = com.jdroidx.jfindme.utils.RegistryManager.getCircleHostName(context).takeIf { !com.jdroidx.jfindme.utils.DevicePresentationResolver.isPlaceholderName(it, false) } ?: "JEET"
-            val primeId = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetDeviceId(context).takeIf { it.isNotBlank() } ?: "4379A761"
-            val primeName = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetName(context).takeIf { !com.jdroidx.jfindme.utils.DevicePresentationResolver.isPlaceholderName(it, false) } ?: "RIDDHI"
+            val hostName = com.jdroidx.jfindme.utils.RegistryManager.getCircleHostName(context).takeIf { !com.jdroidx.jfindme.utils.DevicePresentationResolver.isPlaceholderName(it, false) } ?: "Host"
+            val primeId = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetDeviceId(context).takeIf { it.isNotBlank() }
+            val primeName = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetName(context).takeIf { !com.jdroidx.jfindme.utils.DevicePresentationResolver.isPlaceholderName(it, false) }
+            val actGrp = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context)
 
-            // A. Normalize Host Device (Note 7)
-            if (hostId.isNotBlank()) {
-                db.execSQL("UPDATE ${UserIdentityTable.TABLE_NAME} SET ${UserIdentityTable.COL_FULL_NAME} = ?, ${UserIdentityTable.COL_ID_FULL_NAME} = ?, ${UserIdentityTable.COL_OWNER_NAME} = ? WHERE ${UserIdentityTable.COL_UID_1} = ? AND (${UserIdentityTable.COL_FULL_NAME} LIKE '%Master Guardian%' OR ${UserIdentityTable.COL_FULL_NAME} LIKE 'Node %' OR ${UserIdentityTable.COL_FULL_NAME} = '')", arrayOf(hostName, hostName, hostName, hostId))
-                db.execSQL("UPDATE ${UserProfileTable.TABLE_NAME} SET ${UserProfileTable.COL_NAME} = ? WHERE ${UserProfileTable.COL_IDENTITY_ID} IN (SELECT ${UserIdentityTable.COL_ID} FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} = ?) AND (${UserProfileTable.COL_NAME} = 'You' OR ${UserProfileTable.COL_NAME} LIKE 'Node %' OR ${UserProfileTable.COL_NAME} = '')", arrayOf(hostName, hostId))
-                db.execSQL("UPDATE ${GroupMemberTable.TABLE_NAME} SET ${GroupMemberTable.COL_ROLE} = 'ADMIN' WHERE ${GroupMemberTable.COL_AGENT_ID} = ? AND (${GroupMemberTable.COL_ROLE} = 'MEMBER' OR ${GroupMemberTable.COL_ROLE} = 'Active Tracker')", arrayOf(hostId))
+            // 🧹 1. Purge any rogue auth UIDs and decommissioned ghost entries from local tables dynamically
+            db.execSQL("DELETE FROM ${UserIdentityTable.TABLE_NAME} WHERE LENGTH(${UserIdentityTable.COL_UID_1}) > 16")
+            val decomPatterns = com.jdroidx.jfindme.utils.RegistryManager.getDecommissionedAgentIds(context)
+            for (decomPattern in decomPatterns) {
+                if (decomPattern.isBlank()) continue
+                val pattern = "%$decomPattern%"
+                db.execSQL("DELETE FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} LIKE ? OR ${UserIdentityTable.COL_FULL_NAME} LIKE ?", arrayOf(pattern, pattern))
+                db.execSQL("DELETE FROM ${GroupMemberTable.TABLE_NAME} WHERE ${GroupMemberTable.COL_AGENT_ID} LIKE ?", arrayOf(pattern))
+                db.execSQL("DELETE FROM ${UserProfileTable.TABLE_NAME} WHERE ${UserProfileTable.COL_NAME} LIKE ? OR ${UserProfileTable.COL_AVATAR_ID} LIKE ?", arrayOf(pattern, pattern))
+                db.execSQL("DELETE FROM ${DeviceTable.TABLE_NAME} WHERE ${DeviceTable.COL_DEVICE_ID} LIKE ?", arrayOf(pattern))
+                db.execSQL("DELETE FROM ${DevicePairingTable.TABLE_NAME} WHERE ${DevicePairingTable.COL_DEVICE_A_ID} LIKE ? OR ${DevicePairingTable.COL_DEVICE_B_ID} LIKE ?", arrayOf(pattern, pattern))
             }
 
-            // B. Normalize Prime Target Child / Ward (Riddhi)
-            db.execSQL("UPDATE ${UserIdentityTable.TABLE_NAME} SET ${UserIdentityTable.COL_FULL_NAME} = ?, ${UserIdentityTable.COL_ID_FULL_NAME} = ?, ${UserIdentityTable.COL_OWNER_NAME} = ? WHERE ${UserIdentityTable.COL_UID_1} = ? AND (${UserIdentityTable.COL_FULL_NAME} LIKE 'Node %' OR ${UserIdentityTable.COL_FULL_NAME} = '' OR ${UserIdentityTable.COL_FULL_NAME} = 'Child')", arrayOf(primeName, primeName, hostName, primeId))
-            db.execSQL("UPDATE ${UserProfileTable.TABLE_NAME} SET ${UserProfileTable.COL_NAME} = ? WHERE ${UserProfileTable.COL_IDENTITY_ID} IN (SELECT ${UserIdentityTable.COL_ID} FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} = ?) AND (${UserProfileTable.COL_NAME} LIKE 'Node %' OR ${UserProfileTable.COL_NAME} = '')", arrayOf(primeName, primeId))
-            db.execSQL("UPDATE ${GroupMemberTable.TABLE_NAME} SET ${GroupMemberTable.COL_ROLE} = 'Child' WHERE ${GroupMemberTable.COL_AGENT_ID} = ? AND (${GroupMemberTable.COL_ROLE} = 'Active Tracker' OR ${GroupMemberTable.COL_ROLE} = 'MEMBER')", arrayOf(primeId))
+            val myDevId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+            val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, myDevId, actGrp)
 
-            // C. Dynamic Fleet Roster Normalization via RegistryManager SSOT Variables
-            val fleetMapRaw = com.jdroidx.jfindme.utils.RegistryManager.getString(context, com.jdroidx.jfindme.utils.RegistryManager.KEY_FLEET_HARDWARE_MAP, com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_FLEET_HARDWARE_MAP)
-            for (entry in fleetMapRaw.split(",")) {
-                val parts = entry.trim().split(":")
-                if (parts.size == 2) {
-                    val devNickname = parts[0].trim()
-                    val devAgentId = parts[1].trim()
-                    if (devAgentId.isNotBlank() && devAgentId != hostId && devAgentId != primeId) {
-                        db.execSQL("UPDATE ${UserIdentityTable.TABLE_NAME} SET ${UserIdentityTable.COL_FULL_NAME} = ?, ${UserIdentityTable.COL_ID_FULL_NAME} = ?, ${UserIdentityTable.COL_OWNER_NAME} = ? WHERE ${UserIdentityTable.COL_UID_1} = ? AND (${UserIdentityTable.COL_FULL_NAME} LIKE 'Node %' OR ${UserIdentityTable.COL_FULL_NAME} = '' OR ${UserIdentityTable.COL_FULL_NAME} LIKE '%Spouse%')", arrayOf(devNickname, devNickname, hostName, devAgentId))
-                        db.execSQL("UPDATE ${UserProfileTable.TABLE_NAME} SET ${UserProfileTable.COL_NAME} = ? WHERE ${UserProfileTable.COL_IDENTITY_ID} IN (SELECT ${UserIdentityTable.COL_ID} FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} = ?) AND (${UserProfileTable.COL_NAME} LIKE 'Node %' OR ${UserProfileTable.COL_NAME} = '')", arrayOf(devNickname, devAgentId))
+            if (isHost) {
+                // 🛡️ 2. Dynamic SSOT Fleet Roster Normalization (Circle Host ONLY):
+                val fleetMapping = com.jdroidx.jfindme.utils.RegistryManager.getFleetHardwareMapping(context)
+                val dynamicFleetIds = fleetMapping.values.map { com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(it) }
+                    .filter { it.isNotBlank() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, it) }
+                    .toMutableSet()
+                if (hostId.isNotBlank()) dynamicFleetIds.add(com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(hostId))
+                if (!primeId.isNullOrBlank()) dynamicFleetIds.add(com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(primeId))
+
+                for (fId in dynamicFleetIds) {
+                    val fName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(context, fId, null, false)
+                    val fRole = if (fId.equals(hostId, ignoreCase = true)) {
+                        "ADMIN"
+                    } else {
+                        com.jdroidx.jfindme.utils.RegistryManager.resolveConfiguredRelativeRole(context, hostId, fId)
+                            ?: com.jdroidx.jfindme.utils.RegistryManager.getRoleFamily(context, fId).takeIf { it.isNotBlank() }
+                            ?: "Member"
+                    }
+
+                    db.execSQL("""
+                        INSERT OR IGNORE INTO ${UserIdentityTable.TABLE_NAME}
+                        (${UserIdentityTable.COL_UID_1}, ${UserIdentityTable.COL_FULL_NAME}, ${UserIdentityTable.COL_ID_FULL_NAME}, ${UserIdentityTable.COL_OWNER_NAME}, ${UserIdentityTable.COL_STATUS}, ${UserIdentityTable.COL_IS_CURRENT_SESSION}, ${UserIdentityTable.COL_TRACKING_STATUS})
+                        VALUES (?, ?, ?, ?, 'Active', 0, 'ACTIVE')
+                    """, arrayOf(fId, fName, fName, hostName))
+                    db.execSQL("""
+                        UPDATE ${UserIdentityTable.TABLE_NAME}
+                        SET ${UserIdentityTable.COL_FULL_NAME} = ?, ${UserIdentityTable.COL_ID_FULL_NAME} = ?, ${UserIdentityTable.COL_STATUS} = 'Active', ${UserIdentityTable.COL_TRACKING_STATUS} = 'ACTIVE'
+                        WHERE ${UserIdentityTable.COL_UID_1} = ?
+                    """, arrayOf(fName, fName, fId))
+
+                    if (actGrp.isNotBlank()) {
+                        db.execSQL("""
+                            INSERT OR IGNORE INTO ${GroupMemberTable.TABLE_NAME}
+                            (${GroupMemberTable.COL_GROUP_ID}, ${GroupMemberTable.COL_IDENTITY_ID}, ${GroupMemberTable.COL_AGENT_ID}, ${GroupMemberTable.COL_ROLE}, ${GroupMemberTable.COL_STATUS})
+                            SELECT ?, ${UserIdentityTable.COL_ID}, ?, ?, 'ACTIVE' FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} = ?
+                        """, arrayOf(actGrp, fId, fRole, fId))
+                        db.execSQL("""
+                            UPDATE ${GroupMemberTable.TABLE_NAME}
+                            SET ${GroupMemberTable.COL_ROLE} = ?, ${GroupMemberTable.COL_STATUS} = 'ACTIVE'
+                            WHERE ${GroupMemberTable.COL_GROUP_ID} = ? AND ${GroupMemberTable.COL_AGENT_ID} = ?
+                        """, arrayOf(fRole, actGrp, fId))
                     }
                 }
+
+                // ☁️ 3. Cloud Self-Healing: Revive tombstones on Firebase dynamically if local device is Host
+                try {
+                    if (actGrp.isNotBlank()) {
+                        for (fId in dynamicFleetIds) {
+                            val fName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(context, fId, null, false)
+                            val fRole = if (fId.equals(hostId, ignoreCase = true)) "ADMIN" else (com.jdroidx.jfindme.utils.RegistryManager.resolveConfiguredRelativeRole(context, hostId, fId) ?: "Member")
+                            val memberMap = mapOf(
+                                "role" to fRole,
+                                "role_family" to fRole,
+                                "name" to fName,
+                                "display_name" to fName,
+                                "status" to "Active"
+                            )
+                            RemoteSyncCoordinator.updateRosterMembership(actGrp, fId, memberMap, null)
+                        }
+                        for (decomPattern in decomPatterns) {
+                            if (decomPattern.isNotBlank()) {
+                                RemoteSyncCoordinator.updateRosterMembership(actGrp, decomPattern, emptyMap(), decomPattern)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            } else {
+                // 🛡️ Peer Node Isolation: On a non-host device (e.g. Note 5 Pro),
+                // 1. Ensure self device exists
+                val myName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(context, myDevId, null, false)
+                db.execSQL("""
+                    INSERT OR IGNORE INTO ${UserIdentityTable.TABLE_NAME}
+                    (${UserIdentityTable.COL_UID_1}, ${UserIdentityTable.COL_FULL_NAME}, ${UserIdentityTable.COL_ID_FULL_NAME}, ${UserIdentityTable.COL_OWNER_NAME}, ${UserIdentityTable.COL_STATUS}, ${UserIdentityTable.COL_IS_CURRENT_SESSION}, ${UserIdentityTable.COL_TRACKING_STATUS})
+                    VALUES (?, ?, ?, ?, 'Active', 1, 'ACTIVE')
+                """, arrayOf(myDevId, myName, myName, myName))
+
+                // 2. Ensure Circle Host exists as Friend if paired or connected
+                if (hostId.isNotBlank() && hostId != myDevId) {
+                    val hName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(context, hostId, null, false)
+                    val relRole = com.jdroidx.jfindme.utils.RegistryManager.resolveConfiguredRelativeRole(context, myDevId, hostId) ?: "Friend"
+                    db.execSQL("""
+                        INSERT OR IGNORE INTO ${UserIdentityTable.TABLE_NAME}
+                        (${UserIdentityTable.COL_UID_1}, ${UserIdentityTable.COL_FULL_NAME}, ${UserIdentityTable.COL_ID_FULL_NAME}, ${UserIdentityTable.COL_OWNER_NAME}, ${UserIdentityTable.COL_STATUS}, ${UserIdentityTable.COL_IS_CURRENT_SESSION}, ${UserIdentityTable.COL_TRACKING_STATUS})
+                        VALUES (?, ?, ?, ?, 'Active', 0, 'ACTIVE')
+                    """, arrayOf(hostId, hName, hName, hName))
+                    if (actGrp.isNotBlank()) {
+                        db.execSQL("""
+                            INSERT OR IGNORE INTO ${GroupMemberTable.TABLE_NAME}
+                            (${GroupMemberTable.COL_GROUP_ID}, ${GroupMemberTable.COL_IDENTITY_ID}, ${GroupMemberTable.COL_AGENT_ID}, ${GroupMemberTable.COL_ROLE}, ${GroupMemberTable.COL_STATUS})
+                            SELECT ?, ${UserIdentityTable.COL_ID}, ?, ?, 'ACTIVE' FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} = ?
+                        """, arrayOf(actGrp, hostId, relRole, hostId))
+                        db.execSQL("""
+                            UPDATE ${GroupMemberTable.TABLE_NAME}
+                            SET ${GroupMemberTable.COL_ROLE} = ?, ${GroupMemberTable.COL_STATUS} = 'ACTIVE'
+                            WHERE ${GroupMemberTable.COL_GROUP_ID} = ? AND ${GroupMemberTable.COL_AGENT_ID} = ?
+                        """, arrayOf(relRole, actGrp, hostId))
+                    }
+                }
+
+                // 3. Purge all unlinked, unshared third-party family members from peer's tables!
+                db.execSQL("""
+                    DELETE FROM ${GroupMemberTable.TABLE_NAME}
+                    WHERE ${GroupMemberTable.COL_AGENT_ID} != ? 
+                      AND ${GroupMemberTable.COL_AGENT_ID} != ?
+                      AND ${GroupMemberTable.COL_AGENT_ID} NOT IN (
+                          SELECT ${DevicePairingTable.COL_DEVICE_A_ID} FROM ${DevicePairingTable.TABLE_NAME} WHERE (${DevicePairingTable.COL_DEVICE_B_ID} = ? OR ${DevicePairingTable.COL_DEVICE_B_ID} = ?) AND (${DevicePairingTable.COL_PAIR_STATUS} = 'PAIRED' OR ${DevicePairingTable.COL_PAIR_STATUS} = 'REQUESTED')
+                          UNION
+                          SELECT ${DevicePairingTable.COL_DEVICE_B_ID} FROM ${DevicePairingTable.TABLE_NAME} WHERE (${DevicePairingTable.COL_DEVICE_A_ID} = ? OR ${DevicePairingTable.COL_DEVICE_A_ID} = ?) AND (${DevicePairingTable.COL_PAIR_STATUS} = 'PAIRED' OR ${DevicePairingTable.COL_PAIR_STATUS} = 'REQUESTED')
+                      )
+                """, arrayOf(myDevId, hostId, myDevId, "HW_$myDevId", myDevId, "HW_$myDevId"))
+
+                db.execSQL("""
+                    DELETE FROM ${UserIdentityTable.TABLE_NAME}
+                    WHERE ${UserIdentityTable.COL_UID_1} != ? 
+                      AND ${UserIdentityTable.COL_UID_1} != ?
+                      AND ${UserIdentityTable.COL_UID_1} NOT IN (
+                          SELECT ${DevicePairingTable.COL_DEVICE_A_ID} FROM ${DevicePairingTable.TABLE_NAME} WHERE (${DevicePairingTable.COL_DEVICE_B_ID} = ? OR ${DevicePairingTable.COL_DEVICE_B_ID} = ?) AND (${DevicePairingTable.COL_PAIR_STATUS} = 'PAIRED' OR ${DevicePairingTable.COL_PAIR_STATUS} = 'REQUESTED')
+                          UNION
+                          SELECT ${DevicePairingTable.COL_DEVICE_B_ID} FROM ${DevicePairingTable.TABLE_NAME} WHERE (${DevicePairingTable.COL_DEVICE_A_ID} = ? OR ${DevicePairingTable.COL_DEVICE_A_ID} = ?) AND (${DevicePairingTable.COL_PAIR_STATUS} = 'PAIRED' OR ${DevicePairingTable.COL_PAIR_STATUS} = 'REQUESTED')
+                      )
+                """, arrayOf(myDevId, hostId, myDevId, "HW_$myDevId", myDevId, "HW_$myDevId"))
             }
         } catch (_: Exception) {}
     }
@@ -650,16 +779,69 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
 
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
+        // [Variables] db: SQLiteDatabase | [Constants] None | [Dependencies] maintenanceExecutor, isMaintenanceScheduled | [Integration Points] High-Speed Non-Blocking Cold Boot
+        // 🚀 Non-blocking cold boot: Offload heavy schema auditing, deduplication, index creation, and normalization to background maintenance thread
+        if (!isMaintenanceScheduled.getAndSet(true)) {
+            maintenanceExecutor.execute {
+                try {
+                    performAsyncDatabaseMaintenance(db)
+                } catch (e: Exception) {
+                    SystemLogger.e("DatabaseHelper", "Async DB maintenance error: ${e.message}")
+                }
+            }
+        }
+    }
+
+    /**
+     * Heavy self-healing, schema verification, table defragmentation, and identity normalization
+     * executed exclusively on a low-priority background worker thread to ensure zero UI frame drops or ANRs on cold boot.
+     */
+    private fun performAsyncDatabaseMaintenance(db: SQLiteDatabase) {
         // [Variables] db: SQLiteDatabase, decommissioned: Set<String> | [Constants] DevicePairingTable, UserIdentityTable, GroupMemberTable | [Dependencies] SQLiteDatabase, RegistryManager | [Integration Points] Dynamic Self-Healing Decommissioned Fleet Purge
         // 🚀 Self-Healing: Purge decommissioned nodes and corrupted 'HW_HW_' pairings/identities dynamically
         try {
             seedDefaultDynamicConfigs(db)
+            // 🛡️ Permanent Ghost Purge: Ensure live active fleet nodes are preserved & only true ghosts are quarantined
+            val fleetMap = com.jdroidx.jfindme.utils.RegistryManager.getFleetHardwareMapping(context)
+            for (activeId in fleetMap.values) {
+                if (activeId.isNotBlank()) {
+                    com.jdroidx.jfindme.utils.RegistryManager.undecommissionDevice(context, activeId)
+                }
+            }
             val decommissioned = com.jdroidx.jfindme.utils.RegistryManager.getDecommissionedAgentIds(context)
             for (orphanId in decommissioned) {
                 db.execSQL("DELETE FROM ${DevicePairingTable.TABLE_NAME} WHERE ${DevicePairingTable.COL_DEVICE_A_ID} = ? OR ${DevicePairingTable.COL_DEVICE_B_ID} = ?", arrayOf(orphanId, orphanId))
-                db.execSQL("DELETE FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} = ?", arrayOf(orphanId))
+                db.execSQL("DELETE FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} = ? OR ${UserIdentityTable.COL_UID_2} = ? OR ${UserIdentityTable.COL_CONNECTED_ID} = ?", arrayOf(orphanId, orphanId, orphanId))
                 db.execSQL("DELETE FROM ${GroupMemberTable.TABLE_NAME} WHERE ${GroupMemberTable.COL_AGENT_ID} = ?", arrayOf(orphanId))
+                db.execSQL("DELETE FROM ${DeviceVitalsTable.TABLE_NAME} WHERE ${DeviceVitalsTable.COL_HARDWARE_ID} = ? OR ${DeviceVitalsTable.COL_HARDWARE_ID} = ?", arrayOf(orphanId, "HW_$orphanId"))
             }
+
+            // 🧹 Scrub SharedPreferences of any decommissioned ghost IDs
+            try {
+                val prefs = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
+                val primeTarget = prefs.getString("pref_prime_target_device_id", "") ?: ""
+                if (primeTarget.isNotBlank() && decommissioned.contains(primeTarget.uppercase())) {
+                    prefs.edit().putString("pref_prime_target_device_id", "").apply()
+                }
+                val linkedCsv = prefs.getString("linked_devices_csv", "") ?: ""
+                if (linkedCsv.isNotBlank()) {
+                    val cleaned = linkedCsv.split(",")
+                        .map { it.trim().uppercase() }
+                        .filter { it.isNotBlank() && !decommissioned.contains(it) }
+                        .joinToString(",")
+                        .let { if (it.isNotBlank()) "$it," else "" }
+                    prefs.edit().putString("linked_devices_csv", cleaned).apply()
+                }
+                val friendCsv = prefs.getString("friend_matrix_csv", "") ?: ""
+                if (friendCsv.isNotBlank()) {
+                    val cleaned = friendCsv.split(",")
+                        .map { it.trim().uppercase() }
+                        .filter { it.isNotBlank() && !decommissioned.contains(it) }
+                        .joinToString(",")
+                        .let { if (it.isNotBlank()) "$it," else "" }
+                    prefs.edit().putString("friend_matrix_csv", cleaned).apply()
+                }
+            } catch (_: Exception) {}
             // 🧹 Enterprise SysLog Capping: Prevent unbounded table bloat and memory leaks
             try {
                 db.execSQL("DELETE FROM sys_log WHERE id NOT IN (SELECT id FROM sys_log ORDER BY id DESC LIMIT 5000)")
@@ -668,14 +850,14 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             db.execSQL("DELETE FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} LIKE 'HW_%'")
             db.execSQL("DELETE FROM ${GroupMemberTable.TABLE_NAME} WHERE ${GroupMemberTable.COL_AGENT_ID} LIKE 'HW_%'")
             db.execSQL("DELETE FROM ${GroupMemberTable.TABLE_NAME} WHERE ${GroupMemberTable.COL_IDENTITY_ID} NOT IN (SELECT ${UserIdentityTable.COL_ID} FROM ${UserIdentityTable.TABLE_NAME})")
-            // 🛡️ Self-Healing Phantom Node Purge: Clean any artificial UNKNOWN_ or UNKNOWN0 ghost entries
+            // 🛡️ Self-Healing Phantom Node Purge: Clean any artificial UNKNOWN_, UNKNOWN0, and B1108B1A ghost entries
             try {
-                db.execSQL("DELETE FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} LIKE 'UNKNOWN%' OR ${UserIdentityTable.COL_FULL_NAME} LIKE '%UNKNOWN%'")
-                db.execSQL("DELETE FROM ${DeviceTable.TABLE_NAME} WHERE ${DeviceTable.COL_DEVICE_ID} LIKE 'UNKNOWN%' OR ${DeviceTable.COL_HARDWARE_ID} LIKE 'UNKNOWN%'")
-                db.execSQL("DELETE FROM ${DevicePairingTable.TABLE_NAME} WHERE ${DevicePairingTable.COL_DEVICE_A_ID} LIKE 'UNKNOWN%' OR ${DevicePairingTable.COL_DEVICE_B_ID} LIKE 'UNKNOWN%'")
-                db.execSQL("DELETE FROM ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.TABLE_NAME} WHERE ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_TARGET_DEVICE_ID} LIKE 'UNKNOWN%' OR ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_MASTER_DEVICE_ID} LIKE 'UNKNOWN%'")
-                db.execSQL("DELETE FROM ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTransactionTable.TABLE_NAME} WHERE ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTransactionTable.COL_RECIPIENT_DEVICE_ID} LIKE 'UNKNOWN%' OR ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTransactionTable.COL_ACTOR_DEVICE_ID} LIKE 'UNKNOWN%'")
-                db.execSQL("DELETE FROM ${GroupMemberTable.TABLE_NAME} WHERE ${GroupMemberTable.COL_AGENT_ID} LIKE 'UNKNOWN%'")
+                db.execSQL("DELETE FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} = 'B1108B1A' OR ${UserIdentityTable.COL_UID_1} LIKE 'UNKNOWN%' OR ${UserIdentityTable.COL_FULL_NAME} LIKE '%UNKNOWN%'")
+                db.execSQL("DELETE FROM ${DeviceTable.TABLE_NAME} WHERE ${DeviceTable.COL_DEVICE_ID} = 'B1108B1A' OR ${DeviceTable.COL_DEVICE_ID} LIKE 'UNKNOWN%' OR ${DeviceTable.COL_HARDWARE_ID} LIKE 'UNKNOWN%'")
+                db.execSQL("DELETE FROM ${DevicePairingTable.TABLE_NAME} WHERE ${DevicePairingTable.COL_DEVICE_A_ID} = 'B1108B1A' OR ${DevicePairingTable.COL_DEVICE_B_ID} = 'B1108B1A' OR ${DevicePairingTable.COL_DEVICE_A_ID} LIKE 'UNKNOWN%' OR ${DevicePairingTable.COL_DEVICE_B_ID} LIKE 'UNKNOWN%'")
+                db.execSQL("DELETE FROM ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.TABLE_NAME} WHERE ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_TARGET_DEVICE_ID} = 'B1108B1A' OR ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_TARGET_DEVICE_ID} LIKE 'UNKNOWN%' OR ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_MASTER_DEVICE_ID} = 'B1108B1A' OR ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_MASTER_DEVICE_ID} LIKE 'UNKNOWN%'")
+                db.execSQL("DELETE FROM ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTransactionTable.TABLE_NAME} WHERE ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTransactionTable.COL_RECIPIENT_DEVICE_ID} = 'B1108B1A' OR ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTransactionTable.COL_RECIPIENT_DEVICE_ID} LIKE 'UNKNOWN%' OR ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTransactionTable.COL_ACTOR_DEVICE_ID} = 'B1108B1A' OR ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTransactionTable.COL_ACTOR_DEVICE_ID} LIKE 'UNKNOWN%'")
+                db.execSQL("DELETE FROM ${GroupMemberTable.TABLE_NAME} WHERE ${GroupMemberTable.COL_AGENT_ID} = 'B1108B1A' OR ${GroupMemberTable.COL_AGENT_ID} LIKE 'UNKNOWN%'")
             } catch (_: Exception) {}
             db.execSQL(com.jdroidx.jfindme.data.local.tables.ButterflyPointTelemetryTable.CREATE_TABLE)
             db.execSQL(com.jdroidx.jfindme.data.local.tables.ButterflyPointTelemetryTable.CREATE_INDEX_POINT_DEVICE)
@@ -1352,32 +1534,73 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
 
     /**
      * 🛡️ STRICT HANDSHAKE VERIFICATION: Checks whether a target device has an approved,
-     * authenticated handshake in local SQLite tables (UserIdentity, DevicePairing, or Roster).
+     * authenticated handshake in local SQLite tables (UserIdentity, DevicePairing, or DeviceSharing).
      */
     fun isDevicePaired(targetId: String?): Boolean {
         if (targetId.isNullOrBlank()) return false
+        val selfAgent = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+        return isDevicePairedWith(selfAgent, targetId)
+    }
+
+    /**
+     * 🛡️ Relational Pairwise Handshake Verification: Checks whether focal device and target device
+     * are mutually paired in DevicePairingTable, active in DeviceSharingTable, or connected via Host group.
+     */
+    fun isDevicePairedWith(focalId: String?, targetId: String?): Boolean {
+        if (targetId.isNullOrBlank()) return false
+        val cleanTarget = IdSanitizer.sanitizeAgentId(targetId)
+        val cleanFocal = if (!focalId.isNullOrBlank()) IdSanitizer.sanitizeAgentId(focalId) else com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+        if (cleanTarget.isBlank() || cleanFocal.isBlank()) return false
+        if (cleanTarget == cleanFocal) return true
+
         try {
             val db = readableDatabase
-            // Check UserIdentityTable by uid_1, uid_2, or connected_id
-            val sql = """
-                SELECT 1 FROM ${UserIdentityTable.TABLE_NAME}
-                WHERE ${UserIdentityTable.COL_UID_1} = ? 
-                   OR ${UserIdentityTable.COL_UID_2} = ? 
-                   OR ${UserIdentityTable.COL_QR_REF} = ?
-                UNION
+            // 1. Direct Pairing in DevicePairingTable
+            val pairSql = """
                 SELECT 1 FROM ${DevicePairingTable.TABLE_NAME}
-                WHERE ${DevicePairingTable.COL_DEVICE_A_ID} = ?
-                   OR ${DevicePairingTable.COL_DEVICE_B_ID} = ?
+                WHERE ((${DevicePairingTable.COL_DEVICE_A_ID} = ? AND ${DevicePairingTable.COL_DEVICE_B_ID} = ?)
+                   OR (${DevicePairingTable.COL_DEVICE_A_ID} = ? AND ${DevicePairingTable.COL_DEVICE_B_ID} = ?))
+                  AND (${DevicePairingTable.COL_PAIR_STATUS} = 'PAIRED' OR ${DevicePairingTable.COL_PAIR_STATUS} = 'ACTIVE')
                 LIMIT 1
             """.trimIndent()
-            val cursor = db.rawQuery(sql, arrayOf(targetId, targetId, targetId, targetId, targetId))
-            cursor.use {
-                return it.moveToFirst()
+            db.rawQuery(pairSql, arrayOf(cleanFocal, cleanTarget, cleanTarget, cleanFocal)).use {
+                if (it.moveToFirst()) return true
+            }
+
+            // 2. Active Grant in DeviceSharingTable
+            val shareSql = """
+                SELECT 1 FROM ${DeviceSharingTable.TABLE_NAME}
+                WHERE ((${DeviceSharingTable.COL_SUBMASTER_DEVICE_ID} = ? AND ${DeviceSharingTable.COL_TARGET_DEVICE_ID} = ?)
+                   OR (${DeviceSharingTable.COL_SUBMASTER_DEVICE_ID} = ? AND ${DeviceSharingTable.COL_TARGET_DEVICE_ID} = ?))
+                  AND (${DeviceSharingTable.COL_IS_ACTIVE} = 1 OR ${DeviceSharingTable.COL_CURRENT_STATUS} = 'ACTIVE' OR ${DeviceSharingTable.COL_CURRENT_STATUS} = 'ACCEPTED' OR ${DeviceSharingTable.COL_CURRENT_STATUS} = 'STAGE_ACTIVE')
+                LIMIT 1
+            """.trimIndent()
+            db.rawQuery(shareSql, arrayOf(cleanFocal, cleanTarget, cleanTarget, cleanFocal)).use {
+                if (it.moveToFirst()) return true
+            }
+
+            // 3. Circle Host Context: If cleanFocal is Host, check if cleanTarget is member of active group
+            val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, cleanFocal)
+            if (isHost) {
+                val activeGrp = com.jdroidx.jfindme.utils.RegistryManager.getActiveGroup(context)
+                if (activeGrp.isNotBlank() && activeGrp != "DEFAULT_GROUP" && activeGrp != "UNIVERSAL_FLEET") {
+                    val groupMemberSql = """
+                        SELECT 1 FROM ${GroupMemberTable.TABLE_NAME} m
+                        LEFT JOIN ${UserIdentityTable.TABLE_NAME} i ON m.${GroupMemberTable.COL_IDENTITY_ID} = i.${UserIdentityTable.COL_ID}
+                        WHERE m.${GroupMemberTable.COL_GROUP_ID} = ?
+                          AND (m.${GroupMemberTable.COL_AGENT_ID} = ? OR i.${UserIdentityTable.COL_UID_1} = ?)
+                          AND (m.${GroupMemberTable.COL_STATUS} IS NULL OR (m.${GroupMemberTable.COL_STATUS} != 'DELETED' AND m.${GroupMemberTable.COL_STATUS} != 'UNLINKED'))
+                        LIMIT 1
+                    """.trimIndent()
+                    db.rawQuery(groupMemberSql, arrayOf(activeGrp, cleanTarget, cleanTarget)).use {
+                        if (it.moveToFirst()) return true
+                    }
+                }
             }
         } catch (e: Exception) {
-            SystemLogger.e("DatabaseHelper", "Error verifying handshake pairing for $targetId", e)
-            return false
+            SystemLogger.e("DatabaseHelper", "Error in isDevicePairedWith($cleanFocal, $cleanTarget)", e)
         }
+        return false
     }
 
     /**
@@ -1553,7 +1776,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
     @JvmOverloads fun markRosterNodeDeleted(uid1: String, groupId: String? = null): Boolean {
         return try {
             val db = writableDatabase
-            val now = com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp()
+            val now = ForensicTimeUtils.getForensicTimestamp()
             val cleanUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid1)
             val iId = resolveInternalId(cleanUid).takeIf { it != -1L } ?: resolveInternalId(uid1)
 
@@ -1625,10 +1848,65 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
 
             val authUid = resolveAuthUidLocally(uid1) ?: resolveAuthUidLocally(cleanUid)
             if (!authUid.isNullOrBlank()) {
-                com.jdroidx.jfindme.data.remote.FirebaseComm.purgeStaleLookupIndex(authUid, cleanUid)
+                RemoteSyncCoordinator.purgeStaleLookupIndex(authUid, cleanUid)
             }
             true
         } catch (e: Exception) {
+            false
+        }
+    }
+
+    // [Variables] db, now, cleanUid, iId, cvUser, cvPair, prefs, currentCsv, updatedCsv | [Constants] UserIdentityTable, DevicePairingTable, GroupMemberTable | [Dependencies] DeviceIdentityHelper, RegistryManager, FirebaseComm | [Integration Points] PairingRepository, DeviceSharingTable, NetworkGatewayActivity
+    // 🛡️ OOPS MVC Roster Node Revival: Reverses soft deletion & unlinked tombstones on explicit re-pairing or re-sharing
+    @JvmOverloads fun reviveRosterNode(uid1: String, activeGroup: String? = null): Boolean {
+        return try {
+            val db = writableDatabase
+            val now = ForensicTimeUtils.getForensicTimestamp()
+            val cleanUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid1)
+            val iId = resolveInternalId(cleanUid).takeIf { it != -1L } ?: resolveInternalId(uid1)
+
+            // 1. Clear decommissioned status from RegistryManager
+            com.jdroidx.jfindme.utils.RegistryManager.undecommissionDevice(context, cleanUid)
+            com.jdroidx.jfindme.utils.RegistryManager.undecommissionDevice(context, uid1)
+
+            // 2. Revive UserIdentityTable status to ACTIVE
+            val cvUser = ContentValues().apply {
+                put(UserIdentityTable.COL_STATUS, "ACTIVE")
+                put(UserIdentityTable.COL_UPDATED_AT, now)
+            }
+            if (iId != -1L) {
+                db.update(UserIdentityTable.TABLE_NAME, cvUser, "${UserIdentityTable.COL_ID} = ? OR ${UserIdentityTable.COL_UID_1} = ? OR ${UserIdentityTable.COL_UID_1} = ? OR ${UserIdentityTable.COL_UID_2} = ? OR ${UserIdentityTable.COL_AUTH_UID} = ? OR ${UserIdentityTable.COL_CONNECTED_ID} = ?", arrayOf(iId.toString(), uid1, cleanUid, cleanUid, cleanUid, cleanUid))
+            } else {
+                db.update(UserIdentityTable.TABLE_NAME, cvUser, "${UserIdentityTable.COL_UID_1} = ? OR ${UserIdentityTable.COL_UID_1} = ? OR ${UserIdentityTable.COL_UID_2} = ? OR ${UserIdentityTable.COL_AUTH_UID} = ? OR ${UserIdentityTable.COL_CONNECTED_ID} = ?", arrayOf(uid1, cleanUid, cleanUid, cleanUid, cleanUid))
+            }
+
+            // 3. Revive DevicePairingTable pair_status to PAIRED
+            val cvPair = ContentValues().apply {
+                put(DevicePairingTable.COL_PAIR_STATUS, "PAIRED")
+                put(DevicePairingTable.COL_UPDATED_AT, now)
+            }
+            db.update(DevicePairingTable.TABLE_NAME, cvPair, "(${DevicePairingTable.COL_DEVICE_A_ID} = ? OR ${DevicePairingTable.COL_DEVICE_B_ID} = ? OR ${DevicePairingTable.COL_DEVICE_A_ID} = ? OR ${DevicePairingTable.COL_DEVICE_B_ID} = ?) AND ${DevicePairingTable.COL_PAIR_STATUS} = 'UNLINKED'", arrayOf(uid1, uid1, cleanUid, cleanUid))
+
+            // 4. Ensure linked_devices_csv includes this device
+            try {
+                val prefs = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
+                val currentCsv = prefs.getString("linked_devices_csv", "") ?: ""
+                val set = currentCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }.toMutableSet()
+                set.add(cleanUid)
+                prefs.edit().putString("linked_devices_csv", set.joinToString(",") + ",").apply()
+            } catch (_: Exception) {}
+
+            // 5. Remove any Firebase tombstone if group available
+            try {
+                val grp = if (!activeGroup.isNullOrBlank()) activeGroup else com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context)
+                if (grp.isNotBlank()) {
+                    RemoteSyncCoordinator.removeGroupTombstone(grp, cleanUid)
+                }
+            } catch (_: Exception) {}
+
+            true
+        } catch (e: Exception) {
+            com.jdroidx.jfindme.utils.SystemLogger.e("DatabaseHelper", "reviveRosterNode failed: ${e.message}")
             false
         }
     }
@@ -1643,20 +1921,12 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             if (cleanNorm.isNotBlank() && (cleanNorm == selfId || cleanNorm == "SELF_USER" || cleanNorm == "YOU")) {
                 return false // Self host device is NEVER deleted!
             }
-            if (com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanUid) ||
-                com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, uid1)) {
-                return true
+            val circleHost = com.jdroidx.jfindme.utils.RegistryManager.getCircleHostDeviceId(context).uppercase().removePrefix("HW_")
+            if (cleanNorm.isNotBlank() && cleanNorm == circleHost) {
+                return false // Circle Host is NEVER deleted!
             }
 
             val db = readableDatabase
-            val cursorGlobal = db.query(
-                UserIdentityTable.TABLE_NAME,
-                arrayOf(UserIdentityTable.COL_STATUS),
-                "(${UserIdentityTable.COL_UID_1} = ? OR ${UserIdentityTable.COL_UID_1} = ? OR ${UserIdentityTable.COL_UID_2} = ? OR ${UserIdentityTable.COL_AUTH_UID} = ? OR ${UserIdentityTable.COL_CONNECTED_ID} = ?) AND (${UserIdentityTable.COL_STATUS} = 'DELETED' OR ${UserIdentityTable.COL_STATUS} = 'UNLINKED')",
-                arrayOf(uid1, cleanUid, cleanUid, cleanUid, cleanUid), null, null, null
-            )
-            val isGloballyDeleted = cursorGlobal.use { it.moveToFirst() }
-            if (isGloballyDeleted) return true
 
             // 🛡️ OOPS MVC Integrity: If an active PAIRED record exists for this device, it is explicitly NOT deleted
             val cursorActive = db.query(
@@ -1668,6 +1938,20 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             val hasActivePair = cursorActive.use { it.moveToFirst() }
             if (hasActivePair) return false
 
+            if (com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanUid) ||
+                com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, uid1)) {
+                return true
+            }
+
+            val cursorGlobal = db.query(
+                UserIdentityTable.TABLE_NAME,
+                arrayOf(UserIdentityTable.COL_STATUS),
+                "(${UserIdentityTable.COL_UID_1} = ? OR ${UserIdentityTable.COL_UID_1} = ? OR ${UserIdentityTable.COL_UID_2} = ? OR ${UserIdentityTable.COL_AUTH_UID} = ? OR ${UserIdentityTable.COL_CONNECTED_ID} = ?) AND (${UserIdentityTable.COL_STATUS} = 'DELETED' OR ${UserIdentityTable.COL_STATUS} = 'UNLINKED')",
+                arrayOf(uid1, cleanUid, cleanUid, cleanUid, cleanUid), null, null, null
+            )
+            val isGloballyDeleted = cursorGlobal.use { it.moveToFirst() }
+            if (isGloballyDeleted) return true
+
             val cursorPair = db.query(
                 DevicePairingTable.TABLE_NAME,
                 arrayOf(DevicePairingTable.COL_PAIR_STATUS),
@@ -1678,6 +1962,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             if (isPairUnlinked) return true
 
             if (!groupId.isNullOrBlank()) {
+                if (cleanNorm == circleHost) {
+                    return false
+                }
                 val iId = resolveInternalId(uid1)
                 val existsInGroup = if (iId != -1L) {
                     val curGrp = db.query(
@@ -1696,7 +1983,17 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     )
                     curGrp.use { it.moveToFirst() }
                 }
-                if (!existsInGroup) return true
+                if (!existsInGroup) {
+                    // Check if device is active in user_identity
+                    val curActiveUser = db.query(
+                        UserIdentityTable.TABLE_NAME,
+                        arrayOf(UserIdentityTable.COL_STATUS),
+                        "(${UserIdentityTable.COL_UID_1} = ? OR ${UserIdentityTable.COL_UID_2} = ? OR ${UserIdentityTable.COL_CONNECTED_ID} = ?) AND ${UserIdentityTable.COL_STATUS} = 'Active'",
+                        arrayOf(cleanUid, cleanUid, cleanUid), null, null, null
+                    )
+                    val isActiveUser = curActiveUser.use { it.moveToFirst() }
+                    if (!isActiveUser) return true
+                }
             }
             false
         } catch (e: Exception) {
@@ -1726,7 +2023,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             val db = writableDatabase
             val cv = ContentValues().apply {
                 put(UserIdentityTable.COL_STATUS, "PENDING_UNLINK")
-                put(UserIdentityTable.COL_UPDATED_AT, com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp(System.currentTimeMillis()))
+                put(UserIdentityTable.COL_UPDATED_AT, ForensicTimeUtils.getForensicTimestamp(System.currentTimeMillis()))
             }
             val rows = db.update(
                 UserIdentityTable.TABLE_NAME,
@@ -1745,7 +2042,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             val db = writableDatabase
             val cv = ContentValues().apply {
                 put(UserIdentityTable.COL_STATUS, "Active")
-                put(UserIdentityTable.COL_UPDATED_AT, com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp(System.currentTimeMillis()))
+                put(UserIdentityTable.COL_UPDATED_AT, ForensicTimeUtils.getForensicTimestamp(System.currentTimeMillis()))
             }
             val rows = db.update(
                 UserIdentityTable.TABLE_NAME,
@@ -1759,9 +2056,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         }
     }
 
-    // [Variables] db, iId, cleanId, hwId, authUid, myAgentId, cmdPayload, curGroupId | [Constants] TABLE_NAME, COL_*, STAGE_REVOKED | [Dependencies] SQLiteDatabase, ContentValues, DeviceIdentityHelper, FirebaseComm, MasterDataSyncSentinel | [Integration Points] SecurityDialogManager, DeviceRepository, TrackingService
+    // [Variables] db, iId, cleanId, hwId, authUid, myAgentId, cmdPayload, curGroupId, pushToCloud | [Constants] TABLE_NAME, COL_*, STAGE_REVOKED | [Dependencies] SQLiteDatabase, ContentValues, DeviceIdentityHelper, FirebaseComm, MasterDataSyncSentinel | [Integration Points] SecurityDialogManager, DeviceRepository, TrackingService
     // 🛡️ Symmetrical Unlink Service: Handles both Standard Unlink (soft status change, circle removal, remote unpair) and Master Force Purge
-    @JvmOverloads fun deleteRosterNode(uid1: String, groupId: String? = null): Boolean {
+    @JvmOverloads fun deleteRosterNode(uid1: String, groupId: String? = null, pushToCloud: Boolean = true): Boolean {
         markRosterNodeDeleted(uid1, groupId)
         return try {
             val db = writableDatabase
@@ -1773,7 +2070,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             // 1. Update SQLite Device Pairing Table to UNLINKED
             val cvPair = android.content.ContentValues().apply {
                 put(DevicePairingTable.COL_PAIR_STATUS, "UNLINKED")
-                put(DevicePairingTable.COL_UPDATED_AT, FirebaseComm.getForensicTimestamp())
+                put(DevicePairingTable.COL_UPDATED_AT, ForensicTimeUtils.getForensicTimestamp())
             }
             db.update(
                 DevicePairingTable.TABLE_NAME,
@@ -1785,7 +2082,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             // 2. Mark User Identity as UNLINKED and remove orphaned record from active queries
             val cvUser = android.content.ContentValues().apply {
                 put(UserIdentityTable.COL_STATUS, "UNLINKED")
-                put(UserIdentityTable.COL_UPDATED_AT, FirebaseComm.getForensicTimestamp())
+                put(UserIdentityTable.COL_UPDATED_AT, ForensicTimeUtils.getForensicTimestamp())
             }
             if (iId != -1L) {
                 db.update(
@@ -1805,8 +2102,10 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             // Cascade wipe from active cache tables to eliminate ghost markers and cross-connection
             try {
                 for (targetId in listOf(uid1, cleanId).filter { it.isNotBlank() }) {
-                    db.delete("device_live_positions", "device_id = ?", arrayOf(targetId))
-                    db.delete("cached_locations", "agent_id = ? OR device_id = ?", arrayOf(targetId, targetId))
+                    if (iId != -1L) {
+                        db.delete(LocationEventTable.TABLE_NAME, "${LocationEventTable.COL_IDENTITY_ID} = ?", arrayOf(iId.toString()))
+                    }
+                    db.delete(DeviceVitalsTable.TABLE_NAME, "${DeviceVitalsTable.COL_HARDWARE_ID} = ? OR ${DeviceVitalsTable.COL_HARDWARE_ID} = ?", arrayOf(targetId, "HW_$targetId"))
                     db.delete(UserIdentityTable.TABLE_NAME, "${UserIdentityTable.COL_UID_1} = ? AND ${UserIdentityTable.COL_STATUS} = 'UNLINKED'", arrayOf(targetId))
                 }
             } catch (_: Exception) {}
@@ -1816,7 +2115,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 val cvShare = android.content.ContentValues().apply {
                     put(com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_CURRENT_STATUS, "REVOKED")
                     put(com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_IS_ACTIVE, 0)
-                    put(com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_UPDATED_AT, FirebaseComm.getForensicTimestamp())
+                    put(com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_UPDATED_AT, ForensicTimeUtils.getForensicTimestamp())
                 }
                 db.update(
                     com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.TABLE_NAME,
@@ -1847,8 +2146,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                         "target_agent" to cleanId,
                         "timestamp" to System.currentTimeMillis()
                     )
-                    FirebaseComm.getDeviceRef(cleanId).child("commands").setValue(cmdPayload)
-                    FirebaseComm.getDeviceRef(cleanId).child("device").child("remote_command").setValue(cmdPayload)
+                    RemoteSyncCoordinator.dispatchDeviceCommand(cleanId, cmdPayload)
                 } catch (e: Exception) {
                     SystemLogger.w("DatabaseHelper", "Remote unlink command delivery warning: ${e.message}")
                 }
@@ -1866,44 +2164,30 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 prefs.edit().putString("linked_devices_csv", updatedCsv).apply()
             } catch (_: Exception) {}
 
-            // 6. Remove peer from active circle relationships in Firebase
-            val curGroupId = groupId ?: context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE).getString("active_group", null)
-            if (!curGroupId.isNullOrBlank() && cleanId.isNotBlank()) {
-                try {
-                    FirebaseComm.relationshipsRef.child(curGroupId).child("devices").child(cleanId).removeValue()
-                    FirebaseComm.relationshipsRef.child(curGroupId).child("devices").child(uid1).removeValue()
-                    FirebaseComm.relationshipsRef.child(curGroupId).child("members").child(cleanId).removeValue()
-                    FirebaseComm.relationshipsRef.child(curGroupId).child("members").child(uid1).removeValue()
-                    FirebaseComm.relationshipsRef.child(curGroupId).child("citizen_dossiers").child(cleanId).removeValue()
-                    FirebaseComm.relationshipsRef.child(curGroupId).child("direct_pairs").child(cleanId).removeValue()
-                    FirebaseComm.relationshipsRef.child(curGroupId).child("devices").child(myAgentId).child("paired_with").child(cleanId).removeValue()
-                    FirebaseComm.relationshipsRef.child(curGroupId).child("devices").child(cleanId).child("paired_with").child(myAgentId).removeValue()
-                    com.google.firebase.database.FirebaseDatabase.getInstance().getReference("users").child(cleanId).child("joined_circles").child(curGroupId).removeValue()
-                    FirebaseComm.relationshipsRef.child(curGroupId).child("signals").child("refresh_roster").setValue(System.currentTimeMillis())
-                } catch (_: Exception) {}
+            // 6. Decoupled OOPS MVC Remote Broadcast via RemoteSyncCoordinator
+            if (pushToCloud) {
+                val curGroupId = groupId ?: context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE).getString("active_group", null)
+                val isHost = if (!curGroupId.isNullOrBlank()) com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, myAgentId, curGroupId) else false
+                RemoteSyncCoordinator.broadcastDeviceDecommission(context, cleanId, uid1, curGroupId, myAgentId, isHost)
             }
 
-            // 6b. Remove direct peer relationships
-            if (myAgentId.isNotBlank() && cleanId.isNotBlank()) {
-                try {
-                    FirebaseComm.getRelationshipsRef(myAgentId).child(cleanId).removeValue()
-                    FirebaseComm.getRelationshipsRef(cleanId).child(myAgentId).removeValue()
-                } catch (_: Exception) {}
-            }
-
-            // 6c. Evict target listener and active cache from LocationRepository
+            // 6c. Evict target listener, decommission node & evict active cache from LocationRepository
             try {
+                com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(context, cleanId)
+                com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(context, uid1)
                 com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context).removeTarget(cleanId)
                 com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context).removeTarget(uid1)
             } catch (_: Exception) {}
 
             // 7. Notify Master Data Sentinel for reactive UI refresh
-            com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.notifyMasterDataChanged(
-                context,
-                com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.CATEGORY_ROSTER,
-                com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.TYPE_DELETE,
-                cleanId
-            )
+            if (pushToCloud) {
+                com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.notifyMasterDataChanged(
+                    context,
+                    com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.CATEGORY_ROSTER,
+                    com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.TYPE_DELETE,
+                    cleanId
+                )
+            }
             true
         } catch (e: Exception) {
             SystemLogger.e("DatabaseHelper", "deleteRosterNode failed: ${e.message}", e)
@@ -1965,74 +2249,45 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 db.endTransaction()
             }
 
-            // Remote Cloud Purge: Only wipe root device tree if self-purging (e.g. Factory Reset)
-            // When purging a peer node, ONLY strip the relationship bindings between this host and the peer!
-            if (cleanId.isNotBlank()) {
-                if (cleanId == myAgentId) {
-                    try {
-                        FirebaseComm.devicesRef.child(cleanId).removeValue()
-                        val authUid = resolveAuthUidLocally(cleanId)
-                        if (!authUid.isNullOrBlank()) {
-                            FirebaseComm.deleteDeviceRemote(cleanId, authUid)
-                        }
-                    } catch (_: Exception) {}
-                } else {
-                    val curGroupId = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE).getString("active_group", null)
-                    if (!curGroupId.isNullOrBlank()) {
-                        try {
-                            FirebaseComm.relationshipsRef.child(curGroupId).child("devices").child(cleanId).removeValue()
-                            FirebaseComm.relationshipsRef.child(curGroupId).child("members").child(cleanId).removeValue()
-                            FirebaseComm.relationshipsRef.child(curGroupId).child("citizen_dossiers").child(cleanId).removeValue()
-                            FirebaseComm.relationshipsRef.child(curGroupId).child("direct_pairs").child(cleanId).removeValue()
-                            FirebaseComm.relationshipsRef.child(curGroupId).child("devices").child(myAgentId).child("paired_with").child(cleanId).removeValue()
-                            FirebaseComm.relationshipsRef.child(curGroupId).child("devices").child(cleanId).child("paired_with").child(myAgentId).removeValue()
-                            com.google.firebase.database.FirebaseDatabase.getInstance().getReference("users").child(cleanId).child("joined_circles").child(curGroupId).removeValue()
-                            FirebaseComm.relationshipsRef.child(curGroupId).child("signals").child("refresh_roster").setValue(System.currentTimeMillis())
-                        } catch (_: Exception) {}
-                    }
-                    try {
-                        FirebaseComm.getRelationshipsRef(myAgentId).child(cleanId).removeValue()
-                        FirebaseComm.getRelationshipsRef(cleanId).child(myAgentId).removeValue()
-                    } catch (_: Exception) {}
+            // Remote Cloud Purge: Decoupled via RemoteSyncCoordinator
+            val authUid = resolveAuthUidLocally(cleanId)
+            RemoteSyncCoordinator.purgeDeviceRemote(context, cleanId, myAgentId, authUid)
 
-                    // 5. Send remote UNLINK signal to Peer Device via Firebase commands
-                    if (cleanId.isNotBlank() && cleanId != myAgentId) {
-                        try {
-                            val cmdPayload = mapOf(
-                                "action" to "UNLINK",
-                                "command" to "UNLINK",
-                                "from_agent" to myAgentId,
-                                "target_agent" to cleanId,
-                                "timestamp" to System.currentTimeMillis()
-                            )
-                            FirebaseComm.getDeviceRef(cleanId).child("commands").setValue(cmdPayload)
-                            FirebaseComm.getDeviceRef(cleanId).child("device").child("remote_command").setValue(cmdPayload)
-                        } catch (e: Exception) {
-                            SystemLogger.w("DatabaseHelper", "Remote purge unlink command warning: ${e.message}")
-                        }
-                    }
-
-                    // 5b. Update local linked_devices_csv cache
-                    try {
-                        val prefs = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
-                        val currentCsv = prefs.getString("linked_devices_csv", "") ?: ""
-                        val updatedCsv = currentCsv.split(",")
-                            .map { it.trim() }
-                            .filter { it.isNotBlank() && it != cleanId && it != agentId }
-                            .joinToString(",")
-                            .let { if (it.isNotBlank()) "$it," else "" }
-                        prefs.edit().putString("linked_devices_csv", updatedCsv).apply()
-                    } catch (_: Exception) {}
-
-                    // 5c. Decommission anchor & evict from LocationRepository
-                    try {
-                        com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(context, cleanId)
-                        com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(context, agentId)
-                        com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context).removeTarget(cleanId)
-                        com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context).removeTarget(agentId)
-                    } catch (_: Exception) {}
+            // 5. Send remote UNLINK signal to Peer Device via Firebase commands
+            if (cleanId.isNotBlank() && cleanId != myAgentId) {
+                try {
+                    val cmdPayload = mapOf(
+                        "action" to "UNLINK",
+                        "command" to "UNLINK",
+                        "from_agent" to myAgentId,
+                        "target_agent" to cleanId,
+                        "timestamp" to System.currentTimeMillis()
+                    )
+                    RemoteSyncCoordinator.dispatchDeviceCommand(cleanId, cmdPayload)
+                } catch (e: Exception) {
+                    SystemLogger.w("DatabaseHelper", "Remote purge unlink command warning: ${e.message}")
                 }
             }
+
+            // 5b. Update local linked_devices_csv cache
+            try {
+                val prefs = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
+                val currentCsv = prefs.getString("linked_devices_csv", "") ?: ""
+                val updatedCsv = currentCsv.split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() && it != cleanId && it != agentId }
+                    .joinToString(",")
+                    .let { if (it.isNotBlank()) "$it," else "" }
+                prefs.edit().putString("linked_devices_csv", updatedCsv).apply()
+            } catch (_: Exception) {}
+
+            // 5c. Decommission anchor & evict from LocationRepository
+            try {
+                com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(context, cleanId)
+                com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(context, agentId)
+                com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context).removeTarget(cleanId)
+                com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context).removeTarget(agentId)
+            } catch (_: Exception) {}
 
             // Reactive UI and Master Data notification
             com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.notifyMasterDataChanged(
@@ -2238,7 +2493,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             db.beginTransaction()
             try {
                 val tables = getAllTables()
-                val now = com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp()
+                val now = ForensicTimeUtils.getForensicTimestamp()
                 for (table in tables) {
                     try {
                         db.execSQL("ALTER TABLE $table ADD COLUMN created_on TEXT")
@@ -2263,7 +2518,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             try {
                 try {
                     db.execSQL("ALTER TABLE location_event ADD COLUMN created_on TEXT")
-                    val now = com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp()
+                    val now = ForensicTimeUtils.getForensicTimestamp()
                     db.execSQL("UPDATE location_event SET created_on = '$now' WHERE created_on IS NULL")
                 } catch (e: Exception) {
                     // Column already exists
@@ -2912,7 +3167,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     (locationData["speed"] as? Number)?.toFloat() ?: 0f, 
                     (locationData["battery"] as? Number)?.toInt() ?: 100, 
                     false, // sos
-                    com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp(), "AUTH_HANDSHAKE"
+                    ForensicTimeUtils.getForensicTimestamp(), "AUTH_HANDSHAKE"
                 )
             }
 
@@ -3005,14 +3260,11 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         notifyPeers: Boolean = false
     ) {
         val cleanId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid1)
-        if (status.equals("ACTIVE", ignoreCase = true) || status.equals("LIVE", ignoreCase = true)) {
-            try {
-                com.jdroidx.jfindme.utils.RegistryManager.undecommissionDevice(context, cleanId)
-                com.jdroidx.jfindme.utils.RegistryManager.undecommissionDevice(context, uid1)
-            } catch (_: Exception) {}
-        }
-        if (cleanId.isBlank() || cleanId.startsWith("HW_") || isDeviceDeleted(cleanId) || isDeviceDeleted(uid1)) {
-            SystemLogger.w("DatabaseHelper", "saveRosterNode rejected for unlinked/deleted/HW node: $uid1 (canonical: $cleanId)")
+        // 🛡️ Anti-Zombie Resurrection Sentinel: Reject unlinked, deleted, or decommissioned nodes immediately
+        if (cleanId.isBlank() || cleanId.startsWith("HW_") || isDeviceDeleted(cleanId) || isDeviceDeleted(uid1) ||
+            com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanId) ||
+            com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, uid1)) {
+            SystemLogger.w("DatabaseHelper", "saveRosterNode rejected for unlinked/deleted/decommissioned node: $uid1 (canonical: $cleanId)")
             return
         }
 
@@ -3417,7 +3669,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         val list = mutableListOf<Map<String, Any>>()
         try {
             val db = readableDatabase
-            val cutoffStr = if (cutoff > 0) com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp(cutoff) else "0"
+            val cutoffStr = if (cutoff > 0) ForensicTimeUtils.getForensicTimestamp(cutoff) else "0"
             val sql = """
                 SELECT 
                     ROUND(e.${LocationEventTable.COL_LAT}, 3) as cluster_lat, 
@@ -3531,7 +3783,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 }
             }
             for (orphanUid in orphanUids) {
-                deleteRosterNode(orphanUid)
+                deleteRosterNode(orphanUid, null, false)
                 pruned++
             }
         } catch (e: Exception) {
@@ -3549,7 +3801,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         try {
             val db = writableDatabase
             val cutoffMillis = System.currentTimeMillis() - (maxInactiveDays * 86400000L)
-            val cutoffStr = com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp(cutoffMillis)
+            val cutoffStr = ForensicTimeUtils.getForensicTimestamp(cutoffMillis)
             
             val cv = ContentValues().apply {
                 put(UserIdentityTable.COL_STATUS, "ARCHIVED_GHOST")
@@ -3579,7 +3831,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
     fun getLatestHistoricalLocation(uid1: String): Map<String, Any>? {
         try {
             val db = readableDatabase
-            val cleanUid = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(uid1)
+            val cleanUid = IdSanitizer.sanitizeAgentId(uid1)
             val rawClean = cleanUid.removePrefix("HW_")
             val hwClean = if (cleanUid.startsWith("HW_")) cleanUid else "HW_$cleanUid"
 
@@ -3662,8 +3914,8 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         val list = mutableListOf<com.jdroidx.jfindme.data.model.UserLocation>()
         try {
             val db = readableDatabase
-            val startTsStr = if (startTs > 0) com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp(startTs) else "0"
-            val endTsStr = if (endTs > 0) com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp(endTs) else "99999999999999"
+            val startTsStr = if (startTs > 0) ForensicTimeUtils.getForensicTimestamp(startTs) else "0"
+            val endTsStr = if (endTs > 0) ForensicTimeUtils.getForensicTimestamp(endTs) else "99999999999999"
             val sql = """
                 SELECT e.*, i.${UserIdentityTable.COL_UID_1} as uid_1, i.${UserIdentityTable.COL_FULL_NAME} as fullName, i.${UserIdentityTable.COL_CONNECTED_ID} as connectedId
                 FROM ${LocationEventTable.TABLE_NAME} e
@@ -3686,10 +3938,14 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     val addr = it.getString(it.getColumnIndexOrThrow(LocationEventTable.COL_ADDRESS))
                     val name = it.getString(it.getColumnIndexOrThrow("fullName")) ?: ""
                     val devId = it.getString(it.getColumnIndexOrThrow("connectedId")) ?: uid1
-                    val acc = if (it.getColumnIndex(LocationEventTable.COL_ACCURACY) >= 0 && !it.isNull(it.getColumnIndex(LocationEventTable.COL_ACCURACY))) it.getFloat(it.getColumnIndex(LocationEventTable.COL_ACCURACY)) else 0f
-                    val bearing = if (it.getColumnIndex(LocationEventTable.COL_BEARING) >= 0 && !it.isNull(it.getColumnIndex(LocationEventTable.COL_BEARING))) it.getFloat(it.getColumnIndex(LocationEventTable.COL_BEARING)) else 0f
-                    val altitude = if (it.getColumnIndex(LocationEventTable.COL_ALTITUDE) >= 0 && !it.isNull(it.getColumnIndex(LocationEventTable.COL_ALTITUDE))) it.getDouble(it.getColumnIndex(LocationEventTable.COL_ALTITUDE)) else 0.0
-                    val motionState = if (it.getColumnIndex(LocationEventTable.COL_MOTION_STATE) >= 0 && !it.isNull(it.getColumnIndex(LocationEventTable.COL_MOTION_STATE))) it.getString(it.getColumnIndex(LocationEventTable.COL_MOTION_STATE)) ?: "UNKNOWN" else "UNKNOWN"
+                    val accIdx = it.getColumnIndex(LocationEventTable.COL_ACCURACY)
+                    val acc = if (accIdx >= 0 && !it.isNull(accIdx)) it.getFloat(accIdx) else 0f
+                    val bearingIdx = it.getColumnIndex(LocationEventTable.COL_BEARING)
+                    val bearing = if (bearingIdx >= 0 && !it.isNull(bearingIdx)) it.getFloat(bearingIdx) else 0f
+                    val altIdx = it.getColumnIndex(LocationEventTable.COL_ALTITUDE)
+                    val altitude = if (altIdx >= 0 && !it.isNull(altIdx)) it.getDouble(altIdx) else 0.0
+                    val motionIdx = it.getColumnIndex(LocationEventTable.COL_MOTION_STATE)
+                    val motionState = if (motionIdx >= 0 && !it.isNull(motionIdx)) it.getString(motionIdx) ?: "UNKNOWN" else "UNKNOWN"
 
                     val point = com.jdroidx.jfindme.data.model.UserLocation(
                         userId = uid1,
@@ -4105,7 +4361,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 fullDossier["is_dual_sim"] = specs.isDualSim
                 fullDossier["fingerprint"] = android.os.Build.FINGERPRINT
 
-                com.jdroidx.jfindme.data.remote.FirebaseComm.syncForensicHeartbeat(
+                RemoteSyncCoordinator.syncHeartbeat(
                     authUid,
                     agentId,
                     hardwareUid,
@@ -4265,15 +4521,47 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
     }
 
     /**
+     * [Variables] groups: MutableList<String>, db, cursor, gid | [Constants] GroupTable.COL_GROUP_ID, GroupTable.TABLE_NAME, GroupTable.COL_IS_ACTIVE | [Dependencies] GroupTable, GroupMemberTable, SystemLogger | [Integration Points] SettingsActivity showDeviceGroupDialog, multi-tenancy group-by queries
+     * 👥 SSOT: Retrieve all distinct active group IDs registered in local SQLite database.
+     */
+    fun getDistinctGroupIds(): List<String> {
+        val groups = mutableListOf<String>()
+        try {
+            val db = readableDatabase
+            // Union active groups from GroupTable and non-null groups from GroupMemberTable
+            val sql = """
+                SELECT DISTINCT ${GroupTable.COL_GROUP_ID} FROM ${GroupTable.TABLE_NAME} WHERE ${GroupTable.COL_IS_ACTIVE} = 1
+                UNION
+                SELECT DISTINCT ${GroupMemberTable.COL_GROUP_ID} FROM ${GroupMemberTable.TABLE_NAME} 
+                WHERE ${GroupMemberTable.COL_GROUP_ID} IS NOT NULL 
+                  AND ${GroupMemberTable.COL_GROUP_ID} != '' 
+                  AND ${GroupMemberTable.COL_GROUP_ID} != 'UNIVERSAL_FLEET' 
+                  AND ${GroupMemberTable.COL_GROUP_ID} != 'DEFAULT_GROUP'
+            """.trimIndent()
+            db.rawQuery(sql, null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val gid = cursor.getString(0)
+                    if (!gid.isNullOrBlank() && !groups.contains(gid)) {
+                        groups.add(gid)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            com.jdroidx.jfindme.utils.SystemLogger.e("DatabaseHelper", "Failed to query distinct group IDs", e)
+        }
+        return groups
+    }
+
+    /**
      * 🛡️ SSOT: Retrieve all unique paired device IDs across DevicePairingTable and UserIdentityTable.
      */
     fun getAllPairedDeviceIds(): Set<String> {
-        // [Variables] result: MutableSet<String>, sanitizeAndAdd: (String?) -> Unit | [Constants] None | [Dependencies] FirebaseComm.sanitizeAgentId, isAgentIdValid, isDeviceDeleted | [Integration Points] Master Peer Dispatch SSOT
+        // [Variables] result: MutableSet<String>, sanitizeAndAdd: (String?) -> Unit | [Constants] None | [Dependencies] IdSanitizer.sanitizeAgentId, isAgentIdValid, isDeviceDeleted | [Integration Points] Master Peer Dispatch SSOT
         val result = mutableSetOf<String>()
         val sanitizeAndAdd = { raw: String? ->
             if (!raw.isNullOrBlank() && raw != "HOST" && raw != "TARGET" && !raw.startsWith("HW_")) {
-                val clean = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(raw)
-                if (com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(clean) && 
+                val clean = IdSanitizer.sanitizeAgentId(raw)
+                if (IdSanitizer.isAgentIdValid(clean) && 
                     !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, clean) &&
                     !isDeviceDeleted(clean)) {
                     result.add(clean)
@@ -4321,8 +4609,8 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
      * 🧸 Prime Objective: Child / Protected Ward target is dynamically anchored via RegistryManager / DB relationships.
      */
     fun getConnectedDeviceIds(focalDeviceId: String): Set<String> {
-        val cleanFocal = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(focalDeviceId)
-        if (!com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(cleanFocal)) {
+        val cleanFocal = IdSanitizer.sanitizeAgentId(focalDeviceId)
+        if (!IdSanitizer.isAgentIdValid(cleanFocal)) {
             return emptySet()
         }
         val result = mutableSetOf<String>()
@@ -4343,8 +4631,8 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             db.rawQuery(query, arrayOf(cleanFocal, cleanFocal, cleanFocal)).use { cursor ->
                 while (cursor.moveToNext()) {
                     val rawPeer = cursor.getString(0)
-                    val cleanPeer = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(rawPeer)
-                    if (com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(cleanPeer) && 
+                    val cleanPeer = IdSanitizer.sanitizeAgentId(rawPeer)
+                    if (IdSanitizer.isAgentIdValid(cleanPeer) && 
                         !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanPeer)) {
                         result.add(cleanPeer)
                     }
@@ -4364,9 +4652,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             """.trimIndent()
             db.rawQuery(queryIdentity, arrayOf(cleanFocal, cleanFocal, cleanFocal)).use { cursor ->
                 while (cursor.moveToNext()) {
-                    val u1 = cursor.getString(0)?.let { com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(it) }
-                    val u2 = cursor.getString(1)?.let { com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(it) }
-                    val conn = cursor.getString(2)?.let { com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(it) }
+                    val u1 = cursor.getString(0)?.let { IdSanitizer.sanitizeAgentId(it) }
+                    val u2 = cursor.getString(1)?.let { IdSanitizer.sanitizeAgentId(it) }
+                    val conn = cursor.getString(2)?.let { IdSanitizer.sanitizeAgentId(it) }
                     val linked = cursor.getString(3)
 
                     val candidates = mutableListOf<String?>()
@@ -4380,7 +4668,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     }
                     if (!linked.isNullOrBlank()) {
                         linked.split(",", ";", "|").forEach { part ->
-                            val s = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(part.trim())
+                            val s = IdSanitizer.sanitizeAgentId(part.trim())
                             if (s != cleanFocal) candidates.add(s)
                         }
                     }
@@ -4388,7 +4676,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     for (cand in candidates) {
                         if (!cand.isNullOrBlank() && cand != cleanFocal &&
                             !cand.startsWith("HW_") &&
-                            com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(cand) &&
+                            IdSanitizer.isAgentIdValid(cand) &&
                             !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cand) &&
                             !isDeviceDeleted(cand)) {
                             result.add(cand)
@@ -4397,65 +4685,112 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 }
             }
 
-            // [Variables] isHost, hostDeviceId, primeTargetId, primeTargetName | [Constants] GroupMemberTable, UserIdentityTable | [Dependencies] DevicePresentationResolver, RegistryManager, FirebaseComm | [Integration Points] Star Topology Scoped Authorization
-            val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, cleanFocal)
-            val hostDeviceId = com.jdroidx.jfindme.utils.RegistryManager.getCircleHostDeviceId(context)
-
-            if (isHost) {
-                // 3. 🛡️ HOST / HUB PRIVILEGE: The Circle Host connects to all active circle members in GroupMemberTable
-                try {
-                    val queryGroup = """
-                        SELECT ${GroupMemberTable.COL_AGENT_ID}
-                        FROM ${GroupMemberTable.TABLE_NAME}
-                        WHERE (${GroupMemberTable.COL_STATUS} IS NULL OR (${GroupMemberTable.COL_STATUS} != 'DELETED' AND ${GroupMemberTable.COL_STATUS} != 'UNLINKED'))
-                          AND ${GroupMemberTable.COL_GROUP_ID} != 'UNIVERSAL_FLEET'
-                          AND ${GroupMemberTable.COL_GROUP_ID} != 'DEFAULT_GROUP'
-                          AND ${GroupMemberTable.COL_AGENT_ID} NOT LIKE 'HW_%'
-                        ORDER BY ${GroupMemberTable.COL_JOINED_AT} DESC
-                    """.trimIndent()
-                    db.rawQuery(queryGroup, null).use { cursor ->
-                        while (cursor.moveToNext()) {
-                            val rawPeer = cursor.getString(0)
-                            val cleanPeer = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(rawPeer)
-                            if (cleanPeer != cleanFocal && com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(cleanPeer) &&
-                                !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanPeer) &&
-                                !isDeviceDeleted(cleanPeer)) {
-                                result.add(cleanPeer)
-                            }
-                        }
+            // 3. 🛡️ DeviceSharingTable: Explicit B ↔ C sharing grants
+            val querySharing = """
+                SELECT 
+                    CASE 
+                        WHEN ${DeviceSharingTable.COL_SUBMASTER_DEVICE_ID} = ? THEN ${DeviceSharingTable.COL_TARGET_DEVICE_ID}
+                        ELSE ${DeviceSharingTable.COL_SUBMASTER_DEVICE_ID}
+                    END AS peer_id
+                FROM ${DeviceSharingTable.TABLE_NAME}
+                WHERE (${DeviceSharingTable.COL_SUBMASTER_DEVICE_ID} = ? OR ${DeviceSharingTable.COL_TARGET_DEVICE_ID} = ?)
+                  AND (${DeviceSharingTable.COL_IS_ACTIVE} = 1 OR ${DeviceSharingTable.COL_CURRENT_STATUS} = 'ACTIVE' OR ${DeviceSharingTable.COL_CURRENT_STATUS} = 'STAGE_ACTIVE' OR ${DeviceSharingTable.COL_CURRENT_STATUS} = 'ACCEPTED')
+                ORDER BY ${DeviceSharingTable.COL_UPDATED_AT} DESC
+            """.trimIndent()
+            db.rawQuery(querySharing, arrayOf(cleanFocal, cleanFocal, cleanFocal)).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val rawPeer = cursor.getString(0)
+                    val cleanPeer = IdSanitizer.sanitizeAgentId(rawPeer)
+                    if (cleanPeer != cleanFocal && IdSanitizer.isAgentIdValid(cleanPeer) &&
+                        !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanPeer) &&
+                        !isDeviceDeleted(cleanPeer)) {
+                        result.add(cleanPeer)
                     }
-                } catch (e: Exception) {
-                    com.jdroidx.jfindme.utils.SystemLogger.w("DatabaseHelper", "Host circle lookup note: ${e.message}")
                 }
+            }
 
-                // 4. 🧸 HOST / HUB PRIVILEGE: Dynamically anchor Child / Protected Ward target for Host
+            // 4. Circle Host Device Connection
+            val hostDeviceId = com.jdroidx.jfindme.utils.RegistryManager.getCircleHostDeviceId(context)
+            val cleanHost = IdSanitizer.sanitizeAgentId(hostDeviceId)
+            if (cleanHost.isNotBlank() && cleanHost != cleanFocal &&
+                IdSanitizer.isAgentIdValid(cleanHost) &&
+                !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanHost) &&
+                !isDeviceDeleted(cleanHost)) {
+                result.add(cleanHost)
+            }
+
+            // 5. 🛡️ CIRCLE MEMBER DISCOVERY (HOST AUTHORITY ONLY):
+            // Only the Circle Host is connected to all active members of the current circle.
+            // Non-host peers NEVER cross-connect to all group members!
+            val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, cleanFocal)
+            if (isHost) {
                 try {
-                    val primeTargetId = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetDeviceId(context)
-                    val primeTargetName = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetName(context).uppercase()
-                    val primeChildQuery = """
-                        SELECT ${UserIdentityTable.COL_UID_1}, ${UserIdentityTable.COL_UID_2}, ${UserIdentityTable.COL_CONNECTED_ID}
-                        FROM ${UserIdentityTable.TABLE_NAME}
-                        WHERE (${UserIdentityTable.COL_STATUS} IS NULL OR ${UserIdentityTable.COL_STATUS} != 'DELETED')
-                          AND (${UserIdentityTable.COL_UID_1} = ? OR ${UserIdentityTable.COL_UID_2} = ? OR ${UserIdentityTable.COL_CONNECTED_ID} = ?
-                               OR UPPER(${UserIdentityTable.COL_FULL_NAME}) LIKE ?)
-                        ORDER BY ${UserIdentityTable.COL_UPDATED_AT} DESC
-                    """.trimIndent()
-                    db.rawQuery(primeChildQuery, arrayOf(primeTargetId, primeTargetId, primeTargetId, "%$primeTargetName%")).use { cursor ->
-                        while (cursor.moveToNext()) {
-                            for (i in 0..2) {
-                                val id = cursor.getString(i)?.let { com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(it) }
-                                if (!id.isNullOrBlank() && id != cleanFocal && com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(id)) {
-                                    result.add(id)
+                    val activeGrp = com.jdroidx.jfindme.utils.RegistryManager.getActiveGroup(context).takeIf { 
+                        it.isNotBlank() && it != "DEFAULT_GROUP" && it != "UNIVERSAL_FLEET" 
+                    }
+                    if (!activeGrp.isNullOrBlank()) {
+                        val queryGroup = """
+                            SELECT COALESCE(NULLIF(m.${GroupMemberTable.COL_AGENT_ID}, ''), i.${UserIdentityTable.COL_UID_1})
+                            FROM ${GroupMemberTable.TABLE_NAME} m
+                            LEFT JOIN ${UserIdentityTable.TABLE_NAME} i ON m.${GroupMemberTable.COL_IDENTITY_ID} = i.${UserIdentityTable.COL_ID}
+                            WHERE (m.${GroupMemberTable.COL_STATUS} IS NULL OR (m.${GroupMemberTable.COL_STATUS} != 'DELETED' AND m.${GroupMemberTable.COL_STATUS} != 'UNLINKED'))
+                              AND m.${GroupMemberTable.COL_GROUP_ID} = '$activeGrp'
+                            ORDER BY m.${GroupMemberTable.COL_JOINED_AT} DESC
+                        """.trimIndent()
+                        db.rawQuery(queryGroup, null).use { cursor ->
+                            while (cursor.moveToNext()) {
+                                val rawPeer = cursor.getString(0)
+                                val cleanPeer = IdSanitizer.sanitizeAgentId(rawPeer)
+                                if (cleanPeer != cleanFocal && IdSanitizer.isAgentIdValid(cleanPeer) &&
+                                    !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanPeer) &&
+                                    !isDeviceDeleted(cleanPeer)) {
+                                    result.add(cleanPeer)
                                 }
                             }
                         }
                     }
-                    if (primeTargetId.isNotBlank() && primeTargetId != cleanFocal) {
+                } catch (e: Exception) {
+                    com.jdroidx.jfindme.utils.SystemLogger.w("DatabaseHelper", "Host circle member lookup note: ${e.message}")
+                }
+            }
+
+            if (isHost) {
+                // 4. 🧸 HOST / HUB PRIVILEGE: Dynamically anchor Child / Protected Ward target for Host
+                try {
+                    val primeTargetId = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetDeviceId(context)
+                    val primeTargetName = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetName(context).trim().uppercase()
+                    if (primeTargetName.isNotEmpty() && primeTargetName != "TARGET" && primeTargetName != "MEMBER") {
+                        val primeChildQuery = """
+                            SELECT ${UserIdentityTable.COL_UID_1}, ${UserIdentityTable.COL_UID_2}, ${UserIdentityTable.COL_CONNECTED_ID}
+                            FROM ${UserIdentityTable.TABLE_NAME}
+                            WHERE (${UserIdentityTable.COL_STATUS} IS NULL OR ${UserIdentityTable.COL_STATUS} != 'DELETED')
+                              AND (${UserIdentityTable.COL_UID_1} = ? OR ${UserIdentityTable.COL_UID_2} = ? OR ${UserIdentityTable.COL_CONNECTED_ID} = ?
+                                   OR UPPER(${UserIdentityTable.COL_FULL_NAME}) LIKE ?)
+                            ORDER BY ${UserIdentityTable.COL_UPDATED_AT} DESC
+                        """.trimIndent()
+                        db.rawQuery(primeChildQuery, arrayOf(primeTargetId, primeTargetId, primeTargetId, "%$primeTargetName%")).use { cursor ->
+                            while (cursor.moveToNext()) {
+                                for (i in 0..2) {
+                                    val id = cursor.getString(i)?.let { IdSanitizer.sanitizeAgentId(it) }
+                                    if (!id.isNullOrBlank() && id != cleanFocal && IdSanitizer.isAgentIdValid(id) &&
+                                        !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, id) &&
+                                        !isDeviceDeleted(id)) {
+                                        result.add(id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (primeTargetId.isNotBlank() && primeTargetId != cleanFocal &&
+                        !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, primeTargetId) &&
+                        !isDeviceDeleted(primeTargetId)) {
                         result.add(primeTargetId)
                     }
                 } catch (e: Exception) {
                     val fallbackTarget = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetDeviceId(context)
-                    if (fallbackTarget.isNotBlank() && fallbackTarget != cleanFocal) {
+                    if (fallbackTarget.isNotBlank() && fallbackTarget != cleanFocal &&
+                        !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, fallbackTarget) &&
+                        !isDeviceDeleted(fallbackTarget)) {
                         result.add(fallbackTarget)
                     }
                 }
@@ -4463,7 +4798,8 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 // 5. 🛡️ SPOKE DEVICE SSOT: A spoke device is strictly connected to the Circle Host (Hub),
                 // and ONLY to explicitly paired peers discovered in Steps 1 & 2. Spoke devices never absorb other spokes.
                 if (hostDeviceId.isNotBlank() && hostDeviceId != cleanFocal &&
-                    com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(hostDeviceId) &&
+                    IdSanitizer.isAgentIdValid(hostDeviceId) &&
+                    !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, hostDeviceId) &&
                     !isDeviceDeleted(hostDeviceId)) {
                     result.add(hostDeviceId)
                 }
@@ -4481,13 +4817,17 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
     fun getPrimaryWardDeviceId(): String? {
         try {
             val roster = getOfflineRoster()
-            val primeName = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetName(context).uppercase()
+            val primeName = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetName(context).trim().uppercase()
             for (node in roster) {
                 val role = (node["role_type"] as? String ?: node["role"] as? String ?: "").uppercase()
                 val name = (node["fullName"] as? String ?: node["display_name"] as? String ?: "").uppercase()
-                if (role.contains("CHILD") || role.contains("WARD") || role.contains("DAUGHTER") || role.contains("SON") || role.contains("DEPENDENT") || (primeName.isNotBlank() && name.contains(primeName))) {
+                val isRoleMatch = role.contains("CHILD") || role.contains("WARD") || role.contains("DAUGHTER") || role.contains("SON") || role.contains("DEPENDENT")
+                val isNameMatch = primeName.isNotEmpty() && primeName != "TARGET" && primeName != "MEMBER" && name.contains(primeName)
+                if (isRoleMatch || isNameMatch) {
                     val id = (node["uid_1"] as? String ?: node["uid"] as? String ?: node["connected_id"] as? String)?.trim()
-                    if (!id.isNullOrBlank() && com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(id)) {
+                    if (!id.isNullOrBlank() && IdSanitizer.isAgentIdValid(id) &&
+                        !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, id) &&
+                        !isDeviceDeleted(id)) {
                         return id
                     }
                 }
@@ -4522,16 +4862,18 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
     /**
      * 👑 SSOT: Atomic Closed-Loop Device Identity & Avatar Updater (3-Tier Master -> Sub-Master Cascade)
      */
-    fun updateDeviceIdentityAndAvatar(deviceId: String, name: String?, avatarId: String?) {
-        updateUnifiedEntity(deviceId, name, avatarId, null, null)
+    @JvmOverloads
+    fun updateDeviceIdentityAndAvatar(deviceId: String, name: String?, avatarId: String?, notifyCloud: Boolean = true) {
+        updateUnifiedEntity(deviceId, name, avatarId, null, null, notifyCloud)
     }
 
     /**
      * 👑 3-TIER MASTER -> SUB-MASTER -> TRANSACTIONAL CLOSED-LOOP SYNCHRONIZER
      * Atomically mutates Master (user_identity), Sub-Masters (user_profile, group_members, pairings),
-     * and triggers Cloud Cascade (Firebase RTDB profile, live device, and group hubs) in a single operation.
+     * and triggers Cloud Cascade (Firebase RTDB profile, live device, and group hubs) when notifyCloud=true for Self.
      */
-    fun updateUnifiedEntity(deviceId: String, name: String?, avatarId: String?, role: String?, activeGroup: String?) {
+    @JvmOverloads
+    fun updateUnifiedEntity(deviceId: String, name: String?, avatarId: String?, role: String?, activeGroup: String?, notifyCloud: Boolean = true) {
         val cleanId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(deviceId)
         if (deviceId.isBlank() || cleanId.startsWith("HW_") || isDeviceDeleted(deviceId) || isDeviceDeleted(cleanId)) return
         val db = writableDatabase
@@ -4591,13 +4933,21 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             db.endTransaction()
         }
 
-        // 4. CLOUD MATRIX CASCADE: Propagate across Firebase RTDB
-        try {
-            val finalName = name ?: getDeviceCentricName(deviceId)
-            val finalAvatar = avatarId ?: getDeviceCentricAvatar(deviceId)
-            com.jdroidx.jfindme.engine.sync.AvatarSyncEngine.propagateAvatarUpdate(deviceId, finalAvatar, finalName)
-        } catch (e: Exception) {
-            SystemLogger.e("DatabaseHelper", "Cloud cascade propagation skipped: ${e.message}")
+        // 4. CLOUD MATRIX CASCADE: Propagate ONLY for explicit local mutations (never echo inbound peer telemetry back out!)
+        if (notifyCloud) {
+            try {
+                val selfAgent = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+                val cleanSelf = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(selfAgent)
+                val cleanTarget = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(deviceId)
+                val isSelfTarget = cleanTarget.equals(cleanSelf, ignoreCase = true) || deviceId == "SELF_USER"
+                if (isSelfTarget) {
+                    val finalName = name ?: getDeviceCentricName(deviceId)
+                    val finalAvatar = avatarId ?: getDeviceCentricAvatar(deviceId)
+                    com.jdroidx.jfindme.engine.sync.AvatarSyncEngine.propagateAvatarUpdate(deviceId, finalAvatar, finalName)
+                }
+            } catch (e: Exception) {
+                SystemLogger.e("DatabaseHelper", "Cloud cascade propagation skipped: ${e.message}")
+            }
         }
     }
 
@@ -4921,7 +5271,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 put("lat", lat)
                 put("lng", lng)
                 put("source", source)
-                put("timestamp", com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp())
+                put("timestamp", ForensicTimeUtils.getForensicTimestamp())
             }
             db.insert("sim_transactions", null, v)
         } catch (e: Exception) { }
@@ -5538,13 +5888,11 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             rtdb.child("butterfly_points").child(pointId)
                 .updateChildren(mapOf("is_active" to false, "is_archived" to true))
 
-            // 🔄 Closed-Loop Cloud Cascade: Mirror sunset to each participating device's invitation inbox
+            // 🔄 Closed-Loop Cloud Cascade: Mirror sunset via RemoteSyncCoordinator
             val devices = getButterflyDevicesForPoint(pointId)
             for (dev in devices) {
-                val cleanId = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(dev.deviceId)
-                com.jdroidx.jfindme.data.remote.FirebaseComm.getDeviceRef(cleanId)
-                    .child("butterfly_invitations").child(pointId)
-                    .updateChildren(mapOf("is_active" to false, "is_archived" to true))
+                val cleanId = IdSanitizer.sanitizeAgentId(dev.deviceId)
+                RemoteSyncCoordinator.archiveButterflyInvitation(cleanId, pointId)
             }
         } catch (e: Exception) {
             SystemLogger.e("DatabaseHelper", "archiveButterflyPoint error: ${e.message}")
@@ -5569,7 +5917,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             val rtdb = com.google.firebase.database.FirebaseDatabase.getInstance().reference.child("butterfly_points").child(pointId)
             rtdb.child("rendezvous_timestamp").runTransaction(object : com.google.firebase.database.Transaction.Handler {
                 override fun doTransaction(currentData: com.google.firebase.database.MutableData): com.google.firebase.database.Transaction.Result {
-                    val curr = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(currentData.value) ?: return com.google.firebase.database.Transaction.success(currentData)
+                    val curr = ForensicTimeUtils.safeLong(currentData.value) ?: return com.google.firebase.database.Transaction.success(currentData)
                     currentData.value = curr + addMs
                     return com.google.firebase.database.Transaction.success(currentData)
                 }
@@ -5577,35 +5925,18 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             })
             rtdb.child("expiry_timestamp").runTransaction(object : com.google.firebase.database.Transaction.Handler {
                 override fun doTransaction(currentData: com.google.firebase.database.MutableData): com.google.firebase.database.Transaction.Result {
-                    val curr = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(currentData.value) ?: return com.google.firebase.database.Transaction.success(currentData)
+                    val curr = ForensicTimeUtils.safeLong(currentData.value) ?: return com.google.firebase.database.Transaction.success(currentData)
                     currentData.value = curr + addMs
                     return com.google.firebase.database.Transaction.success(currentData)
                 }
                 override fun onComplete(error: com.google.firebase.database.DatabaseError?, committed: Boolean, currentData: com.google.firebase.database.DataSnapshot?) {}
             })
 
-            // 🔄 Closed-Loop Participant Inbox Cascade
+            // 🔄 Closed-Loop Participant Inbox Cascade via RemoteSyncCoordinator
             val devices = getButterflyDevicesForPoint(pointId)
             for (dev in devices) {
-                val cleanId = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(dev.deviceId)
-                val inboxRef = com.jdroidx.jfindme.data.remote.FirebaseComm.getDeviceRef(cleanId)
-                    .child("butterfly_invitations").child(pointId)
-                inboxRef.child("rendezvous_timestamp").runTransaction(object : com.google.firebase.database.Transaction.Handler {
-                    override fun doTransaction(currentData: com.google.firebase.database.MutableData): com.google.firebase.database.Transaction.Result {
-                        val curr = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(currentData.value) ?: return com.google.firebase.database.Transaction.success(currentData)
-                        currentData.value = curr + addMs
-                        return com.google.firebase.database.Transaction.success(currentData)
-                    }
-                    override fun onComplete(error: com.google.firebase.database.DatabaseError?, committed: Boolean, currentData: com.google.firebase.database.DataSnapshot?) {}
-                })
-                inboxRef.child("expiry_timestamp").runTransaction(object : com.google.firebase.database.Transaction.Handler {
-                    override fun doTransaction(currentData: com.google.firebase.database.MutableData): com.google.firebase.database.Transaction.Result {
-                        val curr = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(currentData.value) ?: return com.google.firebase.database.Transaction.success(currentData)
-                        currentData.value = curr + addMs
-                        return com.google.firebase.database.Transaction.success(currentData)
-                    }
-                    override fun onComplete(error: com.google.firebase.database.DatabaseError?, committed: Boolean, currentData: com.google.firebase.database.DataSnapshot?) {}
-                })
+                val cleanId = IdSanitizer.sanitizeAgentId(dev.deviceId)
+                RemoteSyncCoordinator.extendButterflyInvitation(cleanId, pointId, addMs)
             }
         } catch (e: Exception) {
             SystemLogger.e("DatabaseHelper", "extendButterflyPointTime error: ${e.message}")
@@ -6243,7 +6574,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             // 10. 🛡️ Closed-Loop Feedback Sweep for Online-Only Nodes (>7 Days Retention)
             try {
                 val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
-                com.jdroidx.jfindme.data.remote.FirebaseComm.enforce7DayCloudRetention(context, myAgentId)
+                RemoteSyncCoordinator.enforceCloudRetention(context, myAgentId)
             } catch (cloudSweepEx: Exception) {
                 SystemLogger.w("DatabaseHelper", "Cloud retention sweep note: ${cloudSweepEx.message}")
             }
@@ -6381,7 +6712,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             val cv = android.content.ContentValues().apply {
                 put(UserProfileTable.COL_MASTER_PIN_HASH, pinHash)
                 put(UserProfileTable.COL_SALT, salt)
-                put(UserProfileTable.COL_UPDATED_AT, com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp())
+                put(UserProfileTable.COL_UPDATED_AT, ForensicTimeUtils.getForensicTimestamp())
             }
             db.update(UserProfileTable.TABLE_NAME, cv, "${UserProfileTable.COL_IDENTITY_ID} = ?", arrayOf(identityId.toString())) > 0
         } catch (e: Exception) {
@@ -6417,7 +6748,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             val db = writableDatabase
             val cv = android.content.ContentValues().apply {
                 put(DeviceTable.COL_BATTERY_OPTIMIZATION_EXEMPT, if (exempt) 1 else 0)
-                put(DeviceTable.COL_UPDATED_AT, com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp())
+                put(DeviceTable.COL_UPDATED_AT, ForensicTimeUtils.getForensicTimestamp())
             }
             db.update(DeviceTable.TABLE_NAME, cv, "${DeviceTable.COL_DEVICE_ID} = ?", arrayOf(deviceId)) > 0
         } catch (e: Exception) {
@@ -6584,7 +6915,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     newStage == DeviceSharingTransactionTable.STAGE_ACCEPTED ||
                     newStage == DeviceSharingTransactionTable.STAGE_APPROVED)
 
-            val now = FirebaseComm.getForensicTimestamp()
+            val now = ForensicTimeUtils.getForensicTimestamp()
             val cv = ContentValues().apply {
                 put(DeviceSharingTable.COL_CURRENT_STATUS, newStage)
                 put(DeviceSharingTable.COL_IS_ACTIVE, if (isActive) 1 else 0)
@@ -6747,6 +7078,13 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             DevicePairingTable.logPairingWithRoles(db, pairId1, submasterDev, targetDev, role, "WARD", null, activeStatus)
             if (masterDev.isNotBlank() && masterDev != submasterDev) {
                 DevicePairingTable.logPairingWithRoles(db, pairId2, masterDev, submasterDev, "MASTER", role, null, activeStatus)
+            }
+
+            // 1b. 🛡️ Revive tombstones on active pairing / sharing
+            if (activeStatus == "PAIRED") {
+                reviveRosterNode(targetDev)
+                reviveRosterNode(submasterDev)
+                if (masterDev.isNotBlank()) reviveRosterNode(masterDev)
             }
 
             // 2. Ensure Roster Nodes exist

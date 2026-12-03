@@ -404,7 +404,8 @@ public class ForensicVaultExplorerActivity extends BaseActivityJava {
             } else {
                 TextView tvCloud = new TextView(this);
                 tvCloud.setText("CLOUD");
-                tvCloud.setTextSize(9);
+                tvCloud.setTextColor(getSecondaryTextColor());
+                tvCloud.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
                 tvCloud.setPadding(scale(10), 0, scale(10), 0);
                 actions.addView(tvCloud);
             }
@@ -430,7 +431,8 @@ public class ForensicVaultExplorerActivity extends BaseActivityJava {
             gd.setStroke(scale(2), getGradientOverlayText());
         } else {
             gd.setColor(Color.TRANSPARENT);
-            gd.setStroke(scale(1), Color.argb(100, 255, 255, 255)); // Subtle White Border for Dark Mode
+            boolean isDark = com.jdroidx.jfindme.ui.base.ThemeManager.isDarkTheme(getResolvedThemeId());
+            gd.setStroke(scale(1), isDark ? Color.argb(100, 255, 255, 255) : Color.argb(70, 15, 23, 42));
         }
         return gd;
     }
@@ -446,11 +448,10 @@ public class ForensicVaultExplorerActivity extends BaseActivityJava {
         if (isHeader) {
             tv.setTextColor(getGradientOverlayText());
             tv.setTypeface(null, Typeface.BOLD);
-            tv.setTextSize(14f); 
+            tv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY")); 
         } else {
-            // 🚀 L7 VIBRANCY: Ensure data is clearly visible on the dark background matrix
-            tv.setTextColor(Color.WHITE); 
-            tv.setTextSize(13f);
+            tv.setTextColor(getTextColor()); 
+            tv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         }
         return tv;
     }
@@ -462,7 +463,7 @@ public class ForensicVaultExplorerActivity extends BaseActivityJava {
             return;
         }
         String idVal = row.get(idCol);
-        new android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder delBuilder = new android.app.AlertDialog.Builder(this)
             .setTitle("Confirm Deletion")
             .setMessage("Purge record [" + idVal + "]?")
             .setPositiveButton("DELETE", (d, w) -> {
@@ -471,7 +472,8 @@ public class ForensicVaultExplorerActivity extends BaseActivityJava {
                     syncExplorer();
                 }
             })
-            .setNegativeButton("Abort", null).show();
+            .setNegativeButton("Abort", null);
+        showSafeDialog(delBuilder);
     }
 
     private void editLocalRecord(Map<String, String> row) {
@@ -488,6 +490,7 @@ public class ForensicVaultExplorerActivity extends BaseActivityJava {
             if (key.equals("IDENTITY_RESOLVED") || key.equals(idCol)) continue;
             TextView label = new TextView(this);
             label.setText(key.toUpperCase());
+            label.setTextColor(getTextColor());
             form.addView(label);
             EditText et = UiArchitect.createInputField(this, "FIELD_" + key);
             et.setText(row.get(key));
@@ -498,7 +501,7 @@ public class ForensicVaultExplorerActivity extends BaseActivityJava {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(form);
 
-        new android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder editBuilder = new android.app.AlertDialog.Builder(this)
             .setTitle("Edit Record")
             .setView(scroll)
             .setPositiveButton("UPDATE", (d, w) -> {
@@ -511,7 +514,22 @@ public class ForensicVaultExplorerActivity extends BaseActivityJava {
                     syncExplorer();
                 }
             })
-            .setNegativeButton("Cancel", null).show();
+            .setNegativeButton("Cancel", null);
+        showSafeDialog(editBuilder);
+    }
+
+    @Override
+    protected void onSaveCurrentState(android.os.Bundle outState) {
+        if (outState == null) return;
+        outState.putBoolean("VAULT_IS_GRID_VIEW", isGridView);
+        outState.putInt("VAULT_PAGE_OFFSET", listPageOffset);
+    }
+
+    @Override
+    protected void onUiRebuilt(android.os.Bundle savedState) {
+        if (savedState == null) return;
+        isGridView = savedState.getBoolean("VAULT_IS_GRID_VIEW", isGridView);
+        listPageOffset = savedState.getInt("VAULT_PAGE_OFFSET", listPageOffset);
     }
 
     private String findIdColumn(Map<String, String> row) {

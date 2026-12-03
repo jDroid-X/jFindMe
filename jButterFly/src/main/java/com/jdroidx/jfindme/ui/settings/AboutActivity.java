@@ -13,6 +13,14 @@ import android.widget.TextView;
 import com.jdroidx.jfindme.ui.base.BaseActivityJava;
 import com.jdroidx.jfindme.ui.base.UiArchitect;
 
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "AboutActivity"
+ * [Dependencies]       : Color, Typeface, Bundle
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class AboutActivity extends BaseActivityJava {
     @Override
     protected void setupLogic() {
@@ -52,7 +60,7 @@ public class AboutActivity extends BaseActivityJava {
         master.addView(title);
 
         TextView ver = new TextView(this);
-        ver.setText("ENTERPRISE BUILD: V" + com.jdroidx.jfindme.BuildConfig.VERSION_NAME + " (BUILD " + com.jdroidx.jfindme.BuildConfig.VERSION_CODE + ")");
+        ver.setText("ENTERPRISE BUILD: " + com.jdroidx.jfindme.BuildConfig.VERSION_NAME + " (BUILD " + com.jdroidx.jfindme.BuildConfig.VERSION_CODE + ")");
         ver.setTextColor(getSecondaryTextColor());
         ver.setAlpha(0.8f);
         UiArchitect.applyText(this, ver, "TEXT_MINI");
@@ -115,7 +123,7 @@ public class AboutActivity extends BaseActivityJava {
         TextView t = new TextView(this);
         t.setText(titleStr.toUpperCase());
         t.setTextColor(getGradientStart()); // Physically ties strings to active BaseActivity themes seamlessly!
-        t.setTextSize(13f);
+        t.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
         t.setTypeface(null, Typeface.BOLD);
         card.addView(t);
 
@@ -123,7 +131,7 @@ public class AboutActivity extends BaseActivityJava {
         d.setText(descStr);
         d.setTextColor(getTextColor());
         d.setAlpha(0.85f);
-        d.setTextSize(12f);
+        d.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         d.setPadding(0, 20, 0, 0); // Spacer between title and paragraph natively
         card.addView(d);
 
@@ -154,7 +162,7 @@ public class AboutActivity extends BaseActivityJava {
         TextView t = new TextView(this);
         t.setText(titleStr.toUpperCase());
         t.setTextColor(getTextColor());
-        t.setTextSize(14f);
+        t.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
         t.setTypeface(null, Typeface.BOLD);
         t.setGravity(Gravity.CENTER);
         row.addView(t);
@@ -162,7 +170,7 @@ public class AboutActivity extends BaseActivityJava {
         TextView s = new TextView(this);
         s.setText(subStr);
         s.setTextColor(getSecondaryTextColor());
-        s.setTextSize(11f);
+        s.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         s.setPadding(0, 10, 0, 0);
         s.setGravity(Gravity.CENTER);
         row.addView(s);

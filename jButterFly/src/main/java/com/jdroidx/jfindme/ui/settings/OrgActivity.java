@@ -52,7 +52,9 @@ public class OrgActivity extends BaseActivityJava {
         ImageView backBtn = new ImageView(this);
         backBtn.setImageResource(android.R.drawable.ic_menu_revert);
         backBtn.setColorFilter(getGradientOverlayText());
-        int bS = scale(60);
+        int bS = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int bPad = Math.max(4, bS / 6);
+        backBtn.setPadding(bPad, bPad, bPad, bPad);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(bS, bS);
         bLp.setMargins(0, 0, scale(20), 0);
         backBtn.setLayoutParams(bLp);
@@ -147,7 +149,6 @@ public class OrgActivity extends BaseActivityJava {
             tvLabel.setText(parts[1]);
             tvLabel.setTextColor(getGradientStart());
             UiArchitect.applyText(this, tvLabel, "TEXT_LABEL");
-            tvLabel.setTextSize(10f);
             tvLabel.setPadding(10, 25, 0, 10);
             container.addView(tvLabel);
 
@@ -156,7 +157,7 @@ public class OrgActivity extends BaseActivityJava {
             et.setHintTextColor(Color.argb(60, 128, 128, 128));
             et.setTextColor(getTextColor());
             et.setBackgroundColor(Color.TRANSPARENT);
-            et.setTextSize(14f);
+            et.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
             fieldMap.put(parts[0], et);
             
             container.addView(wrapInEnterpriseCapsule(et));

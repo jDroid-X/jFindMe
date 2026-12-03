@@ -9,6 +9,12 @@ import androidx.core.app.NotificationCompat
 import com.jdroidx.jfindme.utils.SystemLogger
 
 /**
+ * ============================================================================
+ * [Variables]          : vibrator, notificationManager, policy
+ * [Constants]          : TAG = "AlertManager", CHANNEL_ID = "sos_alerts", NOTIFICATION_ID = 911
+ * [Dependencies]       : NotificationPolicyController, SystemLogger, NotificationCompat
+ * [Integration Points] : AcousticSirenActivity, FCMService, NotifActivity
+ * ============================================================================
  * AlertManager: Handles emergency SOS signaling and notifications.
  * Integration Fix: Ensure singleton object accessibility.
  */
@@ -21,6 +27,12 @@ object AlertManager {
     @JvmOverloads
     fun vibrate(context: Context, durationMs: Long = 300) {
         try {
+            val policy = NotificationPolicyController.getInstance(context)
+            if (policy.isAllNotificationsOff()) {
+                SystemLogger.d(TAG, "Vibrate suppressed by NotificationPolicyController.")
+                return
+            }
+
             val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
             val hapticEnabled = prefs.getBoolean("pref_haptic_feedback", true)
             if (!hapticEnabled) return
@@ -44,6 +56,12 @@ object AlertManager {
     @JvmStatic
     fun triggerLocalSOSFeedback(context: Context) {
         try {
+            val policy = NotificationPolicyController.getInstance(context)
+            if (!policy.isSosOverrideAllowed() || policy.isAllNotificationsOff()) {
+                SystemLogger.d(TAG, "Local SOS haptic feedback suppressed by NotificationPolicyController.")
+                return
+            }
+
             val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
             val hapticEnabled = prefs.getBoolean("pref_haptic_feedback", true)
             if (!hapticEnabled) return
@@ -67,6 +85,12 @@ object AlertManager {
 
     @JvmStatic
     fun showSosNotification(context: Context, userName: String) {
+        val policy = NotificationPolicyController.getInstance(context)
+        if (!policy.isSosOverrideAllowed()) {
+            SystemLogger.d(TAG, "SOS notification suppressed by policy.")
+            return
+        }
+
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -102,6 +126,12 @@ object AlertManager {
     @Synchronized
     fun playRingBeaconAlarm(context: Context, durationSeconds: Int = 30) {
         try {
+            val policy = NotificationPolicyController.getInstance(context)
+            if (!policy.isSosOverrideAllowed() || policy.isAllNotificationsOff()) {
+                SystemLogger.d(TAG, "playRingBeaconAlarm suppressed by NotificationPolicyController.")
+                return
+            }
+
             val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
             val audioEnabled = prefs.getBoolean("pref_audio_alerts", true)
             if (!audioEnabled) {
@@ -214,6 +244,12 @@ object AlertManager {
     @JvmStatic
     fun triggerGeofenceHapticAlert(context: Context) {
         try {
+            val policy = NotificationPolicyController.getInstance(context)
+            if (!policy.isGeofenceAllowed()) {
+                SystemLogger.d(TAG, "Geofence haptic alert suppressed by NotificationPolicyController.")
+                return
+            }
+
             val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
             val hapticMaster = prefs.getBoolean("pref_haptic_feedback", true)
             if (!hapticMaster) return

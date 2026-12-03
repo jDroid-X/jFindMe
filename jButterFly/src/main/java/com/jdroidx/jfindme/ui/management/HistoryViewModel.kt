@@ -221,12 +221,15 @@ class HistoryViewModel(application: android.app.Application) : BaseViewModel(app
                 if (dbHelper.isDeviceDeleted(cleanId, activeGroup)) continue
                 if (!com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(cleanId)) continue
                 
-                val ssotName = dbHelper.getDeviceCentricName(cleanId)
+                val rawSsotName = dbHelper.getDeviceCentricName(cleanId)
+                val ssotName = rawSsotName.replace(Regex("(?i)\\s*[\\[\\(]LINKED.*[\\]\\)]"), "").trim()
                 val name = if (ssotName.isNotBlank() && !ssotName.startsWith("Agent_", true)) {
                     ssotName
                 } else {
                     val dossier = dbHelper.getLocalDossier(cleanId)
-                    dossier["name"]?.takeIf { it.isNotBlank() && !it.startsWith("Agent_", true) } ?: "Device ($cleanId)"
+                    val rawDossierName = dossier["name"] ?: ""
+                    val cleanDossier = rawDossierName.replace(Regex("(?i)\\s*[\\[\\(]LINKED.*[\\]\\)]"), "").trim()
+                    cleanDossier.takeIf { it.isNotBlank() && !it.startsWith("Agent_", true) } ?: "Device ($cleanId)"
                 }
                 
                 val rawRole = dbHelper.getRoleForDevice(cleanId)

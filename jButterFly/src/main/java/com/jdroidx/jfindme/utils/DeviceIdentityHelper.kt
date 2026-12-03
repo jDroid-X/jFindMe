@@ -23,7 +23,7 @@ object DeviceIdentityHelper {
     private const val KEY_CACHED_RAW_HARDWARE_ID = "cached_raw_hardware_id"
     private const val KEYSTORE_ALIAS_SILICON = "jfindme_silicon_anchor_key"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-    val CANONICAL_ROSTER_IDS = listOf("2T929153", "2C811042", "F8CAFC67", "4379A761", "2D113789")
+    val CANONICAL_ROSTER_IDS = emptyList<String>()
 
     /**
      * [Variables] context, appCtx, dynamicIds | [Constants] CANONICAL_ROSTER_IDS | [Dependencies] RegistryManager, Context | [Integration Points] Canonical Roster Resolution
@@ -72,9 +72,9 @@ object DeviceIdentityHelper {
         val fleetIds = if (appCtx != null) {
             RegistryManager.getFleetHardwareMapping(appCtx).values.map { it.uppercase() }.toSet()
         } else {
-            CANONICAL_ROSTER_IDS.map { it.uppercase() }.toSet()
+            emptySet()
         }
-        return fleetIds.contains(clean) || CANONICAL_ROSTER_IDS.contains(clean)
+        return fleetIds.contains(clean)
     }
 
     @Volatile
@@ -99,6 +99,7 @@ object DeviceIdentityHelper {
      * Returns the raw hardware silicon serial or Android ID from secure settings.
      * Thread-safe and cached to prevent SELinux audit denials and telephony identifier checks.
      */
+    @android.annotation.SuppressLint("MissingPermission", "HardwareIds")
     @JvmStatic
     fun getRawAndroidId(context: Context): String {
         // [Variables] rawAndroidIdCache, cached, resolved, cleanFinal | [Constants] FALLBACK_RAW, KEY_CACHED_RAW_HARDWARE_ID | [Dependencies] Settings.Secure, RegistryManager | [Integration Points] MultiMarkerEngine, LocationRepository SSOT
@@ -128,11 +129,13 @@ object DeviceIdentityHelper {
 
         if (resolved == null) {
             try {
-                val serial = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val serial = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                     try { Build.getSerial() } catch (e: SecurityException) { Build.SERIAL }
-                } else {
+                } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                     @Suppress("DEPRECATION")
                     Build.SERIAL
+                } else {
+                    null
                 }
                 if (!serial.isNullOrBlank() && serial != "UNKNOWN") {
                     val cleanSerial = serial.uppercase().filter { it.isLetterOrDigit() }
@@ -334,7 +337,8 @@ object DeviceIdentityHelper {
         }
     }
 
-    private fun readPersistentAnchor(context: Context): String? {
+    @JvmStatic
+    fun readPersistentAnchor(context: Context): String? {
         for (file in getPersistentAnchorFiles(context)) {
             try {
                 if (file.exists() && file.canRead()) {
@@ -347,6 +351,26 @@ object DeviceIdentityHelper {
             } catch (e: Exception) { }
         }
         return null
+    }
+
+    /**
+     * [Variables] anchor | [Constants] None | [Dependencies] Context, isValidAgentId | [Integration Points] SplashActivity, AuthActivity
+     * 🛡️ Verifies whether this hardware carries a persistent silicon anchor surviving reinstallation.
+     */
+    @JvmStatic
+    fun hasPersistentSiliconAnchor(context: Context): Boolean {
+        val anchor = readPersistentAnchor(context)
+        return isValidAgentId(anchor)
+    }
+
+    /**
+     * [Variables] localAgentId | [Constants] CANONICAL_ROSTER_IDS | [Dependencies] Context, isCanonicalRosterId, hasPersistentSiliconAnchor | [Integration Points] Reinstall Verification
+     * 🛡️ SSOT Verification Sentinel for Existing Hardware Reinstallation
+     */
+    @JvmStatic
+    fun isExistingDevice(context: Context): Boolean {
+        val localAgentId = getOrGenerateAgentId(context)
+        return isCanonicalRosterId(localAgentId) || hasPersistentSiliconAnchor(context)
     }
 
     /**
@@ -392,6 +416,7 @@ object DeviceIdentityHelper {
         val isDualSim: Boolean
     )
 
+    @android.annotation.SuppressLint("MissingPermission", "HardwareIds")
     @JvmStatic
     fun getHardwareSpecs(context: Context): DeviceHardwareInfo {
         val brand = Build.BRAND ?: "UNKNOWN"
@@ -436,7 +461,10 @@ object DeviceIdentityHelper {
                 ) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
                 if (hasPhoneState) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        imei1 = "RESTRICTED_API29+"
+                        if (isDualSim) imei2 = "RESTRICTED_API29+"
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         try {
                             imei1 = tm.getImei(0) ?: tm.imei ?: ""
                         } catch (e: SecurityException) {

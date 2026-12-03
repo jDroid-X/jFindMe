@@ -11,6 +11,14 @@ import android.widget.EditText
  * generated form fields. In Android, dynamically created EditTexts lack IDs by default,
  * breaking keyboard "Next" navigation.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "FormUtils"
+ * [Dependencies]       : View, EditorInfo, EditText
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object FormUtils {
 
     /**

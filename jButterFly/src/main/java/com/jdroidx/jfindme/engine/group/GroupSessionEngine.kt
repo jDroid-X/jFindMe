@@ -12,6 +12,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
  * Isolates your multiplayer visibility pool exclusively to a private channel of Firebase IDs.
  * Bypasses the public global S2 grid completely for high-performance 'Instanced' tracking.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "GroupSessionEngine"
+ * [Dependencies]       : FirebaseAuth, DataSnapshot, DatabaseError
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object GroupSessionEngine {
 
     private const val TAG = "AvatarGroupEngine"

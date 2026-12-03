@@ -135,23 +135,12 @@ public class NetworkGatewayActivity extends BaseActivityJava {
     private com.jdroidx.jfindme.data.repository.DeviceRepository db;
     private String forensicAgentId = "";
     private String safeUid = "LOCAL_DEVICE";
-    private AlertDialog activeDialog = null;
-
     private void dismissActiveDialog() {
-        if (activeDialog != null && activeDialog.isShowing()) {
-            try {
-                activeDialog.dismiss();
-            } catch (Exception ignored) {}
-        }
-        activeDialog = null;
+        dismissActiveSafeDialog();
     }
 
     private void showSafeDialog(AlertDialog dialog) {
-        if (isFinishing() || isDestroyed() || dialog == null) return;
-        dismissActiveDialog();
-        activeDialog = dialog;
-        dialog.show();
-        applyDialogTheme(dialog);
+        super.showSafeDialog((android.app.Dialog) dialog);
     }
 
     // Reactive SSOT Observers & Listeners
@@ -481,7 +470,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         ImageView btnHistory = new ImageView(this);
         btnHistory.setImageResource(android.R.drawable.ic_menu_recent_history);
         btnHistory.setColorFilter(getGradientOverlayText());
-        int iSize = UiArchitect.getResponsiveIconSize(this, "ICON_SMALL");
+        int iSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
         LinearLayout.LayoutParams histLp = new LinearLayout.LayoutParams(iSize, iSize);
         histLp.setMargins(0, 0, scale(12), 0);
         btnHistory.setLayoutParams(histLp);
@@ -552,20 +541,21 @@ public class NetworkGatewayActivity extends BaseActivityJava {
             String badge = "ACTIVE".equalsIgnoreCase(stage) ? "🟢 ACTIVE" : ("TIMED_OUT".equalsIgnoreCase(stage) ? "🔴 TIMED OUT" : ("REVOKED".equalsIgnoreCase(stage) ? "⚪ REVOKED" : "🟡 " + stage));
             tvTitle.setText(badge + " • Role: " + role);
             tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
-            tvTitle.setTextColor(Color.WHITE);
+            tvTitle.setTextColor(getTextColor());
+            tvTitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
             card.addView(tvTitle);
 
             TextView tvFlow = new TextView(this);
             tvFlow.setText("Peer: " + actor + " ➔ " + recipient + " | " + time);
-            tvFlow.setTextColor(Color.parseColor("#B0BEC5"));
-            tvFlow.setTextSize(12f);
+            tvFlow.setTextColor(getSecondaryTextColor());
+            tvFlow.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
             card.addView(tvFlow);
 
             if (reason != null && !reason.isEmpty() && !reason.equals("null")) {
                 TextView tvNotes = new TextView(this);
                 tvNotes.setText("Details: " + reason);
-                tvNotes.setTextColor(Color.parseColor("#90A4AE"));
-                tvNotes.setTextSize(11f);
+                tvNotes.setTextColor(getSecondaryTextColor());
+                tvNotes.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
                 tvNotes.setPadding(0, scale(4), 0, 0);
                 card.addView(tvNotes);
             }
@@ -626,7 +616,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         // Quick profile link icon
         ImageView editIcon = new ImageView(this);
-        editIcon.setImageResource(android.R.drawable.ic_menu_manage);
+        editIcon.setImageResource(com.jdroidx.jfindme.R.drawable.ic_edit);
         editIcon.setColorFilter(getGradientStart());
         int iconSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
         card.addView(editIcon, new LinearLayout.LayoutParams(iconSize, iconSize));
@@ -1376,26 +1366,19 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         card.setPadding(pad, pad, pad, pad);
 
         String selfAgent = (forensicAgentId != null && !forensicAgentId.isEmpty()) ? forensicAgentId : RegistryManager.getAgentId(this);
-        String hostId = com.jdroidx.jfindme.utils.DevicePresentationResolver.getCircleHostDeviceId(this, null);
         boolean isSelfHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(this, selfAgent, null);
 
-        // Owner/Host Avatar (100% True Circular Masking with Theme Ring)
-        // [Variables] avatar, avBg, avSize, hostAvatar, hostId, isSelfHost | [Constants] None | [Dependencies] AvatarLoader, GradientDrawable, DevicePresentationResolver | [Integration Points] buildRootGuardianAnchor SSOT circular avatar
+        // Owner/Self Avatar (100% True Circular Masking with Theme Ring)
+        // [Variables] avatar, avBg, avSize, selfAgent, isSelfHost | [Constants] None | [Dependencies] AvatarLoader, GradientDrawable, DevicePresentationResolver | [Integration Points] buildRootGuardianAnchor SSOT circular avatar
         ImageView avatar = new ImageView(this);
-        if (isSelfHost) {
-            AvatarLoader.bindCurrentUserAvatar(this, avatar);
-        } else {
-            String defaultHostAvatar = "AV_" + hostId + "_01";
-            String hostAvatar = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveAvatarId(this, hostId, defaultHostAvatar);
-            AvatarLoader.bindAvatar(this, avatar, hostId, hostAvatar);
-        }
+        AvatarLoader.bindCurrentUserAvatar(this, avatar);
         AvatarLoader.applyCircularShape(avatar);
         GradientDrawable avBg = new GradientDrawable();
         avBg.setShape(GradientDrawable.OVAL);
         avBg.setColor(getPrimaryColor());
         avBg.setStroke(scale(2), getGradientStart());
         avatar.setBackground(avBg);
-        int avSize = scale(52);
+        int avSize = UiArchitect.getUniversalAvatarSize(this);
         card.addView(avatar, new LinearLayout.LayoutParams(avSize, avSize));
 
         // Details
@@ -1407,15 +1390,17 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         TextView tvName = new TextView(this);
         TextView tvSub = new TextView(this);
 
+        String myName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, selfAgent, RegistryManager.getUserNickname(this));
         if (isSelfHost) {
-            String myName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, selfAgent, RegistryManager.getUserNickname(this));
             tvName.setText("👑 YOU (MASTER GUARDIAN)");
             tvSub.setText("🟢 ONLINE NOW ● " + myName.toUpperCase());
         } else {
-            String dynamicHostName = RegistryManager.getCircleHostName(this);
-            String hostName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, hostId, dynamicHostName != null && !dynamicHostName.isEmpty() ? dynamicHostName : "Master Guardian");
-            tvName.setText("👑 " + hostName.toUpperCase() + " (MASTER GUARDIAN)");
-            tvSub.setText("🟢 CIRCLE HOST ● ACTIVE NETWORK ANCHOR");
+            String myRole = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveRoleString(this, selfAgent, null, selfAgent);
+            if (myRole == null || myRole.isEmpty() || "Member".equalsIgnoreCase(myRole)) {
+                myRole = "Device Owner";
+            }
+            tvName.setText("👑 YOU (" + myRole.toUpperCase() + ")");
+            tvSub.setText("🟢 ONLINE NOW ● " + myName.toUpperCase());
         }
         tvName.setTextColor(getTextColor());
         tvName.setTypeface(null, Typeface.BOLD);
@@ -1520,9 +1505,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                 : java.util.Collections.emptySet();
 
         String selfAgent = (forensicAgentId != null && !forensicAgentId.isEmpty()) ? forensicAgentId : RegistryManager.getAgentId(this);
-        String hostId = com.jdroidx.jfindme.utils.DevicePresentationResolver.getCircleHostDeviceId(this, null);
-        boolean isSelfHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(this, selfAgent, null);
-        String anchorNodeId = isSelfHost ? selfAgent : hostId;
+        String anchorNodeId = selfAgent;
 
         for (Map<String, Object> node : currentCachedRoster) {
             String uid = (String) node.get("uid_1");
@@ -1531,25 +1514,35 @@ public class NetworkGatewayActivity extends BaseActivityJava {
             if (uid == null) uid = "UNKNOWN_UID";
 
             String cleanUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid);
+            if (!com.jdroidx.jfindme.utils.DeviceIdentityHelper.isValidAgentId(cleanUid) && !com.jdroidx.jfindme.utils.DeviceIdentityHelper.isValidAgentId(uid)) {
+                SystemLogger.INSTANCE.w(TAG, "rebuildRoster: skipping invalid non-agent ID node / auth UID: " + uid);
+                continue;
+            }
+            if (com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(this, cleanUid) ||
+                com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(this, uid)) {
+                SystemLogger.INSTANCE.w(TAG, "rebuildRoster: permanently skipping decommissioned ghost node: " + uid);
+                continue;
+            }
             boolean isSelf = isSelfNode(uid, node);
 
-            // 👑 Skip whichever node is currently rendered in the top Root Guardian Anchor
+            // 👑 Skip self/anchor node (rendered in the top Root Guardian Anchor)
             boolean isAnchorNode = (anchorNodeId != null && !anchorNodeId.isEmpty() && 
                     (uid.equalsIgnoreCase(anchorNodeId) || cleanUid.equalsIgnoreCase(anchorNodeId)));
-            if (isAnchorNode && selectedRosterSubTab == ROSTER_SUBTAB_FAMILY) {
-                SystemLogger.INSTANCE.i(TAG, "rebuildRoster: node " + uid + " isAnchorNode=true, skipping in member list");
+            if (isSelf || isAnchorNode) {
+                SystemLogger.INSTANCE.i(TAG, "rebuildRoster: node " + uid + " isSelf/isAnchorNode=true, skipping in member list");
                 continue;
             }
 
-            // [Variables] primeTarget: String, isPrime: boolean, canon: String, cleanUid: String, actGrp: String, ssotRole: String, primeChildId: String, isPrimeChild: boolean, isChild: boolean, isSpouse: boolean, isGuardian: boolean, isFriend: boolean, isDecom: boolean, isDel: boolean | [Constants] "Member" | [Dependencies] RegistryManager, DeviceIdentityHelper, DeviceRepository, DevicePresentationResolver | [Integration Points] NetworkGatewayActivity dynamic roster categorization & SSOT Identity
+            // [Variables] primeTarget: String, isPrime: boolean, canon: String, cleanUid: String, actGrp: String, ssotRole: String, primeChildId: String, isPrimeChild: boolean, isChild: boolean, isSpouse: boolean, isGuardian: boolean, isFriend: boolean, isDecom: boolean, isDel: boolean, isCanonical: boolean | [Constants] "Member" | [Dependencies] RegistryManager, DeviceIdentityHelper, DeviceRepository, DevicePresentationResolver | [Integration Points] NetworkGatewayActivity dynamic roster categorization & SSOT Identity
             // 🛡️ Scoped Connected Device SSOT: strictly isolate to respective connected peers and prime target
             String primeTarget = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetDeviceId(this);
             String actGrp = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(this);
             String canon = repoLocal.resolveAgentIdLocally(uid);
 
-            boolean isDecom = com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(this, cleanUid) ||
-                com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(this, uid);
-            boolean isDel = repoLocal.isDeviceDeleted(cleanUid, actGrp) || repoLocal.isDeviceDeleted(uid, actGrp);
+            boolean isCanonical = com.jdroidx.jfindme.utils.DeviceIdentityHelper.isCanonicalRosterId(cleanUid) || com.jdroidx.jfindme.utils.DeviceIdentityHelper.isCanonicalRosterId(uid);
+            boolean isDecom = !isCanonical && (com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(this, cleanUid) ||
+                com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(this, uid));
+            boolean isDel = !isCanonical && (repoLocal.isDeviceDeleted(cleanUid, actGrp) || repoLocal.isDeviceDeleted(uid, actGrp));
 
             if (isDecom || isDel) {
                 SystemLogger.INSTANCE.i(TAG, "rebuildRoster: node " + uid + " isDecom=" + isDecom + " isDel=" + isDel + ", skipping");
@@ -1633,7 +1626,9 @@ public class NetworkGatewayActivity extends BaseActivityJava {
             } else if (isFriend) {
                 friends.add(node);
             } else {
-                guardians.add(node); // Default adult / family members to guardians, never child
+                // 🛡️ Unclassified nodes default to Friends, not Guardians.
+                // Only explicit guardian/parent/admin roles belong in family guardians section.
+                friends.add(node);
             }
         }
 
@@ -1830,7 +1825,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         avBg.setColor(getPrimaryColor());
         avBg.setStroke(scale(2), accentColor);
         avatar.setBackground(avBg);
-        int avSize = scale(52);
+        int avSize = UiArchitect.getUniversalAvatarSize(this);
         card.addView(avatar, new LinearLayout.LayoutParams(avSize, avSize));
 
         // Details Block
@@ -2253,7 +2248,6 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         String[] roles = {"Father", "Mother", "Guardian", "Spouse", "Child", "Friends"};
         String[] icons = {"👑", "👑", "🛡️", "💍", "🧸", "🤝"};
         AlertDialog dialog = new AlertDialog.Builder(this).create();
-        activeDialog = dialog;
 
         for (int i = 0; i < roles.length; i++) {
             final String role = roles[i];
@@ -2284,10 +2278,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         sv.addView(container);
         dialog.setView(sv);
-        if (!isFinishing() && !isDestroyed()) {
-            dialog.show();
-            applyDialogTheme(dialog);
-        }
+        showSafeDialog(dialog);
     }
 
     private void showRoleSelectionDialogBeforeJoin(String code) {
@@ -2325,11 +2316,12 @@ public class NetworkGatewayActivity extends BaseActivityJava {
             "✓ 30-Day Rolling Storage Limit on Location History",
             "✓ One-Click Right to Erasure / Unlink at any time"
         };
+        boolean isDarkMode = com.jdroidx.jfindme.ui.base.ThemeManager.isDarkTheme(getResolvedThemeId());
         for (String clause : clauses) {
             TextView cTv = new TextView(this);
             cTv.setText(clause);
-            cTv.setTextColor(Color.parseColor("#00E676"));
-            cTv.setTextSize(scaleText(11f));
+            cTv.setTextColor(isDarkMode ? Color.parseColor("#00E676") : Color.parseColor("#047857"));
+            UiArchitect.applyText(this, cTv, "TEXT_MINI");
             cTv.setTypeface(null, Typeface.BOLD);
             cTv.setPadding(0, 0, 0, scale(6));
             container.addView(cTv);

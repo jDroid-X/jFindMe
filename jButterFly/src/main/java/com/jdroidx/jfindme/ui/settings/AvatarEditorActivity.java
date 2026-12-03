@@ -14,11 +14,20 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.content.Context;
 import com.jdroidx.jfindme.ui.base.BaseActivityJava;
+import com.jdroidx.jfindme.ui.base.UiArchitect;
 import com.jdroidx.jfindme.utils.SystemLogger;
 
 /**
  * Phase 3 Architecture: Avatar Editor (Marketplace + Identity Mirror).
  * Implements strict Horizontal Tab Categories, Component Selectors, and Animation Toggles.
+ */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "AvatarEditorActivity"
+ * [Dependencies]       : Color, Typeface, Gravity
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
  */
 public class AvatarEditorActivity extends BaseActivityJava {
 
@@ -27,6 +36,7 @@ public class AvatarEditorActivity extends BaseActivityJava {
     private LinearLayout inventoryOptionsGrid;
     private android.widget.EditText nameEntryField;
     private boolean isModelLoading = false;
+    private String currentActiveCategory = "AVATARS";
     private ProfileViewModel profileViewModel;
 
     // 🦋 Premium Enterprise Bridge: Links WebGL 3D Context to Android Native UI
@@ -69,7 +79,9 @@ public class AvatarEditorActivity extends BaseActivityJava {
         ImageView backBtn = new ImageView(this);
         backBtn.setImageResource(android.R.drawable.ic_menu_revert);
         backBtn.setColorFilter(getGradientOverlayText());
-        int bS = scale(60);
+        int bS = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int bPad = Math.max(4, bS / 6);
+        backBtn.setPadding(bPad, bPad, bPad, bPad);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(bS, bS);
         bLp.setMargins(0, 0, scale(20), 0);
         backBtn.setLayoutParams(bLp);
@@ -81,7 +93,7 @@ public class AvatarEditorActivity extends BaseActivityJava {
         String currentNick = prefs.getString("user_nickname", prefs.getString("user_name", "Citizen"));
         nameEntryField.setText(currentNick);
         nameEntryField.setTextColor(getGradientOverlayText());
-        nameEntryField.setTextSize(24);
+        nameEntryField.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_HEADER"));
         nameEntryField.setTypeface(null, Typeface.BOLD);
         nameEntryField.setBackground(null);
         nameEntryField.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
@@ -109,9 +121,10 @@ public class AvatarEditorActivity extends BaseActivityJava {
         topRow.addView(nameEntryField);
         
         ImageView editIcon = new ImageView(this);
-        editIcon.setImageResource(android.R.drawable.ic_menu_edit);
+        editIcon.setImageResource(com.jdroidx.jfindme.R.drawable.ic_edit);
         editIcon.setColorFilter(getGradientOverlayText());
-        topRow.addView(editIcon, new LinearLayout.LayoutParams(scale(60), scale(60)));
+        editIcon.setPadding(bPad, bPad, bPad, bPad);
+        topRow.addView(editIcon, new LinearLayout.LayoutParams(bS, bS));
         
         header.addView(topRow);
 
@@ -119,7 +132,7 @@ public class AvatarEditorActivity extends BaseActivityJava {
         subtitle.setText("Identity Mirror & Genetic Blueprint Engine");
         subtitle.setTextColor(getGradientOverlayText());
         subtitle.setAlpha(0.8f);
-        subtitle.setTextSize(12);
+        subtitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         subtitle.setPadding(0, 10, 0, 0);
         header.addView(subtitle);
 
@@ -332,13 +345,14 @@ public class AvatarEditorActivity extends BaseActivityJava {
         stage.addView(renderingStageWindow, stageParams);
 
         // 🧠 RULE-BASED CUSTOMIZATION
+        boolean isDarkMode = com.jdroidx.jfindme.ui.base.ThemeManager.isDarkTheme(getResolvedThemeId());
         TextView aiSuggestionBar = new TextView(this);
         String smartestOutfit = com.jdroidx.jfindme.engine.avatar.AvatarSmartEngine.INSTANCE.generateLocationBasedSuggestions(18.52, 73.85);
         aiSuggestionBar.setText("💡 " + smartestOutfit);
-        aiSuggestionBar.setTextColor(Color.parseColor("#00E676"));
-        aiSuggestionBar.setTextSize(12);
+        aiSuggestionBar.setTextColor(isDarkMode ? Color.parseColor("#00E676") : Color.parseColor("#047857"));
+        aiSuggestionBar.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         aiSuggestionBar.setGravity(Gravity.CENTER);
-        aiSuggestionBar.setBackgroundColor(Color.parseColor("#33004400"));
+        aiSuggestionBar.setBackgroundColor(isDarkMode ? Color.parseColor("#33004400") : Color.parseColor("#1A047857"));
         aiSuggestionBar.setPadding(0, 20, 0, 20);
 
         RelativeLayout.LayoutParams suggestionParams = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -349,7 +363,7 @@ public class AvatarEditorActivity extends BaseActivityJava {
         TextView hint = new TextView(this);
         hint.setText("🔍 PINCH & CUBE ROTATE");
         hint.setTextColor(getSecondaryTextColor());
-        hint.setTextSize(10);
+        hint.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         RelativeLayout.LayoutParams hintParams = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hintParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
         hintParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
@@ -411,7 +425,7 @@ public class AvatarEditorActivity extends BaseActivityJava {
         TextView chip = new TextView(this);
         chip.setText(text);
         chip.setTextColor(getTextColor());
-        chip.setTextSize(9f);
+        chip.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         chip.setTypeface(null, Typeface.BOLD);
         chip.setPadding(40, 15, 40, 15);
         chip.setGravity(Gravity.CENTER);
@@ -445,7 +459,7 @@ public class AvatarEditorActivity extends BaseActivityJava {
             TextView animBtn = new TextView(this);
             animBtn.setText(b);
             animBtn.setTextColor(getTextColor());
-            animBtn.setTextSize(10f);
+            animBtn.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
             animBtn.setTypeface(null, Typeface.BOLD);
             animBtn.setGravity(Gravity.CENTER);
             
@@ -489,7 +503,7 @@ public class AvatarEditorActivity extends BaseActivityJava {
             TextView tab = new TextView(this);
             tab.setText(cat);
             tab.setTextColor(getTextColor());
-            tab.setTextSize(12);
+            tab.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
             tab.setTypeface(null, Typeface.BOLD);
             tab.setPadding(50, 20, 50, 20);
             
@@ -514,6 +528,7 @@ public class AvatarEditorActivity extends BaseActivityJava {
     }
 
     private void loadInventoryItems(String category) {
+        currentActiveCategory = category;
         inventoryOptionsGrid.removeAllViews();
         com.jdroidx.jfindme.engine.avatar.AvatarSmartEngine.INSTANCE.preemptivelyCacheAssets(category.toLowerCase(), 1);
 
@@ -569,9 +584,9 @@ public class AvatarEditorActivity extends BaseActivityJava {
         // Search Filter Textbox
         android.widget.EditText searchBox = new android.widget.EditText(this);
         searchBox.setHint("🔍 Search 50 Avatars (e.g. King, Detective, Jane)...");
-        searchBox.setHintTextColor(Color.argb(140, 148, 163, 184));
+        searchBox.setHintTextColor(getSecondaryTextColor());
         searchBox.setTextColor(getTextColor());
-        searchBox.setTextSize(14);
+        searchBox.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
         searchBox.setSingleLine(true);
         searchBox.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         
@@ -634,7 +649,7 @@ public class AvatarEditorActivity extends BaseActivityJava {
                 }
                 thumb.setImageResource(dynamicResId != 0 ? dynamicResId : android.R.drawable.ic_menu_gallery);
                 thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                int uSize = scale(48);
+                int uSize = UiArchitect.getUniversalAvatarSize(this);
                 card.addView(thumb, new LinearLayout.LayoutParams(uSize, uSize));
 
                 // Metadata Text Column
@@ -643,30 +658,34 @@ public class AvatarEditorActivity extends BaseActivityJava {
                 col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
                 col.setPadding(25, 0, 0, 0);
 
+                boolean isDarkMode = com.jdroidx.jfindme.ui.base.ThemeManager.isDarkTheme(getResolvedThemeId());
+                int activeEmerald = isDarkMode ? Color.parseColor("#00E676") : Color.parseColor("#047857");
+
                 TextView title = new TextView(this);
                 title.setText(baseId + ". " + avName);
-                title.setTextColor(isEquipped ? Color.parseColor("#00E676") : getTextColor());
-                title.setTextSize(15);
+                title.setTextColor(isEquipped ? activeEmerald : getTextColor());
+                title.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
                 title.setTypeface(null, Typeface.BOLD);
                 col.addView(title);
 
                 TextView sub = new TextView(this);
                 sub.setText("Tier: " + rarity + "  ●  ID: #" + baseId + (isEquipped ? "  [ACTIVE]" : ""));
-                sub.setTextColor(isEquipped ? Color.parseColor("#00E676") : Color.parseColor("#94A3B8"));
-                sub.setTextSize(11);
+                sub.setTextColor(isEquipped ? activeEmerald : getSecondaryTextColor());
+                sub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
                 col.addView(sub);
                 card.addView(col);
 
                 // Tick Box Indicator
+                int tFill = isEquipped ? activeEmerald : Color.argb(160, 100, 116, 139);
                 TextView tick = new TextView(this);
                 tick.setText(isEquipped ? "✓" : "☐");
-                tick.setTextColor(Color.WHITE);
-                tick.setTextSize(isEquipped ? 12 : 14);
+                tick.setTextColor(isEquipped ? com.jdroidx.jfindme.ui.base.ThemeManager.getContrastTextColor(tFill) : Color.WHITE);
+                tick.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
                 tick.setTypeface(null, Typeface.BOLD);
                 tick.setGravity(Gravity.CENTER);
                 android.graphics.drawable.GradientDrawable tBg = new android.graphics.drawable.GradientDrawable();
                 tBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-                tBg.setColor(isEquipped ? Color.parseColor("#00E676") : Color.argb(160, 100, 116, 139));
+                tBg.setColor(tFill);
                 tick.setBackground(tBg);
                 int tSize = scale(28);
                 card.addView(tick, new LinearLayout.LayoutParams(tSize, tSize));
@@ -720,8 +739,7 @@ public class AvatarEditorActivity extends BaseActivityJava {
                         })
                         .setNegativeButton("Cancel", null)
                         .create();
-                    optDialog.show();
-                    applyDialogTheme(optDialog);
+                    showSafeDialog(optDialog);
                 });
 
                 listContainer.addView(card);
@@ -793,25 +811,26 @@ public class AvatarEditorActivity extends BaseActivityJava {
         textBlock.setPadding(40, 0, 0, 0);
         
         // 🧠 QA Fix: Human Readable Identity (Strip extension boundaries)
+        boolean isDarkMode = com.jdroidx.jfindme.ui.base.ThemeManager.isDarkTheme(getResolvedThemeId());
         String cleanName = itemName.replace(".vrm", "").replace("_", " ").toUpperCase();
         TextView name = new TextView(this);
         name.setText(cleanName);
         name.setTextColor(getTextColor()); // Resolves missing bounds on light themes
-        name.setTextSize(16);
+        name.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
         name.setTypeface(null, Typeface.BOLD);
         textBlock.addView(name);
         
         if (coinCost > 0) {
             TextView lockStatus = new TextView(this);
             lockStatus.setText("🔒 LOCKED - " + coinCost + " Coins");
-            lockStatus.setTextColor(Color.parseColor("#FF00DD"));
-            lockStatus.setTextSize(12);
+            lockStatus.setTextColor(isDarkMode ? Color.parseColor("#F472B6") : Color.parseColor("#9D174D"));
+            lockStatus.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
             textBlock.addView(lockStatus);
         } else {
             TextView equipStatus = new TextView(this);
             equipStatus.setText("🔓 UNLOCKED");
-            equipStatus.setTextColor(Color.parseColor("#00DDFF"));
-            equipStatus.setTextSize(12);
+            equipStatus.setTextColor(isDarkMode ? Color.parseColor("#22D3EE") : Color.parseColor("#0E7490"));
+            equipStatus.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
             textBlock.addView(equipStatus);
         }
         row.addView(textBlock);
@@ -931,6 +950,20 @@ public class AvatarEditorActivity extends BaseActivityJava {
     }
 
     @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (renderingStageWindow != null) {
+            try {
+                renderingStageWindow.loadUrl("about:blank");
+                renderingStageWindow.onPause();
+                renderingStageWindow.removeAllViews();
+                renderingStageWindow.destroy();
+            } catch (Exception ignored) {}
+            renderingStageWindow = null;
+        }
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         if (nameEntryField != null) {
@@ -943,6 +976,29 @@ public class AvatarEditorActivity extends BaseActivityJava {
                     SystemLogger.i(TAG, "onPause: Flushed uncommitted nickname to preferences and sync engine: " + val);
                 }
             }
+        }
+    }
+
+    @Override
+    protected void onSaveCurrentState(android.os.Bundle outState) {
+        if (outState == null) return;
+        outState.putString("SAVED_CATEGORY", currentActiveCategory);
+        if (nameEntryField != null) {
+            outState.putString("SAVED_NICKNAME", nameEntryField.getText().toString());
+        }
+    }
+
+    @Override
+    protected void onUiRebuilt(android.os.Bundle savedState) {
+        if (savedState == null) return;
+        String cat = savedState.getString("SAVED_CATEGORY");
+        if (cat != null && !cat.isEmpty() && !cat.equals("AVATARS")) {
+            currentActiveCategory = cat;
+            loadInventoryItems(cat);
+        }
+        String nick = savedState.getString("SAVED_NICKNAME");
+        if (nick != null && nameEntryField != null) {
+            nameEntryField.setText(nick);
         }
     }
 }

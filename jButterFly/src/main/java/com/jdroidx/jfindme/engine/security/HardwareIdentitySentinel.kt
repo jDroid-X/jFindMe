@@ -11,6 +11,14 @@ import java.security.MessageDigest
  * 🔒 HardwareIdentitySentinel: Single Source of Truth (SSOT) Identity Engine
  * Implements Agent 1 mandate: The Physical Silicon/Hardware Key is immutable.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "HardwareIdentitySentinel"
+ * [Dependencies]       : SuppressLint, Context, Build
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object HardwareIdentitySentinel {
     private const val TAG = "HardwareIdentitySentinel"
     private const val PREFS_NAME = "hardware_sentinel_registry"
@@ -19,7 +27,7 @@ object HardwareIdentitySentinel {
     /**
      * Resolves the immutable 8-character Canonical Hardware Agent ID.
      */
-    @SuppressLint("HardwareIds")
+    @SuppressLint("MissingPermission", "HardwareIds")
     @JvmStatic
     fun resolveCanonicalHardwareId(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

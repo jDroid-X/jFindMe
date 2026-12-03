@@ -22,6 +22,14 @@ import java.util.zip.GZIPInputStream
  * - Validates cryptographic SHA-256 of the reconstructed target APK before install handshake.
  * - Fails safely with zero side effects, allowing immediate fallback to full APK download.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "JDeltaPatcher"
+ * [Dependencies]       : Context, BufferedInputStream, BufferedOutputStream
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object JDeltaPatcher {
 
     private const val TAG = "JDeltaPatcher"

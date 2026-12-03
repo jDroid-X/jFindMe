@@ -167,14 +167,52 @@ public class SplashActivity extends Activity {
 
         // Start Firebase sync if user is logged in to recover profile data seamlessly
         com.google.firebase.auth.FirebaseUser user = com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser();
+        final String localHardwareId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+        final boolean isExistingHardware = isKnownRosterDevice(localHardwareId) || com.jdroidx.jfindme.utils.DeviceIdentityHelper.isExistingDevice(this);
+
         if (user != null) {
             startBackgroundProfileSync(user.getUid());
+        } else if (isExistingHardware) {
+            // 🛡️ REA/RCA Existing Device Reinstall Auto-Verification:
+            // Hardware identity is already verified in canonical fleet roster or persistent silicon anchor.
+            // Seamlessly authenticate using node credentials and recover cloud profile without prompting for validations.
+            isSyncInProgress = true;
+            String domain = com.jdroidx.jfindme.utils.RegistryManager.INSTANCE.getEnterpriseDomain(this);
+            String email = "node_" + localHardwareId.toLowerCase() + "@" + domain;
+            String pass = "PassCode" + localHardwareId.toLowerCase() + "!";
+            com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Existing Hardware Reinstall: Auto-authenticating node " + localHardwareId);
+            com.google.firebase.auth.FirebaseAuth.getInstance().signInWithEmailAndPassword(email, pass)
+                .addOnCompleteListener(task -> {
+                    if (task.isSuccessful() && task.getResult() != null && task.getResult().getUser() != null) {
+                        String uid = task.getResult().getUser().getUid();
+                        com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Reinstall Auto-Authentication Success. UID: " + uid);
+                        startBackgroundProfileSync(uid);
+                    } else {
+                        com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "Reinstall Email Auto-Auth fallback to anonymous: " + (task.getException() != null ? task.getException().getMessage() : ""));
+                        com.google.firebase.auth.FirebaseAuth.getInstance().signInAnonymously()
+                            .addOnCompleteListener(anonTask -> {
+                                if (anonTask.isSuccessful() && anonTask.getResult() != null && anonTask.getResult().getUser() != null) {
+                                    startBackgroundProfileSync(anonTask.getResult().getUser().getUid());
+                                } else {
+                                    isSyncInProgress = false;
+                                }
+                            });
+                    }
+                });
         }
 
         // Lightweight, Non-Blocking Splash Transition (Smooth 1.2s Display)
         transitionRunnable = () -> {
             if (isFinishing() || isDestroyed()) return;
             
+            // If sync is in progress for an existing verified hardware device, await recovery up to 1.0s (non-blocking)
+            if (isSyncInProgress && syncRetries < 2) {
+                syncRetries++;
+                com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Awaiting cloud profile sync completion (retry " + syncRetries + "/2)...");
+                transitionHandler.postDelayed(transitionRunnable, 500);
+                return;
+            }
+
             com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Splash screen transition triggered.");
             
             // 🚀 V57 TIERED VALIDATION: Verify Hardware Fingerprint Integrity
@@ -189,19 +227,21 @@ public class SplashActivity extends Activity {
             }).start();
             
             Intent nextIntent;
-            if (currentUser != null) {
-                com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Identity Detected. Verifying Forensic Integrity.");
-                
-                String agentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+            String agentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+            boolean isKnownDevice = isKnownRosterDevice(agentId) || com.jdroidx.jfindme.utils.DeviceIdentityHelper.isExistingDevice(this);
+
+            if (currentUser != null || isKnownDevice) {
+                com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Identity Detected / Verified Hardware (" + agentId + "). Verifying Forensic Integrity.");
                 
                 boolean bypassNudge = getSharedPreferences("system_registry", MODE_PRIVATE).getBoolean("profile_bypass_nudge", false);
                 boolean profileOnboarded = getSharedPreferences("system_registry", MODE_PRIVATE).getBoolean("profile_onboarded", false);
                 
-                if (!bypassNudge && !profileOnboarded && (agentId.isEmpty() || !db.isProfileComplete(agentId))) {
+                // For known existing hardware, bypass ProfileActivity nudge to honor existing device verification
+                if (!isKnownDevice && !bypassNudge && !profileOnboarded && (agentId.isEmpty() || !db.isProfileComplete(agentId))) {
                     com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "Incomplete Profile Detected. Redirecting to Identity Hub.");
                     nextIntent = new Intent(SplashActivity.this, ProfileActivity.class);
                 } else {
-                    com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Session Verified. Granting Dashboard Access.");
+                    com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Session / Hardware Verified. Granting Dashboard Access.");
                     nextIntent = new Intent(SplashActivity.this, MapActivity.class);
                 }
             } else {
@@ -371,6 +411,8 @@ public class SplashActivity extends Activity {
                          .putString("user_note", emergencyNote != null ? emergencyNote : "")
                          .putString("avatar_id", avatarId != null ? avatarId : "1")
                          .putString("active_group", activeGroup)
+                         .putBoolean("profile_onboarded", true)
+                         .putBoolean("profile_bypass_nudge", true)
                          .apply();
                     
                     // 🔄 Also trigger background sync & metadata reconciliation to restore relationships and roster
@@ -379,6 +421,21 @@ public class SplashActivity extends Activity {
                     } catch (Exception ignored) {}
 
                     com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Startup profile recovery successfully saved locally!");
+
+                    // 🚀 Immediate Transition: If waiting on splash, route directly to MapActivity without prompting
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed()) {
+                            transitionHandler.removeCallbacks(transitionRunnable);
+                            Intent mapIntent = new Intent(SplashActivity.this, MapActivity.class);
+                            mapIntent.putExtra("EXTRA_FROM_SPLASH", true);
+                            if (getIntent() != null && getIntent().getExtras() != null) {
+                                mapIntent.putExtras(getIntent().getExtras());
+                            }
+                            startActivity(mapIntent);
+                            finish();
+                            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+                        }
+                    });
                 } else {
                     com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "No profile exists in cloud for agent ID: " + agentId);
                 }

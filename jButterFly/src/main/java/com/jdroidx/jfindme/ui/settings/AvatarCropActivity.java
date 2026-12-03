@@ -111,7 +111,8 @@ public class AvatarCropActivity extends BaseActivityJava {
             if (!isInit) {
                 circleCX = getWidth() / 2f;
                 circleCY = getHeight() / 2f;
-                circleRadius = getWidth() * 0.4f; // Perfect 80% screen width circle
+                circleRadius = Math.min(getWidth(), getHeight()) * 0.4f; // Perfect 80% fit in both portrait & landscape
+                matrix.reset(); // Prevent compounding scale on orientation change
                 // Force Native Zoom constraint to fill the hole safely
                 float scale = (circleRadius * 2) / Math.min(rawPhoto.getWidth(), rawPhoto.getHeight());
                 matrix.postScale(scale, scale);
@@ -246,10 +247,12 @@ public class AvatarCropActivity extends BaseActivityJava {
                     byte[] bBytes = baos.toByteArray();
                     String base64Avatar = android.util.Base64.encodeToString(bBytes, android.util.Base64.NO_WRAP);
                     
+                    // [Variables] baos, thumbBmp, bBytes, base64Avatar | [Constants] None | [Dependencies] FirebaseDatabase, Bitmap | [Integration Points] Profile avatar sync
                     com.google.firebase.database.FirebaseDatabase.getInstance().getReference("devices")
                         .child(agentId).child("profile").child("avatar_data").setValue(base64Avatar);
+                    // 🛡️ LEAN TELEMETRY SENTINEL: Prune heavy Base64 payload from high-frequency live GPS node
                     com.google.firebase.database.FirebaseDatabase.getInstance().getReference("devices")
-                        .child(agentId).child("device").child("live").child("avatar_data").setValue(base64Avatar);
+                        .child(agentId).child("device").child("live").child("avatar_data").removeValue();
                 } catch (Exception eB64) {
                     com.jdroidx.jfindme.utils.SystemLogger.w("AvatarCrop", "Avatar cloud thumbnail sync skipped: " + eB64.getMessage());
                 }

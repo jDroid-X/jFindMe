@@ -18,6 +18,14 @@ import android.util.Patterns
  *   val result = ValidationEngine.validateEmail(emailInput)
  *   if (!result.isValid) showError(result.errorMessage)
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "ValidationEngine"
+ * [Dependencies]       : Patterns
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object ValidationEngine {
 
     // ─── RESULT MODEL ─────────────────────────────────────────────────────────

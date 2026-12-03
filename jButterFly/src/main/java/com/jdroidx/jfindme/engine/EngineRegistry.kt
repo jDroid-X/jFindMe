@@ -33,6 +33,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
  *   // In Activity.onStop():
  *   EngineRegistry.deactivate("LocationEngine")
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "EngineRegistry"
+ * [Dependencies]       : SystemLogger
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object EngineRegistry {
 
     private const val TAG = "EngineRegistry"

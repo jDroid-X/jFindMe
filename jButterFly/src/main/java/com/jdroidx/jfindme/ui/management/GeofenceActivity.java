@@ -46,9 +46,18 @@ import java.util.Map;
 import java.util.HashMap;
 
 /**
+ * ============================================================================
+ * [Variables] : googleMap, viewModel, geofenceHelper, pendingLat, pendingLng
+ * [Constants] : TAG, GEOFENCE_PERMISSION_CODE, MAP_FRAGMENT_CONTAINER_ID
+ * [Dependencies] : BaseActivityJava, GeofenceViewModel, NavigationContracts,
+ * GoogleMap
+ * [Integration Points] : MapActivity, GeofenceNotificationActivity,
+ * LocationEngine
+ * ============================================================================
  * Main -> UI Engine -> ManagementCluster -> GeofenceActivity (L4)
  * STATE-DRIVEN GEOSPATIAL UI (STRICT MVVM CLOUD ENGINE)
- * Hardening: L7 Architectural Registry Parity & Z-Axis Interaction Interception.
+ * Hardening: L7 Architectural Registry Parity & Z-Axis Interaction
+ * Interception.
  */
 public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCallback {
 
@@ -57,13 +66,16 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
     private GeofenceViewModel viewModel;
     private android.widget.ImageView myAvatarField;
     private static final int GEOFENCE_PERMISSION_CODE = 200;
-    /** 🛡️ FIX-9: Named constant for map fragment container ID replaces magic number 1005 */
+    /**
+     * 🛡️ FIX-9: Named constant for map fragment container ID replaces magic number
+     * 1005
+     */
     private static final int MAP_FRAGMENT_CONTAINER_ID = 1005;
 
     private GoogleMap googleMap;
     private Marker previewMarker;
     private Circle previewCircle;
-    
+
     private String pendingZoneName;
     private String pendingAssignedName;
     private Double pendingLat;
@@ -73,18 +85,18 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
     private int pendingEndHour = 23;
     private String pendingDays = "ALL";
     private String pendingExistingId = null;
-    
+
     private LinearLayout listStateContainer;
     private FrameLayout mapStateContainer;
     private LinearLayout activeBoundariesContainer;
     private View btnConfirmLocation;
     private final List<String> registeredGeofenceIds = new ArrayList<>();
-    
+
     private final List<String> deviceList = new ArrayList<>();
     private final List<String> selectedNodes = new ArrayList<>(); // Track Multi-Select cluster
     private TextView txtNodes;
     private final Map<String, String> currentRosterMap = new HashMap<>(); // Role Registry
-    
+
     private EditText edtZoneName;
     private EditText edtRadius;
     private String editingZoneId = null; // Track active edit session
@@ -107,15 +119,16 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
     @Override
     protected void onCreate(android.os.Bundle savedInstanceState) {
         // 🚀 QA Fix: Initialize ViewModel BEFORE super.onCreate
-        // This prevents NullPointerException in createLayout which is triggered by super.onCreate (BaseActivityJava logic)
+        // This prevents NullPointerException in createLayout which is triggered by
+        // super.onCreate (BaseActivityJava logic)
         viewModel = new ViewModelProvider(this).get(GeofenceViewModel.class);
         if (getIntent() != null) {
-            targetUid = getIntent().getStringExtra("TARGET_UID");
-            if (targetUid == null) targetUid = getIntent().getStringExtra("target_uid");
-            targetName = getIntent().getStringExtra("TARGET_NAME");
-            if (targetName == null) targetName = getIntent().getStringExtra("target_name");
-            double latExtra = getIntent().getDoubleExtra("TARGET_LAT", 0.0);
-            double lngExtra = getIntent().getDoubleExtra("TARGET_LNG", 0.0);
+            targetUid = com.jdroidx.jfindme.ui.navigation.NavigationContracts.extractTargetUid(getIntent());
+            targetName = com.jdroidx.jfindme.ui.navigation.NavigationContracts.extractTargetName(getIntent());
+            double latExtra = getIntent()
+                    .getDoubleExtra(com.jdroidx.jfindme.ui.navigation.NavigationContracts.EXTRA_TARGET_LAT, 0.0);
+            double lngExtra = getIntent()
+                    .getDoubleExtra(com.jdroidx.jfindme.ui.navigation.NavigationContracts.EXTRA_TARGET_LNG, 0.0);
             if (latExtra != 0.0 && lngExtra != 0.0) {
                 pendingLat = latExtra;
                 pendingLng = lngExtra;
@@ -125,12 +138,13 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
 
         // 🗺️ Initialize SupportMapFragment inside the editor container
         try {
-            SupportMapFragment mapFrag = (SupportMapFragment) getSupportFragmentManager().findFragmentById(MAP_FRAGMENT_CONTAINER_ID);
+            SupportMapFragment mapFrag = (SupportMapFragment) getSupportFragmentManager()
+                    .findFragmentById(MAP_FRAGMENT_CONTAINER_ID);
             if (mapFrag == null) {
                 mapFrag = SupportMapFragment.newInstance();
                 getSupportFragmentManager().beginTransaction()
-                    .replace(MAP_FRAGMENT_CONTAINER_ID, mapFrag)
-                    .commitAllowingStateLoss();
+                        .replace(MAP_FRAGMENT_CONTAINER_ID, mapFrag)
+                        .commitAllowingStateLoss();
             }
             mapFrag.getMapAsync(this);
         } catch (Exception e) {
@@ -141,7 +155,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
     @Override
     protected void onResume() {
         super.onResume();
-        if (myAvatarField != null) com.jdroidx.jfindme.utils.AvatarLoader.bindCurrentUserAvatar(this, myAvatarField);
+        if (myAvatarField != null)
+            com.jdroidx.jfindme.utils.AvatarLoader.bindCurrentUserAvatar(this, myAvatarField);
     }
 
     @Override
@@ -157,6 +172,19 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         applyGlobalHeaderGeometry(header);
+
+        // [Variables] backBtn, bPad | [Constants] None | [Dependencies] ImageView,
+        // UiArchitect | [Integration Points] Safe Zones Header Navigation SSOT
+        ImageView backBtn = new ImageView(this);
+        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
+        backBtn.setColorFilter(getGradientOverlayText());
+        int bPad = scale(10);
+        backBtn.setPadding(0, bPad, bPad * 2, bPad);
+        backBtn.setContentDescription("Back");
+        backBtn.setClickable(true);
+        backBtn.setFocusable(true);
+        backBtn.setOnClickListener(v -> finish());
+        header.addView(backBtn);
 
         LinearLayout titleBundle = new LinearLayout(this);
         titleBundle.setOrientation(LinearLayout.VERTICAL);
@@ -200,7 +228,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         header.addView(btnNavNotifs, btnLp);
 
         listStateContainer.addView(header);
-        
+
         // 🚀 IDENTITY CARD (Owner Tile 1): Mapped from Core Profile
         View identityBlock = buildIdentityBlock();
         identityBlock.setOnClickListener(v -> {
@@ -208,7 +236,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             viewModel.fetchRosterMetadata();
             viewModel.resolveActiveProfileAddress();
         });
-        listStateContainer.addView(identityBlock, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        listStateContainer.addView(identityBlock, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout content = new LinearLayout(this);
@@ -222,55 +251,77 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         topCard.setOrientation(LinearLayout.VERTICAL);
         UiArchitect.applyCardWithOverride(this, topCard, "CARD_STANDARD", 1.0f);
         topCard.setPadding(q, q, q, q);
-        
-        topCard.addView(createSectionHeader("ESTABLISH SAFE ZONE DOMAIN", "Select a mission template or configure custom geofence"));
+
+        topCard.addView(createSectionHeader("ESTABLISH SAFE ZONE DOMAIN",
+                "Select a mission template or configure custom geofence"));
 
         LinearLayout presetContainer = new LinearLayout(this);
         presetContainer.setOrientation(LinearLayout.VERTICAL);
 
-        presetContainer.addView(createPresetTile("🏠 HOME DOMAIN", "Auto-pull profile address • 24/7 Monitoring", android.R.drawable.ic_menu_myplaces, v -> {
-            pendingZoneName = "HOME";
-            if (edtZoneName != null) edtZoneName.setText("HOME");
-            if (edtRadius != null) edtRadius.setText("100");
-            if (edtStart != null) edtStart.setText(formatToAmPm(0));
-            if (edtEnd != null) edtEnd.setText(formatToAmPm(2359));
-            setDaysSelection(true, true, true, true, true, true, true);
-            viewModel.resolveActiveProfileAddress();
-            viewModel.getProfileAddress().observe(this, addr -> {
-                if (addr != null && !addr.equals("Unknown Location")) viewModel.executeOSGeocodingQuery(addr);
-            });
-            openMapEditorState();
-        }));
+        presetContainer.addView(createPresetTile("🏠 HOME DOMAIN", "Auto-pull profile address • 24/7 Monitoring",
+                android.R.drawable.ic_menu_myplaces, v -> {
+                    pendingZoneName = "HOME";
+                    if (edtZoneName != null)
+                        edtZoneName.setText("HOME");
+                    if (edtRadius != null)
+                        edtRadius.setText("100");
+                    if (edtStart != null)
+                        edtStart.setText(formatToAmPm(0));
+                    if (edtEnd != null)
+                        edtEnd.setText(formatToAmPm(2359));
+                    setDaysSelection(true, true, true, true, true, true, true);
+                    viewModel.resolveActiveProfileAddress();
+                    viewModel.getProfileAddress().observe(this, addr -> {
+                        if (addr != null && !addr.equals("Unknown Location"))
+                            viewModel.executeOSGeocodingQuery(addr);
+                    });
+                    openMapEditorState();
+                }));
 
-        presetContainer.addView(createPresetTile("🏫 SCHOOL / CAMPUS", "08:00 AM - 03:00 PM • Weekdays Only", android.R.drawable.ic_menu_agenda, v -> {
-            pendingZoneName = "SCHOOL";
-            if (edtZoneName != null) edtZoneName.setText("SCHOOL");
-            if (edtRadius != null) edtRadius.setText("150");
-            if (edtStart != null) edtStart.setText(formatToAmPm(800));
-            if (edtEnd != null) edtEnd.setText(formatToAmPm(1500));
-            setDaysSelection(true, true, true, true, true, false, false);
-            openMapEditorState();
-        }));
+        presetContainer.addView(createPresetTile("🏫 SCHOOL / CAMPUS", "08:00 AM - 03:00 PM • Weekdays Only",
+                android.R.drawable.ic_menu_agenda, v -> {
+                    pendingZoneName = "SCHOOL";
+                    if (edtZoneName != null)
+                        edtZoneName.setText("SCHOOL");
+                    if (edtRadius != null)
+                        edtRadius.setText("150");
+                    if (edtStart != null)
+                        edtStart.setText(formatToAmPm(800));
+                    if (edtEnd != null)
+                        edtEnd.setText(formatToAmPm(1500));
+                    setDaysSelection(true, true, true, true, true, false, false);
+                    openMapEditorState();
+                }));
 
-        presetContainer.addView(createPresetTile("🏢 WORK / OFFICE", "09:00 AM - 05:00 PM • Weekdays Only", android.R.drawable.ic_menu_compass, v -> {
-            pendingZoneName = "OFFICE";
-            if (edtZoneName != null) edtZoneName.setText("OFFICE");
-            if (edtRadius != null) edtRadius.setText("100");
-            if (edtStart != null) edtStart.setText(formatToAmPm(900));
-            if (edtEnd != null) edtEnd.setText(formatToAmPm(1700));
-            setDaysSelection(true, true, true, true, true, false, false);
-            openMapEditorState();
-        }));
+        presetContainer.addView(createPresetTile("🏢 WORK / OFFICE", "09:00 AM - 05:00 PM • Weekdays Only",
+                android.R.drawable.ic_menu_compass, v -> {
+                    pendingZoneName = "OFFICE";
+                    if (edtZoneName != null)
+                        edtZoneName.setText("OFFICE");
+                    if (edtRadius != null)
+                        edtRadius.setText("100");
+                    if (edtStart != null)
+                        edtStart.setText(formatToAmPm(900));
+                    if (edtEnd != null)
+                        edtEnd.setText(formatToAmPm(1700));
+                    setDaysSelection(true, true, true, true, true, false, false);
+                    openMapEditorState();
+                }));
 
-        presetContainer.addView(createPresetTile("➕ CUSTOM MISSION NODE", "Configure custom location, schedule & radius", android.R.drawable.ic_menu_add, v -> {
-            pendingZoneName = "";
-            if (edtZoneName != null) edtZoneName.setText("");
-            if (edtRadius != null) edtRadius.setText("100");
-            if (edtStart != null) edtStart.setText(formatToAmPm(0));
-            if (edtEnd != null) edtEnd.setText(formatToAmPm(2359));
-            setDaysSelection(true, true, true, true, true, true, true);
-            openMapEditorState();
-        }));
+        presetContainer.addView(createPresetTile("➕ CUSTOM MISSION NODE",
+                "Configure custom location, schedule & radius", android.R.drawable.ic_menu_add, v -> {
+                    pendingZoneName = "";
+                    if (edtZoneName != null)
+                        edtZoneName.setText("");
+                    if (edtRadius != null)
+                        edtRadius.setText("100");
+                    if (edtStart != null)
+                        edtStart.setText(formatToAmPm(0));
+                    if (edtEnd != null)
+                        edtEnd.setText(formatToAmPm(2359));
+                    setDaysSelection(true, true, true, true, true, true, true);
+                    openMapEditorState();
+                }));
 
         topCard.addView(presetContainer);
         content.addView(topCard);
@@ -282,14 +333,15 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         LinearLayout bottomCard = new LinearLayout(this);
         bottomCard.setOrientation(LinearLayout.VERTICAL);
         UiArchitect.applyCardWithOverride(this, bottomCard, "CARD_STANDARD", 1.0f);
-        
+
         // Universal internal padding for the card shell
         bottomCard.setPadding(q, q, q, q);
-        
+
         LinearLayout activeHeaderRow = new LinearLayout(this);
         activeHeaderRow.setOrientation(LinearLayout.HORIZONTAL);
         activeHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
-        activeHeaderRow.addView(createSectionHeader("ACTIVE RADAR BOUNDARIES", "Active geofence monitoring nodes."), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        activeHeaderRow.addView(createSectionHeader("ACTIVE RADAR BOUNDARIES", "Active geofence monitoring nodes."),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
         TextView btnArchiveVault = createPresetCapsule("📦 ARCHIVE", v -> {
             viewModel.loadArchivedSafeZones();
@@ -298,7 +350,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         TextView btnNotifLedger = createPresetCapsule("📜 NOTIFICATIONS", v -> {
             startActivity(new android.content.Intent(this, GeofenceNotificationActivity.class));
         });
-        LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
         avLp.setMargins(scale(4), 0, scale(4), 0);
         activeHeaderRow.addView(btnArchiveVault, avLp);
         activeHeaderRow.addView(btnNotifLedger, avLp);
@@ -307,30 +360,31 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         activeBoundariesContainer = new LinearLayout(this);
         activeBoundariesContainer.setOrientation(LinearLayout.VERTICAL);
         bottomCard.addView(activeBoundariesContainer);
-        
+
         content.addView(bottomCard);
 
         scroll.addView(content);
         listStateContainer.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
-        
+
         rootLayer.addView(listStateContainer);
 
         // STATE 2: L7 ARCHITECT FLOATING CARD EDITOR
         int hubPad = q;
         mapStateContainer = new FrameLayout(this);
-        mapStateContainer.setVisibility(View.GONE); 
+        mapStateContainer.setVisibility(View.GONE);
         mapStateContainer.setBackgroundColor(Color.parseColor("#99000000")); // Forensic Dim Backdrop
-        mapStateContainer.setClickable(true); 
+        mapStateContainer.setClickable(true);
         mapStateContainer.setFocusable(true);
-        
+
         LinearLayout mapOverlayCard = new LinearLayout(this);
         mapOverlayCard.setOrientation(LinearLayout.VERTICAL);
         UiArchitect.applyCardWithOverride(this, mapOverlayCard, "CARD_STANDARD", 1.0f);
         mapOverlayCard.setElevation(scale(40));
-        
+
         FrameLayout mapHardwareContainer = new FrameLayout(this);
         mapHardwareContainer.setId(MAP_FRAGMENT_CONTAINER_ID);
-        mapOverlayCard.addView(mapHardwareContainer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 6.0f));
+        mapOverlayCard.addView(mapHardwareContainer,
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 6.0f));
 
         // Floating Search Bar Overlay (Internal to Card)
         LinearLayout searchBar = new LinearLayout(this);
@@ -343,7 +397,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         UiArchitect.applyCardWithOverride(this, searchBar, "CARD_STANDARD", 1.25f);
         int sPad = q / 2;
         searchBar.setPadding(sPad * 2, sPad, sPad * 2, sPad);
-        
+
         EditText edtSearch = new EditText(this);
         edtSearch.setHint("Search place or address...");
         edtSearch.setHintTextColor(getSecondaryTextColor());
@@ -352,20 +406,27 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         edtSearch.setSingleLine(true);
         edtSearch.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         UiArchitect.applyText(this, edtSearch, "TEXT_BODY");
-        
+
         ImageView btnSearchClear = new ImageView(this);
         btnSearchClear.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
         btnSearchClear.setColorFilter(getSecondaryTextColor());
         btnSearchClear.setPadding(scale(15), scale(15), scale(15), scale(15));
         btnSearchClear.setVisibility(View.GONE);
         btnSearchClear.setOnClickListener(v -> edtSearch.setText(""));
-        
+
         edtSearch.addTextChangedListener(new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
                 btnSearchClear.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
             }
-            @Override public void afterTextChanged(android.text.Editable s) {}
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
         });
 
         edtSearch.setOnEditorActionListener((v, actionId, event) -> {
@@ -379,7 +440,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             }
             return false;
         });
-        
+
         ImageView btnHelp = new ImageView(this);
         btnHelp.setImageResource(android.R.drawable.ic_menu_help);
         btnHelp.setColorFilter(getSecondaryTextColor());
@@ -387,28 +448,30 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         btnHelp.setFocusable(true);
         btnHelp.setClickable(true);
         btnHelp.setOnClickListener(v -> showHelpDialog(this, "GEOFENCE_MAP_HUB"));
-        
+
         ImageView btnSearch = new ImageView(this);
         btnSearch.setImageResource(android.R.drawable.ic_menu_search);
         btnSearch.setColorFilter(getGradientStart());
         btnSearch.setPadding(scale(20), scale(20), scale(20), scale(20));
-        
+
         int searchIconSize = UiArchitect.getResponsiveIconSize(this, "ICON_STANDARD");
         searchBar.addView(btnHelp, new LinearLayout.LayoutParams(searchIconSize, searchIconSize));
         searchBar.addView(edtSearch, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         searchBar.addView(btnSearchClear, new LinearLayout.LayoutParams(searchIconSize, searchIconSize));
         searchBar.addView(btnSearch, new LinearLayout.LayoutParams(searchIconSize, searchIconSize));
-        
-        FrameLayout.LayoutParams searchLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        searchLp.setMargins(q * 2, q * 2, q * 2, 0); 
-        mapHardwareContainer.addView(searchBar, searchLp); 
+
+        FrameLayout.LayoutParams searchLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        searchLp.setMargins(q * 2, q * 2, q * 2, 0);
+        mapHardwareContainer.addView(searchBar, searchLp);
         btnSearch.setOnClickListener(v -> {
             String qStr = edtSearch.getText().toString().trim();
             if (!qStr.isEmpty()) {
                 Toast.makeText(this, "Locating: " + qStr + "...", Toast.LENGTH_SHORT).show();
                 viewModel.executeOSGeocodingQuery(qStr);
             } else {
-                Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_geofence_please_enter_an_address_or), Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_geofence_please_enter_an_address_or),
+                        Toast.LENGTH_SHORT).show();
             }
         });
 
@@ -428,22 +491,27 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         btnMyGps.setClickable(true);
         btnMyGps.setOnClickListener(v -> {
             FusedLocationProviderClient fused = LocationServices.getFusedLocationProviderClient(this);
-            if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            boolean hasFine = androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            boolean hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            if ((hasFine || hasCoarse) && com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasAnyLocationPermission(this)) {
                 fused.getLastLocation().addOnSuccessListener(loc -> {
                     if (loc != null) {
                         LatLng cur = new LatLng(loc.getLatitude(), loc.getLongitude());
                         viewModel.setDraftPin(cur);
                         com.jdroidx.jfindme.engine.map.TacticalCameraController.animateTo(googleMap, cur, 16f);
-                        Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_geofence_anchor_pin_set), Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_geofence_anchor_pin_set),
+                                Toast.LENGTH_SHORT).show();
                     } else {
-                        Toast.makeText(this, "Acquiring GPS location... Please ensure Location Services are ON.", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Acquiring location... Please ensure Location Services are ON.",
+                                Toast.LENGTH_SHORT).show();
                     }
                 });
             } else {
-                ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, GEOFENCE_PERMISSION_CODE);
+                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestMandatoryBatch(this,
+                        GEOFENCE_PERMISSION_CODE);
             }
         });
-        
+
         FrameLayout.LayoutParams gpsLp = new FrameLayout.LayoutParams(scale(90), scale(90));
         gpsLp.gravity = Gravity.BOTTOM | Gravity.END;
         gpsLp.setMargins(0, 0, q * 2, q * 2);
@@ -459,7 +527,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         bottomConfirmArea.setOrientation(LinearLayout.VERTICAL);
         bottomConfirmArea.setPadding(hubPad, scale(8), hubPad, scale(12));
         bottomConfirmArea.setBackgroundColor(getCardColor());
-        
+
         // 🔀 GEOMETRY MODE SWITCHER: Circle vs Polygon (Standardized Segmented Toggle)
         polygonControlBar = new LinearLayout(this);
         polygonControlBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -469,40 +537,51 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
 
         txtPolygonStatus = new TextView(this);
         txtPolygonStatus.setText("Tap on map to add boundary points (min 3)");
-        txtPolygonStatus.setTextSize(10);
+        txtPolygonStatus.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         txtPolygonStatus.setTextColor(getGradientStart());
         txtPolygonStatus.setTypeface(null, Typeface.BOLD);
         txtPolygonStatus.setPadding(scale(4), scale(4), scale(4), scale(4));
-        polygonControlBar.addView(txtPolygonStatus, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        polygonControlBar.addView(txtPolygonStatus,
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
         TextView btnClearPoly = createPresetCapsule("🗑️ CLEAR", v -> clearPolygonDraft());
-        polygonControlBar.addView(btnClearPoly, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        polygonControlBar.addView(btnClearPoly, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         View geomToggle = UiArchitect.createSegmentedToggle(
-            this,
-            "⭕ CIRCLE (RADIAL)",
-            "⬡ POLYGON (PERIMETER)",
-            !isPolygonMode,
-            isLeft -> {
-                isPolygonMode = !isLeft;
-                if (!isPolygonMode) {
-                    if (identityRadiusRow != null) identityRadiusRow.setVisibility(View.VISIBLE);
-                    if (radiusQuickBar != null) radiusQuickBar.setVisibility(View.VISIBLE);
-                    polygonControlBar.setVisibility(View.GONE);
-                    clearPolygonDraft();
-                    LatLng draft = (viewModel != null) ? viewModel.getDraftCoordinateLocation().getValue() : null;
-                    if (draft != null) renderMapDraftRings(draft);
-                } else {
-                    if (identityRadiusRow != null) identityRadiusRow.setVisibility(View.GONE);
-                    if (radiusQuickBar != null) radiusQuickBar.setVisibility(View.GONE);
-                    polygonControlBar.setVisibility(View.VISIBLE);
-                    if (previewCircle != null) previewCircle.remove();
-                    if (previewMarker != null) previewMarker.remove();
-                    clearPolygonDraft();
-                    UiArchitect.showSlideNotificationBanner(GeofenceActivity.this, com.jdroidx.jfindme.R.string.title_banner_polygon_mode_active, com.jdroidx.jfindme.R.string.notif_banner_tap_map_place_vertices, false, 3000, null, null);
-                }
-            }
-        );
+                this,
+                "⭕ CIRCLE (RADIAL)",
+                "⬡ POLYGON (PERIMETER)",
+                !isPolygonMode,
+                isLeft -> {
+                    isPolygonMode = !isLeft;
+                    if (!isPolygonMode) {
+                        if (identityRadiusRow != null)
+                            identityRadiusRow.setVisibility(View.VISIBLE);
+                        if (radiusQuickBar != null)
+                            radiusQuickBar.setVisibility(View.VISIBLE);
+                        polygonControlBar.setVisibility(View.GONE);
+                        clearPolygonDraft();
+                        LatLng draft = (viewModel != null) ? viewModel.getDraftCoordinateLocation().getValue() : null;
+                        if (draft != null)
+                            renderMapDraftRings(draft);
+                    } else {
+                        if (identityRadiusRow != null)
+                            identityRadiusRow.setVisibility(View.GONE);
+                        if (radiusQuickBar != null)
+                            radiusQuickBar.setVisibility(View.GONE);
+                        polygonControlBar.setVisibility(View.VISIBLE);
+                        if (previewCircle != null)
+                            previewCircle.remove();
+                        if (previewMarker != null)
+                            previewMarker.remove();
+                        clearPolygonDraft();
+                        UiArchitect.showSlideNotificationBanner(GeofenceActivity.this,
+                                com.jdroidx.jfindme.R.string.title_banner_polygon_mode_active,
+                                com.jdroidx.jfindme.R.string.notif_banner_tap_map_place_vertices, false, 3000, null,
+                                null);
+                    }
+                });
         bottomConfirmArea.addView(geomToggle);
         bottomConfirmArea.addView(polygonControlBar);
 
@@ -511,20 +590,23 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         identityRadiusRow.setOrientation(LinearLayout.HORIZONTAL);
         identityRadiusRow.setGravity(Gravity.CENTER_VERTICAL);
         identityRadiusRow.setPadding(0, scale(6), 0, scale(6));
-        
+
         edtZoneName = new EditText(this);
         edtZoneName.setHint("Identity (e.g. Home)");
         edtZoneName.setHintTextColor(getSecondaryTextColor());
         edtZoneName.setTextColor(getTextColor());
-        edtZoneName.setTextSize(13);
+        edtZoneName.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
         edtZoneName.setPadding(scale(10), scale(6), scale(10), scale(6));
         applySolidCardGeometry(edtZoneName, getCardColor(), 14f);
-        if (pendingZoneName != null) edtZoneName.setText(pendingZoneName);
+        if (pendingZoneName != null)
+            edtZoneName.setText(pendingZoneName);
         else {
             String intentInName = getIntent().getStringExtra("ESTABLISH_DOMAIN_NAME");
-            if (intentInName != null) edtZoneName.setText(intentInName);
+            if (intentInName != null)
+                edtZoneName.setText(intentInName);
         }
-        identityRadiusRow.addView(edtZoneName, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        identityRadiusRow.addView(edtZoneName,
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
         // 🚀 Human-in-the-Loop Radius Stepper: [-] [ 100m ] [+]
         LinearLayout radiusStepperRow = new LinearLayout(this);
@@ -536,7 +618,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         TextView btnMinus = new TextView(this);
         btnMinus.setText("－");
         btnMinus.setTextColor(getGradientStart());
-        btnMinus.setTextSize(15);
+        btnMinus.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
         btnMinus.setTypeface(null, Typeface.BOLD);
         btnMinus.setPadding(scale(6), scale(2), scale(6), scale(2));
         btnMinus.setOnClickListener(v -> {
@@ -545,7 +627,9 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 if (r > 50) {
                     edtRadius.setText(String.valueOf(r - 50));
                 }
-            } catch (Exception ignored) { edtRadius.setText("100"); }
+            } catch (Exception ignored) {
+                edtRadius.setText("100");
+            }
         });
         radiusStepperRow.addView(btnMinus);
 
@@ -553,16 +637,17 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         edtRadius.setText("100");
         edtRadius.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         edtRadius.setTextColor(getGradientStart());
-        edtRadius.setTextSize(12);
+        edtRadius.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
         edtRadius.setTypeface(null, Typeface.BOLD);
         edtRadius.setGravity(Gravity.CENTER);
         edtRadius.setBackground(null);
-        radiusStepperRow.addView(edtRadius, new LinearLayout.LayoutParams(scale(48), ViewGroup.LayoutParams.WRAP_CONTENT));
+        radiusStepperRow.addView(edtRadius,
+                new LinearLayout.LayoutParams(scale(48), ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView btnPlus = new TextView(this);
         btnPlus.setText("＋");
         btnPlus.setTextColor(getGradientStart());
-        btnPlus.setTextSize(15);
+        btnPlus.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
         btnPlus.setTypeface(null, Typeface.BOLD);
         btnPlus.setPadding(scale(6), scale(2), scale(6), scale(2));
         btnPlus.setOnClickListener(v -> {
@@ -571,11 +656,14 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 if (r < 5000) {
                     edtRadius.setText(String.valueOf(r + 50));
                 }
-            } catch (Exception ignored) { edtRadius.setText("150"); }
+            } catch (Exception ignored) {
+                edtRadius.setText("150");
+            }
         });
         radiusStepperRow.addView(btnPlus);
 
-        LinearLayout.LayoutParams radiusLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams radiusLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
         radiusLp.setMargins(scale(8), 0, 0, 0);
         identityRadiusRow.addView(radiusStepperRow, radiusLp);
         bottomConfirmArea.addView(identityRadiusRow);
@@ -585,13 +673,13 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         radiusQuickBar.setOrientation(LinearLayout.HORIZONTAL);
         radiusQuickBar.setGravity(Gravity.CENTER_VERTICAL);
         radiusQuickBar.setPadding(0, scale(2), 0, scale(6));
-        
-        int[] radiusOptions = {50, 100, 250, 500, 1000, 2000};
+
+        int[] radiusOptions = { 50, 100, 250, 500, 1000, 2000 };
         for (int opt : radiusOptions) {
             TextView btnR = new TextView(this);
-            btnR.setText(opt >= 1000 ? (opt/1000) + "km" : opt + "m");
+            btnR.setText(opt >= 1000 ? (opt / 1000) + "km" : opt + "m");
             btnR.setTextColor(getTextColor());
-            btnR.setTextSize(10);
+            btnR.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
             btnR.setTypeface(null, Typeface.BOLD);
             btnR.setGravity(Gravity.CENTER);
             int pPad = scale(6);
@@ -602,7 +690,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             btnR.setOnClickListener(v -> {
                 edtRadius.setText(String.valueOf(opt));
                 LatLng curDraft = (viewModel != null) ? viewModel.getDraftCoordinateLocation().getValue() : null;
-                if (curDraft != null) renderMapDraftRings(curDraft);
+                if (curDraft != null)
+                    renderMapDraftRings(curDraft);
             });
             LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
             rLp.setMargins(scale(2), 0, scale(2), 0);
@@ -611,18 +700,26 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         bottomConfirmArea.addView(radiusQuickBar);
 
         edtRadius.addTextChangedListener(new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                LatLng curDraft = (viewModel != null) ? viewModel.getDraftCoordinateLocation().getValue() : null;
-                if (curDraft != null) renderMapDraftRings(curDraft);
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
             }
-            @Override public void afterTextChanged(android.text.Editable s) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                LatLng curDraft = (viewModel != null) ? viewModel.getDraftCoordinateLocation().getValue() : null;
+                if (curDraft != null)
+                    renderMapDraftRings(curDraft);
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
         });
 
         // 🚀 L7 TEMPORAL SCHEDULER: Quick Schedule Presets + Time Pickers
         TextView lblSchedule = new TextView(this);
         lblSchedule.setText("MONITORING SCHEDULE");
-        lblSchedule.setTextSize(10);
+        lblSchedule.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         lblSchedule.setTextColor(getTextColor());
         lblSchedule.setTypeface(null, Typeface.BOLD);
         lblSchedule.setPadding(0, scale(8), 0, scale(4));
@@ -633,22 +730,24 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         scheduleQuickBar.setGravity(Gravity.CENTER_VERTICAL);
         scheduleQuickBar.setPadding(0, 0, 0, scale(4));
 
-        String[] schedPresets = {"24/7 ALL-DAY", "OFFICE (09-17)", "SCHOOL (08-15)"};
-        int[][] schedTimes = {{0, 2359}, {900, 1700}, {800, 1500}};
+        String[] schedPresets = { "24/7 ALL-DAY", "OFFICE (09-17)", "SCHOOL (08-15)" };
+        int[][] schedTimes = { { 0, 2359 }, { 900, 1700 }, { 800, 1500 } };
         for (int i = 0; i < schedPresets.length; i++) {
             final int sT = schedTimes[i][0];
             final int eT = schedTimes[i][1];
             TextView btnSched = new TextView(this);
             btnSched.setText(schedPresets[i]);
             btnSched.setTextColor(getGradientStart());
-            btnSched.setTextSize(8.5f);
+            btnSched.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
             btnSched.setTypeface(null, Typeface.BOLD);
             btnSched.setGravity(Gravity.CENTER);
             btnSched.setPadding(scale(6), scale(3), scale(6), scale(3));
             applySolidCardGeometry(btnSched, getCardColor(), 10f);
             btnSched.setOnClickListener(v -> {
-                if (edtStart != null) edtStart.setText(formatTime(sT));
-                if (edtEnd != null) edtEnd.setText(formatTime(eT));
+                if (edtStart != null)
+                    edtStart.setText(formatTime(sT));
+                if (edtEnd != null)
+                    edtEnd.setText(formatTime(eT));
             });
             LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
             sLp.setMargins(scale(2), 0, scale(2), 0);
@@ -661,15 +760,15 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         timeRow.setGravity(Gravity.CENTER_VERTICAL);
 
         edtStart = new EditText(this);
-        edtStart.setHint("Start (HH:mm)"); 
+        edtStart.setHint("Start (HH:mm)");
         edtStart.setText("00:00");
-        edtStart.setTextSize(11);
+        edtStart.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         edtStart.setTextColor(getTextColor());
         edtStart.setHintTextColor(getSecondaryTextColor());
         edtStart.setTypeface(null, Typeface.BOLD);
         edtStart.setPadding(scale(8), scale(4), scale(8), scale(4));
         edtStart.setGravity(Gravity.CENTER);
-        edtStart.setFocusable(false); 
+        edtStart.setFocusable(false);
         edtStart.setClickable(true);
         applySolidCardGeometry(edtStart, getCardColor(), 12f);
         edtStart.setOnClickListener(v -> showTimePicker(edtStart));
@@ -677,22 +776,22 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
 
         TextView tSeparator = new TextView(this);
         tSeparator.setText(" TO ");
-        tSeparator.setTextSize(10);
+        tSeparator.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         tSeparator.setTextColor(getTextColor());
         tSeparator.setTypeface(null, Typeface.BOLD);
         tSeparator.setPadding(scale(8), 0, scale(8), 0);
         timeRow.addView(tSeparator);
 
         edtEnd = new EditText(this);
-        edtEnd.setHint("End (HH:mm)"); 
+        edtEnd.setHint("End (HH:mm)");
         edtEnd.setText("23:59");
-        edtEnd.setTextSize(11);
+        edtEnd.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         edtEnd.setTextColor(getTextColor());
         edtEnd.setHintTextColor(getSecondaryTextColor());
         edtEnd.setTypeface(null, Typeface.BOLD);
         edtEnd.setPadding(scale(8), scale(4), scale(8), scale(4));
         edtEnd.setGravity(Gravity.CENTER);
-        edtEnd.setFocusable(false); 
+        edtEnd.setFocusable(false);
         edtEnd.setClickable(true);
         applySolidCardGeometry(edtEnd, getCardColor(), 12f);
         edtEnd.setOnClickListener(v -> showTimePicker(edtEnd));
@@ -708,9 +807,12 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         dayPresetBar.setGravity(Gravity.CENTER_VERTICAL);
         dayPresetBar.setPadding(0, scale(6), 0, scale(2));
 
-        TextView btnAllDays = createPresetCapsule("ALL DAYS", v -> setDaysSelection(true, true, true, true, true, true, true));
-        TextView btnWeekdays = createPresetCapsule("WEEKDAYS", v -> setDaysSelection(true, true, true, true, true, false, false));
-        TextView btnWeekends = createPresetCapsule("WEEKENDS", v -> setDaysSelection(false, false, false, false, false, true, true));
+        TextView btnAllDays = createPresetCapsule("ALL DAYS",
+                v -> setDaysSelection(true, true, true, true, true, true, true));
+        TextView btnWeekdays = createPresetCapsule("WEEKDAYS",
+                v -> setDaysSelection(true, true, true, true, true, false, false));
+        TextView btnWeekends = createPresetCapsule("WEEKENDS",
+                v -> setDaysSelection(false, false, false, false, false, true, true));
 
         dayPresetBar.addView(btnAllDays, new LinearLayout.LayoutParams(0, -2, 1.0f));
         dayPresetBar.addView(btnWeekdays, new LinearLayout.LayoutParams(0, -2, 1.0f));
@@ -721,13 +823,13 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         dayStrip.setOrientation(LinearLayout.HORIZONTAL);
         dayStrip.setGravity(Gravity.CENTER);
         dayStrip.setPadding(0, scale(2), 0, scale(8));
-        
-        String[] daysLabels = {"M", "T", "W", "T", "F", "S", "S"};
+
+        String[] daysLabels = { "M", "T", "W", "T", "F", "S", "S" };
         dayChecks = new android.widget.CheckBox[7];
         for (int i = 0; i < 7; i++) {
             dayChecks[i] = new android.widget.CheckBox(this);
             dayChecks[i].setText(daysLabels[i]);
-            dayChecks[i].setTextSize(10);
+            dayChecks[i].setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
             dayChecks[i].setChecked(true);
             dayChecks[i].setTextColor(getTextColor());
             dayChecks[i].setPadding(scale(1), 0, scale(1), 0);
@@ -735,7 +837,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         }
         bottomConfirmArea.addView(dayStrip);
 
-        // 👥 TARGET NODES COMPONENT: Group Profile Icon + Multi-Device Count Card + Refresh Button
+        // 👥 TARGET NODES COMPONENT: Group Profile Icon + Multi-Device Count Card +
+        // Refresh Button
         LinearLayout targetNodeCard = new LinearLayout(this);
         targetNodeCard.setOrientation(LinearLayout.HORIZONTAL);
         targetNodeCard.setGravity(Gravity.CENTER_VERTICAL);
@@ -743,7 +846,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         targetNodeCard.setClickable(true);
         targetNodeCard.setFocusable(true);
         UiArchitect.applyCardWithOverride(this, targetNodeCard, "CARD_STANDARD", 0.95f);
-        
+
         ImageView ivGroupIcon = new ImageView(this);
         ivGroupIcon.setImageResource(android.R.drawable.ic_menu_myplaces);
         ivGroupIcon.setColorFilter(getGradientStart());
@@ -758,14 +861,14 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         TextView lblNode = new TextView(this);
         lblNode.setText("TARGET NODES (DEPENDENT DEVICES)");
         lblNode.setTextColor(getSecondaryTextColor());
-        lblNode.setTextSize(9);
+        lblNode.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         nodeTextCol.addView(lblNode);
 
         txtNodes = new TextView(this);
-        txtNodes.setText("0 ASSIGNED (TAP TO CONFIGURE)"); 
+        txtNodes.setText("0 ASSIGNED (TAP TO CONFIGURE)");
         selectedNodes.clear(); // 🛑 NO AUTO-SELECT: Must be explicitly assigned
         txtNodes.setTextColor(getGradientStart());
-        txtNodes.setTextSize(10.5f);
+        txtNodes.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         txtNodes.setTypeface(null, Typeface.BOLD);
         nodeTextCol.addView(txtNodes);
 
@@ -807,33 +910,47 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 String radiusStr = edtRadius.getText().toString().trim();
                 int s = parseTo24H(edtStart.getText().toString());
                 int e = parseTo24H(edtEnd.getText().toString());
-                
+
                 StringBuilder dBuilder = new StringBuilder();
                 if (dayChecks != null) {
-                    for(int i=0; i<7; i++) if(dayChecks[i] != null && dayChecks[i].isChecked()) dBuilder.append(i).append(",");
+                    for (int i = 0; i < 7; i++)
+                        if (dayChecks[i] != null && dayChecks[i].isChecked())
+                            dBuilder.append(i).append(",");
                 }
-                String dStr = dBuilder.length() > 0 ? dBuilder.substring(0, dBuilder.length()-1) : "0,1,2,3,4,5,6";
+                String dStr = dBuilder.length() > 0 ? dBuilder.substring(0, dBuilder.length() - 1) : "0,1,2,3,4,5,6";
 
                 LatLng draft = (viewModel != null) ? viewModel.getDraftCoordinateLocation().getValue() : null;
-                double r = radiusStr.isEmpty() ? 100.0 : Double.parseDouble(radiusStr);
+                double r = 100.0;
+                try {
+                    if (!radiusStr.isEmpty()) {
+                        r = Double.parseDouble(radiusStr);
+                    }
+                } catch (Exception ex) {
+                    showForensicDialog("INVALID RADIUS", "Please enter a valid numeric radius.");
+                    return;
+                }
 
                 if (r < 25.0 || r > 5000.0) {
                     showForensicDialog("INVALID RADIUS", "Safe Zone radius must be between 25 meters and 5000 meters.");
                     return;
                 }
-                
+
                 // ⬡ POLYGON MODE DISPATCH: Deploy custom polygon boundary
                 if (isPolygonMode) {
                     if (polygonDraftPoints.size() < 3) {
-                        showForensicDialog("INCOMPLETE POLYGON", "A polygon perimeter boundary requires at least 3 perimeter vertices. Tap the map to place boundary points.");
+                        showForensicDialog("INCOMPLETE POLYGON",
+                                "A polygon perimeter boundary requires at least 3 perimeter vertices. Tap the map to place boundary points.");
                         return;
                     }
                     if (name.isEmpty()) {
-                        showForensicDialog("MISSING ZONE NAME", "Please provide an identity name for this safe zone (e.g. Campus, Park, Warehouse).");
+                        showForensicDialog("MISSING ZONE NAME",
+                                "Please provide an identity name for this safe zone (e.g. Campus, Park, Warehouse).");
                         return;
                     }
                     if (selectedNodes.isEmpty()) {
-                        Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_geofence_target_connected_device_selection_is), Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, getString(
+                                com.jdroidx.jfindme.R.string.notif_geofence_target_connected_device_selection_is),
+                                Toast.LENGTH_LONG).show();
                         showMultiNodeSelector();
                         return;
                     }
@@ -850,7 +967,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                     for (LatLng p : polygonDraftPoints) {
                         float[] dist = new float[1];
                         android.location.Location.distanceBetween(cLat, cLng, p.latitude, p.longitude, dist);
-                        if (dist[0] > boundingRadius) boundingRadius = dist[0];
+                        if (dist[0] > boundingRadius)
+                            boundingRadius = dist[0];
                     }
 
                     org.json.JSONArray jArr = new org.json.JSONArray();
@@ -860,33 +978,41 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                             jObj.put("lat", p.latitude);
                             jObj.put("lng", p.longitude);
                             jArr.put(jObj);
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored) {
+                        }
                     }
                     String polyJson = jArr.toString();
                     String assigned = android.text.TextUtils.join(", ", selectedNodes);
 
                     com.jdroidx.jfindme.utils.AngelLoader.show(this);
-                    viewModel.submitCloudCoordinateSync(name, assigned, cLat, cLng, boundingRadius, s, e, dStr, editingZoneId, polyJson, 0);
+                    viewModel.submitCloudCoordinateSync(name, assigned, cLat, cLng, boundingRadius, s, e, dStr,
+                            editingZoneId, polyJson, 0);
                     return;
                 }
 
                 // 🛑 MANDATORY TARGET NODE VALIDATION: Target node selection is mandatory
                 if (selectedNodes.isEmpty()) {
-                    Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_geofence_target_connected_device_selection_is), Toast.LENGTH_LONG).show();
+                    Toast.makeText(this,
+                            getString(com.jdroidx.jfindme.R.string.notif_geofence_target_connected_device_selection_is),
+                            Toast.LENGTH_LONG).show();
                     showMultiNodeSelector();
                     return;
                 }
                 String assigned = android.text.TextUtils.join(", ", selectedNodes);
-                
+
                 if (!name.isEmpty() && draft != null) {
-                    checkPermissionsAndAdd(name, assigned, draft.latitude, draft.longitude, r, s, e, dStr, editingZoneId);
+                    checkPermissionsAndAdd(name, assigned, draft.latitude, draft.longitude, r, s, e, dStr,
+                            editingZoneId);
                 } else {
                     if (name.isEmpty() && draft == null) {
-                        showForensicDialog("MISSING INPUTS", "Please enter a Zone Name and tap on the map or tap the GPS button to set a center anchor.");
+                        showForensicDialog("MISSING INPUTS",
+                                "Please enter a Zone Name and tap on the map or tap the GPS button to set a center anchor.");
                     } else if (name.isEmpty()) {
-                        showForensicDialog("MISSING ZONE NAME", "Please provide an identity name for this safe zone (e.g. Home, School, Office).");
+                        showForensicDialog("MISSING ZONE NAME",
+                                "Please provide an identity name for this safe zone (e.g. Home, School, Office).");
                     } else {
-                        showForensicDialog("NO ANCHOR SET", "Please tap on the map or tap the GPS button to set the center coordinates of this safe zone.");
+                        showForensicDialog("NO ANCHOR SET",
+                                "Please tap on the map or tap the GPS button to set the center coordinates of this safe zone.");
                     }
                 }
             } catch (Exception fatal) {
@@ -894,7 +1020,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 showForensicDialog("SYNCHRONIZATION ERROR", "Failed to deploy safe zone: " + fatal.getMessage());
             }
         });
-        View btnAbort = createCompactIconButton("ABORT", android.R.drawable.ic_menu_close_clear_cancel, false, v -> closeMapEditorState());
+        View btnAbort = createCompactIconButton("ABORT", android.R.drawable.ic_menu_close_clear_cancel, false,
+                v -> closeMapEditorState());
 
         LinearLayout.LayoutParams btnLp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f);
         btnLp1.setMargins(0, 0, scale(4), 0);
@@ -905,20 +1032,25 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         actionRow.addView(btnAbort, btnLp2);
         bottomConfirmArea.addView(actionRow);
 
-        inputScrollView.addView(bottomConfirmArea, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        mapOverlayCard.addView(inputScrollView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 4.0f));
+        inputScrollView.addView(bottomConfirmArea,
+                new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        mapOverlayCard.addView(inputScrollView,
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 4.0f));
 
-        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams((int)(getResources().getDisplayMetrics().widthPixels * 0.94), (int)(getResources().getDisplayMetrics().heightPixels * 0.90));
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                (int) (getResources().getDisplayMetrics().widthPixels * 0.94),
+                (int) (getResources().getDisplayMetrics().heightPixels * 0.90));
         cardLp.gravity = Gravity.CENTER;
         mapStateContainer.addView(mapOverlayCard, cardLp);
-        
+
         rootLayer.addView(mapStateContainer);
 
         SupportMapFragment mapFragment = SupportMapFragment.newInstance();
         getSupportFragmentManager().beginTransaction().replace(MAP_FRAGMENT_CONTAINER_ID, mapFragment).commit();
         mapFragment.getMapAsync(this);
 
-        // NOTE: OnBackPressedCallback is registered in setupLogic() — do NOT duplicate here.
+        // NOTE: OnBackPressedCallback is registered in setupLogic() — do NOT duplicate
+        // here.
         return rootLayer;
     }
 
@@ -926,7 +1058,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         TextView b = new TextView(this);
         b.setText(text);
         b.setTextColor(getGradientStart());
-        b.setTextSize(9);
+        b.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         b.setTypeface(null, Typeface.BOLD);
         b.setGravity(Gravity.CENTER);
         b.setPadding(scale(8), scale(6), scale(8), scale(6));
@@ -936,21 +1068,23 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
     }
 
     private void setDaysSelection(boolean... days) {
-        if (dayChecks == null) return;
+        if (dayChecks == null)
+            return;
         for (int i = 0; i < Math.min(dayChecks.length, days.length); i++) {
-            if (dayChecks[i] != null) dayChecks[i].setChecked(days[i]);
+            if (dayChecks[i] != null)
+                dayChecks[i].setChecked(days[i]);
         }
     }
 
     private void showMultiNodeSelector() {
         if (deviceList.isEmpty()) {
             showForensicDialog(
-                "NO LINKED DEVICES DETECTED",
-                "You currently have no connected family or team devices. This Safe Zone will be assigned to 'ALL CONNECTED DEVICES' (Global Sector Broadcast) and will automatically protect newly paired members."
-            );
+                    "NO LINKED DEVICES DETECTED",
+                    "You currently have no connected family or team devices. This Safe Zone will be assigned to 'ALL CONNECTED DEVICES' (Global Sector Broadcast) and will automatically protect newly paired members.");
             selectedNodes.clear();
             selectedNodes.add("ALL CONNECTED DEVICES");
-            if (txtNodes != null) txtNodes.setText("GLOBAL SECTOR BROADCAST (All Devices)");
+            if (txtNodes != null)
+                txtNodes.setText("GLOBAL SECTOR BROADCAST (All Devices)");
             return;
         }
 
@@ -962,7 +1096,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
 
         // Header description
         TextView subHeader = new TextView(this);
-        subHeader.setText("Assign target connected devices. Safe Zone notifications trigger exclusively between linked devices (At least 1 device mandatory).");
+        subHeader.setText(
+                "Assign target connected devices. Safe Zone notifications trigger exclusively between linked devices (At least 1 device mandatory).");
         subHeader.setTextColor(getSecondaryTextColor());
         subHeader.setPadding(0, 0, 0, scale(10));
         UiArchitect.applyText(this, subHeader, "TEXT_TINY");
@@ -1007,12 +1142,14 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             selectedNodes.clear();
             selectedNodes.add("ALL CONNECTED DEVICES");
             for (android.widget.CheckBox cb : checks) {
-                cb.setChecked(cb.getText().equals("ALL CONNECTED DEVICES") || "ALL CONNECTED DEVICES".equals(cb.getTag()));
+                cb.setChecked(
+                        cb.getText().equals("ALL CONNECTED DEVICES") || "ALL CONNECTED DEVICES".equals(cb.getTag()));
             }
         });
         TextView btnClearAll = createPresetCapsule("❌ CLEAR", v -> {
             selectedNodes.clear();
-            for (android.widget.CheckBox cb : checks) cb.setChecked(false);
+            for (android.widget.CheckBox cb : checks)
+                cb.setChecked(false);
         });
 
         groupChipBar.addView(btnSelChildren, new LinearLayout.LayoutParams(0, -2, 1.0f));
@@ -1020,19 +1157,19 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         groupChipBar.addView(btnSelAll, new LinearLayout.LayoutParams(0, -2, 0.9f));
         groupChipBar.addView(btnClearAll, new LinearLayout.LayoutParams(0, -2, 0.9f));
         parent.addView(groupChipBar);
-        
+
         android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this);
         builder.setTitle("👥 ASSIGN TARGET CONNECTED DEVICES");
-        
+
         int accent = getGradientStart();
         android.content.res.ColorStateList csl = new android.content.res.ColorStateList(
-            new int[][]{new int[]{-android.R.attr.state_checked}, new int[]{android.R.attr.state_checked}},
-            new int[]{Color.GRAY, accent}
-        );
+                new int[][] { new int[] { -android.R.attr.state_checked }, new int[] { android.R.attr.state_checked } },
+                new int[] { Color.GRAY, accent });
 
         // Ensure "ALL CONNECTED DEVICES" is available in the list
         java.util.List<String> combinedList = new java.util.ArrayList<>();
-        if (!combinedList.contains("ALL CONNECTED DEVICES")) combinedList.add("ALL CONNECTED DEVICES");
+        if (!combinedList.contains("ALL CONNECTED DEVICES"))
+            combinedList.add("ALL CONNECTED DEVICES");
         for (String dev : deviceList) {
             if (!dev.equals("ALL CONNECTED DEVICES") && !combinedList.contains(dev)) {
                 combinedList.add(dev);
@@ -1054,9 +1191,9 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             cb.setButtonTintList(csl);
             cb.setChecked(selectedNodes.contains(device));
 
-            // Circular Avatar or Icon
+            // Circular Avatar or Icon (Stage-invariant 44dp)
             FrameLayout avatarCircle = new FrameLayout(this);
-            int avSize = scale(36);
+            int avSize = UiArchitect.getUniversalAvatarSize(this);
             android.graphics.drawable.GradientDrawable avBg = new android.graphics.drawable.GradientDrawable();
             avBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
             avBg.setColor(device.equals("ALL CONNECTED DEVICES") ? Color.parseColor("#334CAF50") : getGradientStart());
@@ -1084,7 +1221,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             UiArchitect.applyText(this, tvDeviceName, "TEXT_LABEL");
             nameCol.addView(tvDeviceName);
 
-            String role = currentRosterMap.containsKey(device) ? currentRosterMap.get(device) : (device.equals("ALL CONNECTED DEVICES") ? "ALL PAIRED DEVICES" : "CONNECTED NODE");
+            String role = currentRosterMap.containsKey(device) ? currentRosterMap.get(device)
+                    : (device.equals("ALL CONNECTED DEVICES") ? "ALL PAIRED DEVICES" : "CONNECTED NODE");
             TextView tvRoleBadge = new TextView(this);
             tvRoleBadge.setText(role != null ? role.toUpperCase() : "MEMBER");
             tvRoleBadge.setTextColor(getGradientStart());
@@ -1103,7 +1241,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                         selectedNodes.clear();
                         selectedNodes.add("ALL CONNECTED DEVICES");
                         for (android.widget.CheckBox other : checks) {
-                            if (other != cb) other.setChecked(false);
+                            if (other != cb)
+                                other.setChecked(false);
                         }
                     } else {
                         selectedNodes.remove("ALL CONNECTED DEVICES");
@@ -1112,7 +1251,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                                 allCb.setChecked(false);
                             }
                         }
-                        if (!selectedNodes.contains(device)) selectedNodes.add(device);
+                        if (!selectedNodes.contains(device))
+                            selectedNodes.add(device);
                     }
                 }
             });
@@ -1121,15 +1261,19 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             checks.add(cb);
             rowViews.put(device.toLowerCase(), itemRow);
             itemRow.setOnClickListener(v -> cb.setChecked(!cb.isChecked()));
-            
+
             listContainer.addView(itemRow);
             listContainer.addView(new View(this), new LinearLayout.LayoutParams(1, scale(6))); // spacing
         }
 
         // Live Search Filter Watcher
         etSearchDevices.addTextChangedListener(new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
                 String query = s.toString().toLowerCase().trim();
                 for (String dev : combinedList) {
                     View row = rowViews.get(dev.toLowerCase());
@@ -1140,18 +1284,22 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                     }
                 }
             }
-            @Override public void afterTextChanged(android.text.Editable s) {}
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
         });
 
         parent.addView(listContainer);
         scroll.addView(parent);
         builder.setView(scroll);
-        
+
         builder.setPositiveButton("CONFIRM", (dialog, which) -> {
             // 🛑 MANDATORY TARGET VALIDATION RULE: At least 1 device must be assigned
             if (selectedNodes.isEmpty()) {
                 selectedNodes.add("ALL CONNECTED DEVICES");
-                UiArchitect.showSlideNotificationBanner(this, "Target Nodes Defaulted", "Defaulted to 'GLOBAL SECTOR BROADCAST' (All devices assigned).", false, 3000, null, null);
+                UiArchitect.showSlideNotificationBanner(this, "Target Nodes Defaulted",
+                        "Defaulted to 'GLOBAL SECTOR BROADCAST' (All devices assigned).", false, 3000, null, null);
             }
             if (txtNodes != null) {
                 if (selectedNodes.size() == 1 && selectedNodes.contains("ALL CONNECTED DEVICES")) {
@@ -1164,19 +1312,22 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             }
         });
         builder.setNegativeButton("CANCEL", null);
-        
+
         android.app.AlertDialog alert = builder.create();
-        alert.show();
-        applyDialogTheme(alert);
+        showSafeDialog(alert);
     }
 
     private void editZone(RenderedGeofence zone) {
         editingZoneId = zone.getId();
         pendingZoneName = zone.getName();
-        if (edtZoneName != null) edtZoneName.setText(zone.getName());
-        if (edtRadius != null) edtRadius.setText(String.valueOf((int) zone.getRadius()));
-        if (edtStart != null) edtStart.setText(formatTime(zone.getStartTime()));
-        if (edtEnd != null) edtEnd.setText(formatTime(zone.getEndTime()));
+        if (edtZoneName != null)
+            edtZoneName.setText(zone.getName());
+        if (edtRadius != null)
+            edtRadius.setText(String.valueOf((int) zone.getRadius()));
+        if (edtStart != null)
+            edtStart.setText(formatTime(zone.getStartTime()));
+        if (edtEnd != null)
+            edtEnd.setText(formatTime(zone.getEndTime()));
 
         if (dayChecks != null) {
             String activeDays = zone.getActiveDays() != null ? zone.getActiveDays() : "0,1,2,3,4,5,6";
@@ -1221,8 +1372,10 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
 
     private void openMapEditorState() {
         // 🚀 L7 Architecture Sync: Update HUD Identity based on selection
-        if (edtZoneName != null && pendingZoneName != null) edtZoneName.setText(pendingZoneName);
-        if (edtRadius != null && editingZoneId == null) edtRadius.setText("100");
+        if (edtZoneName != null && pendingZoneName != null)
+            edtZoneName.setText(pendingZoneName);
+        if (edtRadius != null && editingZoneId == null)
+            edtRadius.setText("100");
 
         // 🚀 Dynamic Action Terminal: Switch DEPLOY vs SAVE
         if (btnConfirm != null) {
@@ -1240,7 +1393,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         listStateContainer.setAlpha(0.3f);
         listStateContainer.setClickable(false);
         mapStateContainer.setVisibility(View.VISIBLE);
-        Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_geofence_tap_map_search_place_or), Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_geofence_tap_map_search_place_or),
+                Toast.LENGTH_SHORT).show();
     }
 
     private void closeMapEditorState() {
@@ -1248,7 +1402,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         pendingZoneName = null;
         selectedNodes.clear();
         selectedNodes.add("ALL CONNECTED DEVICES");
-        if (txtNodes != null) txtNodes.setText("GLOBAL SECTOR BROADCAST (All Devices)");
+        if (txtNodes != null)
+            txtNodes.setText("GLOBAL SECTOR BROADCAST (All Devices)");
 
         mapStateContainer.setVisibility(View.GONE);
         listStateContainer.setAlpha(1.0f);
@@ -1271,7 +1426,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         layout.addView(createIconButton("PULL FROM PROFILE ADDRESS", android.R.drawable.ic_menu_mapmode, v -> {
             viewModel.resolveActiveProfileAddress();
         }));
-        
+
         viewModel.getProfileAddress().observe(this, addr -> {
             if (addr != null && !addr.equals("Unknown Location") && input.getText().toString().isEmpty()) {
                 viewModel.executeOSGeocodingQuery(addr);
@@ -1288,7 +1443,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         android.widget.Spinner spinner = new android.widget.Spinner(this);
         List<String> devices = new ArrayList<>();
         devices.add("ALL CONNECTED DEVICES");
-        android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, devices);
+        android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, devices);
         spinner.setAdapter(adapter);
         layout.addView(spinner);
 
@@ -1299,57 +1455,70 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         layout.addView(lblRadius);
 
         final EditText radiusInput = new EditText(this);
-        radiusInput.setText("100"); 
+        radiusInput.setText("100");
         radiusInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         layout.addView(radiusInput);
 
         builder.setView(layout);
         viewModel.fetchTargetableDevices();
-        viewModel.getActiveTargetDevices().observe(this, newDevices -> { devices.clear(); devices.addAll(newDevices); adapter.notifyDataSetChanged(); });
+        viewModel.getActiveTargetDevices().observe(this, newDevices -> {
+            devices.clear();
+            devices.addAll(newDevices);
+            adapter.notifyDataSetChanged();
+        });
 
         builder.setPositiveButton("DEPLOY HUB", (dialog, which) -> {
             String name = input.getText().toString().trim();
             LatLng draft = viewModel.getDraftCoordinateLocation().getValue();
             if (name.isEmpty()) {
                 UiArchitect.showActionableValidationDialog(this, "MISSING ZONE NAME",
-                    "A descriptive zone name is required (e.g. Home, School, Work). Would you like to use default name 'Safe Zone' or enter custom?",
-                    "USE 'SAFE ZONE'", "ENTER CUSTOM",
-                    () -> { input.setText("Safe Zone"); showZoneNamingDialog(); }, null);
+                        "A descriptive zone name is required (e.g. Home, School, Work). Would you like to use default name 'Safe Zone' or enter custom?",
+                        "USE 'SAFE ZONE'", "ENTER CUSTOM",
+                        () -> {
+                            input.setText("Safe Zone");
+                            showZoneNamingDialog();
+                        }, null);
                 return;
             }
             if (draft == null) {
                 UiArchitect.showActionableValidationDialog(this, "NO ANCHOR SET",
-                    "Please tap or search on the map to set the center coordinate anchor for this Safe Zone before deploying.",
-                    "OPEN MAP", "DISMISS",
-                    this::openMapEditorState, null);
+                        "Please tap or search on the map to set the center coordinate anchor for this Safe Zone before deploying.",
+                        "OPEN MAP", "DISMISS",
+                        this::openMapEditorState, null);
                 return;
             }
             double radius = 100.0;
             try {
                 String rStr = radiusInput.getText().toString().trim();
-                if (!rStr.isEmpty()) radius = Double.parseDouble(rStr);
+                if (!rStr.isEmpty())
+                    radius = Double.parseDouble(rStr);
             } catch (Exception e) {
                 radius = 100.0;
             }
-            if (radius < 50.0) radius = 50.0;
-            if (radius > 50000.0) radius = 50000.0;
+            if (radius < 50.0)
+                radius = 50.0;
+            if (radius > 50000.0)
+                radius = 50000.0;
 
-            String selectedTarget = spinner.getSelectedItem() != null ? spinner.getSelectedItem().toString() : "ALL CONNECTED DEVICES";
-            checkPermissionsAndAdd(name, selectedTarget, draft.latitude, draft.longitude, radius, 0, 2359, "0,1,2,3,4,5,6", null);
+            String selectedTarget = spinner.getSelectedItem() != null ? spinner.getSelectedItem().toString()
+                    : "ALL CONNECTED DEVICES";
+            checkPermissionsAndAdd(name, selectedTarget, draft.latitude, draft.longitude, radius, 0, 2359,
+                    "0,1,2,3,4,5,6", null);
         });
         builder.setNegativeButton("Abort", null);
         android.app.AlertDialog nameDialog = builder.create();
-        nameDialog.show();
-        applyDialogTheme(nameDialog);
+        showSafeDialog(nameDialog);
     }
 
     /**
      * [Variables]: googleMap
      * [Constants]: None
      * [Dependencies]: GoogleMap, MapLifecycleDelegate
-     * [Integration Points]: GeofenceActivity, MapLifecycleDelegate, GeofenceRepository
+     * [Integration Points]: GeofenceActivity, MapLifecycleDelegate,
+     * GeofenceRepository
      *
-     * 🚀 V83 OOPS-based MVC SSOT Delegation: Configures canonical map defaults via MapLifecycleDelegate.
+     * 🚀 V83 OOPS-based MVC SSOT Delegation: Configures canonical map defaults via
+     * MapLifecycleDelegate.
      */
     @Override
     public void onMapReady(@NonNull GoogleMap googleMap) {
@@ -1372,32 +1541,46 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 renderMapDraftRings(latLng);
             }
         });
-        
-        // 🚀 L7 MISSION ACCELERATOR: Prioritize Target Node Coordinates (Intent extras) before Local Device Fallback
+
+        // 🚀 L7 MISSION ACCELERATOR: Prioritize Target Node Coordinates (Intent extras)
+        // before Local Device Fallback
         if (pendingLat != null && pendingLng != null && (pendingLat != 0.0 || pendingLng != 0.0)) {
             LatLng targetCoord = new LatLng(pendingLat, pendingLng);
             com.jdroidx.jfindme.engine.map.TacticalCameraController.moveTo(googleMap, targetCoord, 16f);
             viewModel.setDraftPin(targetCoord);
             renderMapDraftRings(targetCoord);
             if (targetName != null && !targetName.isEmpty()) {
-                UiArchitect.showSlideNotificationBanner(this, "🎯 Target Centered", "Centered on " + targetName + "'s coordinates for Safe Zone configuration.", false, 3000, null, null);
+                UiArchitect.showSlideNotificationBanner(this, "🎯 Target Centered",
+                        "Centered on " + targetName + "'s coordinates for Safe Zone configuration.", false, 3000, null,
+                        null);
             }
-        } else if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            googleMap.setMyLocationEnabled(true);
-            LocationServices.getFusedLocationProviderClient(this).getLastLocation().addOnSuccessListener(this, location -> {
-                if (location != null) {
-                    LatLng current = new LatLng(location.getLatitude(), location.getLongitude());
-                    com.jdroidx.jfindme.engine.map.TacticalCameraController.moveTo(googleMap, current, 15f);
-                } else {
-                    resolveInitialForensicPosition();
+        } else if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasAnyLocationPermission(this)) {
+            try {
+                if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager
+                        .hasPreciseLocationPermission(this)) {
+                    googleMap.setMyLocationEnabled(false); // Custom avatar PIN handles overlay
                 }
-            });
+                LocationServices.getFusedLocationProviderClient(this).getLastLocation().addOnSuccessListener(this,
+                        location -> {
+                            if (location != null) {
+                                LatLng current = new LatLng(location.getLatitude(), location.getLongitude());
+                                com.jdroidx.jfindme.engine.map.TacticalCameraController.moveTo(googleMap, current, 15f);
+                            } else {
+                                resolveInitialForensicPosition();
+                            }
+                        });
+            } catch (SecurityException se) {
+                resolveInitialForensicPosition();
+            }
         } else {
             resolveInitialForensicPosition();
         }
 
         LatLng restored = viewModel.getDraftCoordinateLocation().getValue();
-        if (restored != null) { renderMapDraftRings(restored); com.jdroidx.jfindme.engine.map.TacticalCameraController.moveTo(this.googleMap, restored, 16f); }
+        if (restored != null) {
+            renderMapDraftRings(restored);
+            com.jdroidx.jfindme.engine.map.TacticalCameraController.moveTo(this.googleMap, restored, 16f);
+        }
     }
 
     private void resolveInitialForensicPosition() {
@@ -1416,71 +1599,94 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
     }
 
     private void renderMapDraftRings(LatLng pos) {
-        if(googleMap == null) return;
-        if(previewMarker != null) previewMarker.remove();
-        if(previewCircle != null) previewCircle.remove();
-        
+        if (googleMap == null)
+            return;
+        if (previewMarker != null)
+            previewMarker.remove();
+        if (previewCircle != null)
+            previewCircle.remove();
+
         double currentRadius = 100.0;
         try {
             String rStr = (edtRadius != null) ? edtRadius.getText().toString().trim() : "100";
-            if (!rStr.isEmpty()) currentRadius = Double.parseDouble(rStr);
-        } catch (Exception ignored) {}
-        if (currentRadius < 20.0) currentRadius = 20.0;
-        if (currentRadius > 50000.0) currentRadius = 50000.0;
+            if (!rStr.isEmpty())
+                currentRadius = Double.parseDouble(rStr);
+        } catch (Exception ignored) {
+        }
+        if (currentRadius < 20.0)
+            currentRadius = 20.0;
+        if (currentRadius > 50000.0)
+            currentRadius = 50000.0;
 
         previewMarker = googleMap.addMarker(new MarkerOptions()
-            .position(pos)
-            .title(edtZoneName != null && !edtZoneName.getText().toString().isEmpty() ? edtZoneName.getText().toString() : "DRAFT ZONE")
-            .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_GREEN)));
-            
+                .position(pos)
+                .title(edtZoneName != null && !edtZoneName.getText().toString().isEmpty()
+                        ? edtZoneName.getText().toString()
+                        : "DRAFT ZONE")
+                .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_GREEN)));
+
         int accent = getGradientStart();
         previewCircle = googleMap.addCircle(new CircleOptions()
-            .center(pos)
-            .radius(currentRadius)
-            .strokeWidth(scale(2))
-            .strokeColor(accent)
-            .fillColor(Color.argb(50, Color.red(accent), Color.green(accent), Color.blue(accent))));
-            
+                .center(pos)
+                .radius(currentRadius)
+                .strokeWidth(scale(2))
+                .strokeColor(accent)
+                .fillColor(Color.argb(50, Color.red(accent), Color.green(accent), Color.blue(accent))));
+
         if (btnConfirmLocation != null && mapStateContainer.getVisibility() == View.VISIBLE) {
             btnConfirmLocation.setVisibility(View.VISIBLE);
         }
     }
 
-    private void checkPermissionsAndAdd(String n, String a, double lat, double lng, double r, int s, int e, String days, String existingId) {
+    private void checkPermissionsAndAdd(String n, String a, double lat, double lng, double r, int s, int e, String days,
+            String existingId) {
         if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(
                 this, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.ACL_GEOFENCE)) {
-            android.widget.Toast.makeText(this, "Geofence Perimeter Alerts ACL is paused in Settings/Profile. Re-enable to deploy safe zones.", android.widget.Toast.LENGTH_LONG).show();
+            android.widget.Toast.makeText(this,
+                    "Geofence Perimeter Alerts ACL is paused in Settings/Profile. Re-enable to deploy safe zones.",
+                    android.widget.Toast.LENGTH_LONG).show();
             return;
         }
 
-        if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isOsGateGranted(
-                this, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_FINE_LOCATION)) {
-            pendingZoneName = n; pendingAssignedName = a; pendingLat = lat; pendingLng = lng; pendingRadius = r;
-            pendingStartHour = s; pendingEndHour = e; pendingDays = days; pendingExistingId = existingId;
-            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestGate(
-                this, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_FINE_LOCATION, GEOFENCE_PERMISSION_CODE
-            );
+        if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasAnyLocationPermission(this)) {
+            pendingZoneName = n;
+            pendingAssignedName = a;
+            pendingLat = lat;
+            pendingLng = lng;
+            pendingRadius = r;
+            pendingStartHour = s;
+            pendingEndHour = e;
+            pendingDays = days;
+            pendingExistingId = existingId;
+            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestMandatoryBatch(this,
+                    GEOFENCE_PERMISSION_CODE);
             return;
         }
 
         // 🛡️ Android 10/11+ Sequential Background Location Check with Rationale Dialog
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
-            !com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isBackgroundLocationGranted(this)) {
-            pendingZoneName = n; pendingAssignedName = a; pendingLat = lat; pendingLng = lng; pendingRadius = r;
-            pendingStartHour = s; pendingEndHour = e; pendingDays = days; pendingExistingId = existingId;
-            new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("🛡️ Background Location Required for Geofencing")
-                .setMessage("Geofence alerts work 24/7 only when Location access is set to \"Allow all the time\".")
-                .setPositiveButton("ALLOW ALL THE TIME", (d, w) ->
-                    com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestGate(
-                        this, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_BACKGROUND_LOCATION, GEOFENCE_PERMISSION_CODE
-                    )
-                )
-                .setNegativeButton("CONTINUE ANYWAY", (d, w) -> {
-                    com.jdroidx.jfindme.utils.AngelLoader.show(this);
-                    viewModel.submitCloudCoordinateSync(n, a, lat, lng, r, s, e, days, existingId);
-                })
-                .show();
+                !com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isBackgroundLocationGranted(this)) {
+            pendingZoneName = n;
+            pendingAssignedName = a;
+            pendingLat = lat;
+            pendingLng = lng;
+            pendingRadius = r;
+            pendingStartHour = s;
+            pendingEndHour = e;
+            pendingDays = days;
+            pendingExistingId = existingId;
+            showSafeDialog(new androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("🛡️ Background Location Required for Geofencing")
+                    .setMessage("Geofence alerts work 24/7 only when Location access is set to \"Allow all the time\".")
+                    .setPositiveButton("ALLOW ALL THE TIME",
+                            (d, w) -> com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestGate(
+                                    this,
+                                    com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_BACKGROUND_LOCATION,
+                                    GEOFENCE_PERMISSION_CODE))
+                    .setNegativeButton("CONTINUE ANYWAY", (d, w) -> {
+                        com.jdroidx.jfindme.utils.AngelLoader.show(this);
+                        viewModel.submitCloudCoordinateSync(n, a, lat, lng, r, s, e, days, existingId);
+                    }));
             return;
         }
 
@@ -1488,13 +1694,14 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         viewModel.submitCloudCoordinateSync(n, a, lat, lng, r, s, e, days, existingId);
     }
 
-    private void addLocalGeofenceTile(String id, String name, String address, String assignedName, double lat, double lng, double radius, boolean alertsEnabled, boolean isZoneActive, int start, int end, String days) {
+    private void addLocalGeofenceTile(String id, String name, String address, String assignedName, double lat,
+            double lng, double radius, boolean alertsEnabled, boolean isZoneActive, int start, int end, String days) {
         LinearLayout mainHost = new LinearLayout(this);
         mainHost.setOrientation(LinearLayout.VERTICAL);
         UiArchitect.applyCardWithOverride(this, mainHost, "CARD_STANDARD", 1.0f);
         int q = getResponsivePaddingQuota();
         mainHost.setPadding(q, q, q, q);
-        
+
         LinearLayout.LayoutParams hostLp = new LinearLayout.LayoutParams(-1, -2);
         hostLp.setMargins(0, 0, 0, q);
         mainHost.setLayoutParams(hostLp);
@@ -1502,15 +1709,15 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         // 🚀 SUB-TILE 1: IDENTITY & ANCHOR (Satellite NODE + Geospatial Address)
         LinearLayout card1 = new LinearLayout(this);
         card1.setOrientation(LinearLayout.VERTICAL);
-        card1.setPadding(0, 0, 0, q/2);
-        
+        card1.setPadding(0, 0, 0, q / 2);
+
         // Header Row (Indicator + NODE)
         LinearLayout headerRow = new LinearLayout(this);
         headerRow.setOrientation(LinearLayout.HORIZONTAL);
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
-        
+
         View indicator = new View(this);
-        indicator.setBackgroundColor(isZoneActive ? Color.parseColor("#4CAF50") : Color.GRAY); 
+        indicator.setBackgroundColor(isZoneActive ? Color.parseColor("#4CAF50") : Color.GRAY);
         headerRow.addView(indicator, new LinearLayout.LayoutParams(scale(8), scale(40)));
 
         ImageView nodeIcon = new ImageView(this);
@@ -1526,7 +1733,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         tvName.setPadding(scale(10), 0, 0, 0);
         UiArchitect.applyText(this, tvName, "TEXT_LABEL");
         headerRow.addView(tvName, new LinearLayout.LayoutParams(0, -2, 1.0f));
-        
+
         card1.addView(headerRow);
 
         // Address Row
@@ -1536,7 +1743,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         tvAddr.setPadding(scale(18), scale(8), 0, 0); // Aligned with the NODE text
         UiArchitect.applyText(this, tvAddr, "TEXT_SUB");
         card1.addView(tvAddr);
-        
+
         mainHost.addView(card1);
 
         // Subtle Group Separator
@@ -1548,13 +1755,13 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         // 🚀 SUB-TILE 2: STATUS (Telemetry & Mission Window)
         LinearLayout card2 = new LinearLayout(this);
         card2.setOrientation(LinearLayout.VERTICAL);
-        card2.setPadding(0, q/2, 0, q/2);
+        card2.setPadding(0, q / 2, 0, q / 2);
 
         // Row 1: Geospatial Anchor (Radius + Latitude/Longitude)
         LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
         row1.setGravity(Gravity.CENTER_VERTICAL);
-        
+
         TextView tvRad = new TextView(this);
         tvRad.setText("⭕ RAD: " + Math.round(radius) + "m");
         tvRad.setTextColor(getTextColor());
@@ -1567,7 +1774,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         tvGeo.setGravity(Gravity.END);
         UiArchitect.applyText(this, tvGeo, "TEXT_TINY");
         row1.addView(tvGeo, new LinearLayout.LayoutParams(0, -2, 0.65f));
-        
+
         card2.addView(row1);
 
         // Spacer between telemetry rows
@@ -1577,13 +1784,24 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
         row2.setGravity(Gravity.CENTER_VERTICAL);
-        
-        String s = formatToAmPm(start); String e = formatToAmPm(end);
+
+        String s = formatToAmPm(start);
+        String e = formatToAmPm(end);
         String schedule = "⏱️ " + s + " - " + e;
-        String dayKeys[] = {"M", "T", "W", "T", "F", "S", "S"}; // 🚀 Monday-First Sync
-        String dLabels = "";
-        for(String d : days.split(",")) if(!d.isEmpty()) dLabels += dayKeys[Integer.parseInt(d)] + " ";
-        String dayText = "📅 " + (dLabels.isEmpty() ? "NONE" : dLabels.trim());
+        String dayKeys[] = { "M", "T", "W", "T", "F", "S", "S" }; // 🚀 Monday-First Sync
+        StringBuilder dLabels = new StringBuilder();
+        for (String d : days.split(",")) {
+            if (!d.isEmpty()) {
+                try {
+                    int dayIdx = Integer.parseInt(d.trim());
+                    if (dayIdx >= 0 && dayIdx < dayKeys.length) {
+                        dLabels.append(dayKeys[dayIdx]).append(" ");
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        String dayText = "📅 " + (dLabels.length() == 0 ? "NONE" : dLabels.toString().trim());
 
         TextView tvSched = new TextView(this);
         tvSched.setText(schedule);
@@ -1597,9 +1815,9 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         tvDays.setGravity(Gravity.END);
         UiArchitect.applyText(this, tvDays, "TEXT_TINY");
         row2.addView(tvDays, new LinearLayout.LayoutParams(0, -2, 0.5f));
-        
+
         card2.addView(row2);
-        
+
         mainHost.addView(card2);
 
         // Subtle Group Separator
@@ -1608,17 +1826,19 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         sep2.setAlpha(0.3f);
         mainHost.addView(sep2, new LinearLayout.LayoutParams(-1, 1));
 
-        // 🚀 SUB-TILE 3: DEVICE CLUSTER (Target Nodes Slide-Out Tray with Count & Group Avatar)
+        // 🚀 SUB-TILE 3: DEVICE CLUSTER (Target Nodes Slide-Out Tray with Count & Group
+        // Avatar)
         LinearLayout card3 = new LinearLayout(this);
         card3.setOrientation(LinearLayout.VERTICAL);
-        card3.setPadding(0, q/2, 0, q/2);
+        card3.setPadding(0, q / 2, 0, q / 2);
         card3.setLayoutTransition(new android.animation.LayoutTransition());
 
         String[] nodeNames = assignedName.split(", ");
         java.util.List<String> cleanNodes = new java.util.ArrayList<>();
         for (String node : nodeNames) {
             String clean = node.trim();
-            if (!clean.isEmpty()) cleanNodes.add(clean);
+            if (!clean.isEmpty())
+                cleanNodes.add(clean);
         }
         int nodeCount = cleanNodes.size();
         boolean isBroadcast = cleanNodes.contains("ALL CONNECTED DEVICES");
@@ -1676,8 +1896,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         LinearLayout card4 = new LinearLayout(this);
         card4.setOrientation(LinearLayout.HORIZONTAL);
         card4.setGravity(Gravity.CENTER_VERTICAL);
-        card4.setPadding(0, q/2, 0, 0);
-        
+        card4.setPadding(0, q / 2, 0, 0);
+
         iSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
         int bp = scale(30);
 
@@ -1698,7 +1918,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             if (isZoneActive) {
                 viewModel.toggleBellAlertState(id, alertsEnabled);
             } else {
-                Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_geofence_activating_safe_zone), Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_geofence_activating_safe_zone),
+                        Toast.LENGTH_SHORT).show();
             }
         });
         card4.addView(ivBell, new LinearLayout.LayoutParams(iSize + bp, iSize));
@@ -1713,18 +1934,20 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             if (isZoneActive) {
                 viewModel.fetchGeofenceHistory(id);
             } else {
-                Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_geofence_activate_safe_zone_to_view), Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_geofence_activate_safe_zone_to_view),
+                        Toast.LENGTH_SHORT).show();
             }
         });
         card4.addView(ivHist, new LinearLayout.LayoutParams(iSize + bp, iSize));
 
         // Mission Edit (Assignment Redirect)
         ImageView ivEdit = new ImageView(this);
-        ivEdit.setImageResource(android.R.drawable.ic_menu_edit);
+        ivEdit.setImageResource(com.jdroidx.jfindme.R.drawable.ic_edit);
         ivEdit.setPadding(bp, 0, 0, 0);
         ivEdit.setColorFilter(getGradientStart());
         ivEdit.setOnClickListener(v -> {
-            RenderedGeofence zone = new RenderedGeofence(id, name, lat, lng, radius, assignedName, address, alertsEnabled, isZoneActive, start, end, days);
+            RenderedGeofence zone = new RenderedGeofence(id, name, lat, lng, radius, assignedName, address,
+                    alertsEnabled, isZoneActive, start, end, days);
             editZone(zone);
         });
         card4.addView(ivEdit, new LinearLayout.LayoutParams(iSize + bp, iSize));
@@ -1750,14 +1973,15 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         ivDel.setColorFilter(Color.parseColor("#F44336"));
         ivDel.setOnClickListener(v -> {
             UiArchitect.showConfirmationDialog(this,
-                "ARCHIVE SAFE ZONE?",
-                "Move '" + name + "' into the Archive Folder? All historical notifications and trigger logs will be preserved in the archive vault.",
-                "ARCHIVE ZONE", "CANCEL",
-                () -> {
-                    geofenceHelper.removeGeofence(id);
-                    viewModel.archiveSafeZone(id);
-                },
-                null);
+                    "ARCHIVE SAFE ZONE?",
+                    "Move '" + name
+                            + "' into the Archive Folder? All historical notifications and trigger logs will be preserved in the archive vault.",
+                    "ARCHIVE ZONE", "CANCEL",
+                    () -> {
+                        geofenceHelper.removeGeofence(id);
+                        viewModel.archiveSafeZone(id);
+                    },
+                    null);
         });
         card4.addView(ivDel, new LinearLayout.LayoutParams(iSize, iSize));
 
@@ -1766,24 +1990,26 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         // 🚀 Intense Separator (Waterfall Hardening)
         View sep3 = new View(this);
         sep3.setBackgroundColor(getSecondaryTextColor());
-        sep3.setAlpha(0.3f); 
+        sep3.setAlpha(0.3f);
         mainHost.addView(sep3, new LinearLayout.LayoutParams(-1, 1));
 
         mainHost.addView(card4);
 
         activeBoundariesContainer.addView(mainHost);
     }
-    
+
     private void addMemberNodeTile(String name) {
         String role = currentRosterMap.get(name);
-        if (role == null) role = "PEER";
+        if (role == null)
+            role = "PEER";
 
         LinearLayout nodeTile = new LinearLayout(this);
         nodeTile.setOrientation(LinearLayout.HORIZONTAL);
         nodeTile.setGravity(Gravity.CENTER_VERTICAL);
         UiArchitect.applyCardWithOverride(this, nodeTile, "CARD_STANDARD", 0.9f);
-        
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
         int q = getResponsivePaddingQuota();
         lp.setMargins(q * 2, 0, 0, q / 4); // 🚀 Indented for linkage
         nodeTile.setLayoutParams(lp);
@@ -1794,23 +2020,27 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         ivSend.setColorFilter(getGradientStart());
         ivSend.setPadding(0, 0, getResponsivePaddingQuota(), 0);
         int sSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
-        
+
         ivSend.setOnClickListener(v -> {
             ivSend.setColorFilter(Color.GRAY);
             ivSend.setAlpha(0.5f);
-            android.widget.Toast.makeText(this, "Syncing Mission Node: " + name + "...", android.widget.Toast.LENGTH_SHORT).show();
+            android.widget.Toast
+                    .makeText(this, "Syncing Mission Node: " + name + "...", android.widget.Toast.LENGTH_SHORT).show();
             // 🛰️ MASTER CLUSTER SYNC: Push forensic credentials to Device B
             viewModel.sendForensicHandshakeRequest(name);
         });
         nodeTile.addView(ivSend, new LinearLayout.LayoutParams(sSize + getResponsivePaddingQuota(), sSize));
 
         ImageView avatarView = new ImageView(this);
-        int cSize = UiArchitect.getResponsiveIconSize(this, "ICON_STANDARD");
-        // [Variables] name, avId, avatarView | [Constants] "butterfly" | [Dependencies] DevicePresentationResolver, AvatarLoader | [Integration Points] SSOT Geofence Node Avatar
+        int cSize = UiArchitect.getUniversalAvatarSize(this);
+        // [Variables] name, avId, avatarView | [Constants] "butterfly" | [Dependencies]
+        // DevicePresentationResolver, AvatarLoader | [Integration Points] SSOT Geofence
+        // Node Avatar
         String avId = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveAvatarId(this, name);
-        if (avId.isEmpty()) avId = "butterfly";
+        if (avId.isEmpty())
+            avId = "butterfly";
         com.jdroidx.jfindme.utils.AvatarLoader.bindAvatar(this, avatarView, name, avId);
-        
+
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
         g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
         g.setStroke(scale(2), getGradientStart());
@@ -1841,7 +2071,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         tvRole.setTextColor(getGradientStart());
         UiArchitect.applyText(this, tvRole, "TEXT_TINY");
         nameRow.addView(tvRole);
-        
+
         content.addView(nameRow);
 
         TextView tvSub = new TextView(this);
@@ -1908,13 +2138,13 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             int t24 = parseTo24H(current);
             h = t24 / 100;
             m = t24 % 100;
-        } catch (Exception e) {}
+        } catch (Exception e) {
+        }
 
         android.app.TimePickerDialog picker = new android.app.TimePickerDialog(this, (view, hour, minute) -> {
             target.setText(formatToAmPm(hour * 100 + minute));
         }, h, m, false); // 🚀 12-Hour AM/PM Mode
-        picker.show();
-        applyDialogTheme(picker);
+        showSafeDialog(picker);
     }
 
     private View createGroupedTreeTray(java.util.List<String> cleanNodes, String zoneId) {
@@ -1933,9 +2163,11 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 continue;
             }
             String role = currentRosterMap.containsKey(node) ? currentRosterMap.get(node).toUpperCase() : "PEER";
-            if (role.contains("GUARDIAN") || role.contains("ADMIN") || role.contains("PARENT") || role.contains("HOST")) {
+            if (role.contains("GUARDIAN") || role.contains("ADMIN") || role.contains("PARENT")
+                    || role.contains("HOST")) {
                 guardians.add(node);
-            } else if (role.contains("CHILD") || role.contains("WARD") || role.contains("KID") || role.contains("SUBJECT")) {
+            } else if (role.contains("CHILD") || role.contains("WARD") || role.contains("KID")
+                    || role.contains("SUBJECT")) {
                 children.add(node);
             } else {
                 friends.add(node);
@@ -2023,7 +2255,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
 
     private View createTreeMemberNodeRow(String name, String zoneId, boolean isLast) {
         String role = currentRosterMap.get(name);
-        if (role == null) role = "PEER";
+        if (role == null)
+            role = "PEER";
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -2048,18 +2281,22 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
         int s = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int avSize = UiArchitect.getUniversalAvatarSize(this);
 
         // Profile Avatar Icon
         ImageView ivAvatar = new ImageView(this);
-        // [Variables] name, avId, ivAvatar | [Constants] "butterfly" | [Dependencies] DevicePresentationResolver, AvatarLoader | [Integration Points] SSOT Geofence Profile Avatar
+        // [Variables] name, avId, ivAvatar | [Constants] "butterfly" | [Dependencies]
+        // DevicePresentationResolver, AvatarLoader | [Integration Points] SSOT Geofence
+        // Profile Avatar
         String avId = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveAvatarId(this, name);
-        if (avId.isEmpty()) avId = "butterfly";
+        if (avId.isEmpty())
+            avId = "butterfly";
         com.jdroidx.jfindme.utils.AvatarLoader.bindAvatar(this, ivAvatar, name, avId);
         android.graphics.drawable.GradientDrawable gRing = new android.graphics.drawable.GradientDrawable();
         gRing.setShape(android.graphics.drawable.GradientDrawable.OVAL);
         gRing.setStroke(scale(1), getGradientStart());
         ivAvatar.setBackground(gRing);
-        topRow.addView(ivAvatar, new LinearLayout.LayoutParams(s, s));
+        topRow.addView(ivAvatar, new LinearLayout.LayoutParams(avSize, avSize));
 
         TextView tvName = new TextView(this);
         tvName.setText(name + " (" + role.toUpperCase() + ")");
@@ -2073,7 +2310,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         TextView btnLogs = new TextView(this);
         btnLogs.setText("📜 LOGS");
         btnLogs.setTextColor(getGradientStart());
-        btnLogs.setTextSize(10);
+        btnLogs.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         btnLogs.setTypeface(null, Typeface.BOLD);
         btnLogs.setPadding(scale(8), scale(4), scale(8), scale(4));
         btnLogs.setOnClickListener(v -> {
@@ -2101,7 +2338,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         TextView tvEventSnippet = new TextView(this);
         tvEventSnippet.setText(latestLog);
         tvEventSnippet.setTextColor(getSecondaryTextColor());
-        tvEventSnippet.setTextSize(10);
+        tvEventSnippet.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         tvEventSnippet.setPadding(s + scale(8), scale(2), 0, 0);
         UiArchitect.applyText(this, tvEventSnippet, "TEXT_TINY");
         nodeCard.addView(tvEventSnippet);
@@ -2113,7 +2350,9 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
     private void showArchivedSafeZonesDialog() {
         java.util.List<RenderedGeofence> archived = viewModel.getArchivedZones().getValue();
         if (archived == null || archived.isEmpty()) {
-            Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_geofence_archive_folder_is_currently_empty), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this,
+                    getString(com.jdroidx.jfindme.R.string.notif_geofence_archive_folder_is_currently_empty),
+                    Toast.LENGTH_SHORT).show();
             return;
         }
 
@@ -2138,19 +2377,19 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
 
         TextView btnRestoreAll = createPresetCapsule("🟢 RESTORE ALL", v -> {
             UiArchitect.showConfirmationDialog(this,
-                "RESTORE ALL ARCHIVED ZONES?",
-                "Reactivate all archived safe zones back to active perimeter monitoring?",
-                "RESTORE ALL", "CANCEL",
-                () -> viewModel.restoreAllArchivedSafeZones(),
-                null);
+                    "RESTORE ALL ARCHIVED ZONES?",
+                    "Reactivate all archived safe zones back to active perimeter monitoring?",
+                    "RESTORE ALL", "CANCEL",
+                    () -> viewModel.restoreAllArchivedSafeZones(),
+                    null);
         });
         TextView btnPurgeAll = createPresetCapsule("🗑️ PURGE ALL", v -> {
             UiArchitect.showConfirmationDialog(this,
-                "PERMANENTLY PURGE ARCHIVE?",
-                "Permanently delete all archived safe zones and purge records from the cloud?",
-                "PURGE ALL", "ABORT",
-                () -> viewModel.purgeAllArchivedSafeZones(),
-                null);
+                    "PERMANENTLY PURGE ARCHIVE?",
+                    "Permanently delete all archived safe zones and purge records from the cloud?",
+                    "PURGE ALL", "ABORT",
+                    () -> viewModel.purgeAllArchivedSafeZones(),
+                    null);
         });
         bulkActionBar.addView(btnRestoreAll, new LinearLayout.LayoutParams(0, -2, 1.0f));
         bulkActionBar.addView(btnPurgeAll, new LinearLayout.LayoutParams(0, -2, 1.0f));
@@ -2186,7 +2425,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             applySolidCardGeometry(btnRestore, getCardColor(), 12f);
             btnRestore.setOnClickListener(v -> {
                 viewModel.restoreSafeZone(zone.getId());
-                Toast.makeText(this, "Safe Zone '" + zone.getName() + "' restored to active radar!", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Safe Zone '" + zone.getName() + "' restored to active radar!", Toast.LENGTH_SHORT)
+                        .show();
             });
             topRow.addView(btnRestore);
 
@@ -2199,20 +2439,22 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             applySolidCardGeometry(btnPurge, getCardColor(), 12f);
             btnPurge.setOnClickListener(v -> {
                 UiArchitect.showConfirmationDialog(this,
-                    "PURGE ARCHIVED ZONE?",
-                    "Permanently delete '" + zone.getName() + "' from cloud and memory?",
-                    "PURGE", "CANCEL",
-                    () -> viewModel.purgeArchivedSafeZone(zone.getId()),
-                    null);
+                        "PURGE ARCHIVED ZONE?",
+                        "Permanently delete '" + zone.getName() + "' from cloud and memory?",
+                        "PURGE", "CANCEL",
+                        () -> viewModel.purgeArchivedSafeZone(zone.getId()),
+                        null);
             });
-            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
             pLp.setMargins(scale(6), 0, 0, 0);
             topRow.addView(btnPurge, pLp);
 
             zoneCard.addView(topRow);
 
             TextView tvMeta = new TextView(this);
-            tvMeta.setText("Radius: " + (int) zone.getRadius() + "m • Targets: " + (zone.getAssignedName().isEmpty() ? "None" : zone.getAssignedName()));
+            tvMeta.setText("Radius: " + (int) zone.getRadius() + "m • Targets: "
+                    + (zone.getAssignedName().isEmpty() ? "None" : zone.getAssignedName()));
             tvMeta.setTextColor(getSecondaryTextColor());
             UiArchitect.applyText(this, tvMeta, "TEXT_SUB");
             zoneCard.addView(tvMeta);
@@ -2221,7 +2463,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             TextView btnViewLogs = new TextView(this);
             btnViewLogs.setText("📜 VIEW PRESERVED NOTIFICATIONS");
             btnViewLogs.setTextColor(getGradientStart());
-            btnViewLogs.setTextSize(11);
+            btnViewLogs.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
             btnViewLogs.setTypeface(null, Typeface.BOLD);
             btnViewLogs.setPadding(0, scale(8), 0, 0);
             btnViewLogs.setOnClickListener(v -> {
@@ -2236,30 +2478,37 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
 
         // Live Search Filter Watcher
         etSearchArchive.addTextChangedListener(new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
                 String query = s.toString().toLowerCase().trim();
                 for (RenderedGeofence z : archived) {
                     View v = archViews.get(z.getId());
                     if (v != null) {
-                        boolean matches = query.isEmpty() || z.getName().toLowerCase().contains(query) || z.getAssignedName().toLowerCase().contains(query);
+                        boolean matches = query.isEmpty() || z.getName().toLowerCase().contains(query)
+                                || z.getAssignedName().toLowerCase().contains(query);
                         v.setVisibility(matches ? View.VISIBLE : View.GONE);
                     }
                 }
             }
-            @Override public void afterTextChanged(android.text.Editable s) {}
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
         });
 
         container.addView(listContainer);
         scroll.addView(container);
 
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
-            .setTitle("📦 ARCHIVED SAFE ZONES & NOTIFICATIONS (" + archived.size() + ")")
-            .setView(scroll)
-            .setPositiveButton("CLOSE", null)
-            .create();
-        dialog.show();
-        applyDialogTheme(dialog);
+                .setTitle("📦 ARCHIVED SAFE ZONES & NOTIFICATIONS (" + archived.size() + ")")
+                .setView(scroll)
+                .setPositiveButton("CLOSE", null)
+                .create();
+        showSafeDialog(dialog);
     }
 
     private View createSectionHeader(String t, String sub) {
@@ -2298,13 +2547,15 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                     LatLng curDraft = (viewModel != null) ? viewModel.getDraftCoordinateLocation().getValue() : null;
                     if (!curName.isEmpty() && curDraft != null) {
                         UiArchitect.showConfirmationDialog(GeofenceActivity.this,
-                            "SAVE MISSION NODE?",
-                            "You have uncommitted Safe Zone coordinates for '" + curName + "'. Would you like to deploy before leaving?",
-                            "DEPLOY NOW", "DISCARD",
-                            () -> {
-                                if (btnConfirm != null) btnConfirm.performClick();
-                            },
-                            () -> closeMapEditorState());
+                                "SAVE MISSION NODE?",
+                                "You have uncommitted Safe Zone coordinates for '" + curName
+                                        + "'. Would you like to deploy before leaving?",
+                                "DEPLOY NOW", "DISCARD",
+                                () -> {
+                                    if (btnConfirm != null)
+                                        btnConfirm.performClick();
+                                },
+                                () -> closeMapEditorState());
                     } else {
                         closeMapEditorState();
                     }
@@ -2313,14 +2564,15 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 }
             }
         });
-        
+
         // 🚀 "Establish New Domain" Bridge: Handle inbound dossier metadata
         String intentAddress = getIntent().getStringExtra("ESTABLISH_DOMAIN_ADDRESS");
         String intentName = getIntent().getStringExtra("ESTABLISH_DOMAIN_NAME");
         if (intentAddress != null && !intentAddress.isEmpty()) {
             Toast.makeText(this, "De-encrypting Dossier Address: " + intentAddress, Toast.LENGTH_LONG).show();
             viewModel.executeOSGeocodingQuery(intentAddress);
-            if (intentName != null) pendingZoneName = intentName;
+            if (intentName != null)
+                pendingZoneName = intentName;
             openMapEditorState();
         }
 
@@ -2331,26 +2583,28 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         if (effectiveTarget != null && !effectiveTarget.isEmpty()) {
             selectedNodes.clear();
             selectedNodes.add(effectiveTarget);
-            if (txtNodes != null) txtNodes.setText(effectiveTarget);
+            if (txtNodes != null)
+                txtNodes.setText(effectiveTarget);
         }
 
         viewModel.getActiveZones().observe(this, renderedGeofences -> {
-            if (activeBoundariesContainer != null) activeBoundariesContainer.removeAllViews();
-            
+            if (activeBoundariesContainer != null)
+                activeBoundariesContainer.removeAllViews();
+
             if (renderedGeofences == null || renderedGeofences.isEmpty()) {
                 View emptyCard = UiArchitect.createEmptyStateCard(
-                    this,
-                    "No Safe Zones Established",
-                    "Create virtual geofence boundaries to receive instant alerts when linked devices enter or exit.",
-                    android.R.drawable.ic_menu_compass,
-                    "CREATE SAFE ZONE",
-                    () -> {
-                        if (mapStateContainer != null) {
-                            openMapEditorState();
-                        }
-                    }
-                );
-                if (activeBoundariesContainer != null) activeBoundariesContainer.addView(emptyCard);
+                        this,
+                        "No Safe Zones Established",
+                        "Create virtual geofence boundaries to receive instant alerts when linked devices enter or exit.",
+                        android.R.drawable.ic_menu_compass,
+                        "CREATE SAFE ZONE",
+                        () -> {
+                            if (mapStateContainer != null) {
+                                openMapEditorState();
+                            }
+                        });
+                if (activeBoundariesContainer != null)
+                    activeBoundariesContainer.addView(emptyCard);
                 return;
             }
 
@@ -2359,25 +2613,28 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             String selfUid = com.google.firebase.auth.FirebaseAuth.getInstance().getUid();
             String selfAgentId = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(this);
             int ownerZonesCount = 0;
-            
+
             for (RenderedGeofence zone : renderedGeofences) {
                 String gId = zone.getId(); // 🚀 Use Forensic UID as the hardware anchor
                 currentIds.add(gId);
-                
+
                 if (zone.isZoneActive()) {
-                    geofenceHelper.addGeofence(gId, zone.getLat(), zone.getLng(), (float)zone.getRadius());
+                    geofenceHelper.addGeofence(gId, zone.getLat(), zone.getLng(), (float) zone.getRadius());
                 } else {
                     geofenceHelper.removeGeofence(gId);
                 }
-                
-                // 🛡️ OWNER ENFORCEMENT: Full boundary editor tiles show only to the Creator / Administrator
+
+                // 🛡️ OWNER ENFORCEMENT: Full boundary editor tiles show only to the Creator /
+                // Administrator
                 boolean isOwner = (zone.getCreatorUid() != null && zone.getCreatorUid().equals(selfUid))
-                    || (zone.getCreatorAgentId() != null && zone.getCreatorAgentId().equals(selfAgentId))
-                    || (zone.getCreatorUid() == null && zone.getCreatorAgentId() == null);
+                        || (zone.getCreatorAgentId() != null && zone.getCreatorAgentId().equals(selfAgentId))
+                        || (zone.getCreatorUid() == null && zone.getCreatorAgentId() == null);
 
                 if (isOwner) {
                     ownerZonesCount++;
-                    addLocalGeofenceTile(zone.getId(), zone.getName(), zone.getAddress(), zone.getAssignedName(), zone.getLat(), zone.getLng(), zone.getRadius(), zone.getAlertsEnabled(), zone.isZoneActive(), zone.getStartTime(), zone.getEndTime(), zone.getActiveDays());
+                    addLocalGeofenceTile(zone.getId(), zone.getName(), zone.getAddress(), zone.getAssignedName(),
+                            zone.getLat(), zone.getLng(), zone.getRadius(), zone.getAlertsEnabled(),
+                            zone.isZoneActive(), zone.getStartTime(), zone.getEndTime(), zone.getActiveDays());
                 }
             }
 
@@ -2397,25 +2654,28 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 nonOwnerCard.addView(tvNoOwner);
 
                 TextView tvSub = new TextView(this);
-                tvSub.setText("Active radar boundary editor tiles are only shown to the Safe Zone Creator / Administrator. Connected devices view assigned Safe Zones directly under their name in Family & Friends.");
+                tvSub.setText(
+                        "Active radar boundary editor tiles are only shown to the Safe Zone Creator / Administrator. Connected devices view assigned Safe Zones directly under their name in Family & Friends.");
                 tvSub.setTextColor(getSecondaryTextColor());
-                tvSub.setTextSize(11f);
+                tvSub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
                 tvSub.setGravity(Gravity.CENTER);
                 tvSub.setPadding(0, scale(6), 0, 0);
                 nonOwnerCard.addView(tvSub);
 
                 activeBoundariesContainer.addView(nonOwnerCard);
             }
-            
+
             // 📦 ARCHIVE VAULT BUTTON
             java.util.List<RenderedGeofence> archList = viewModel.getArchivedZones().getValue();
             int archCount = archList != null ? archList.size() : 0;
-            TextView btnOpenArchive = createPresetCapsule("📦 VIEW ARCHIVED SAFE ZONES (" + archCount + ")", v -> showArchivedSafeZonesDialog());
+            TextView btnOpenArchive = createPresetCapsule("📦 VIEW ARCHIVED SAFE ZONES (" + archCount + ")",
+                    v -> showArchivedSafeZonesDialog());
             btnOpenArchive.setPadding(scale(16), scale(12), scale(16), scale(12));
-            LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
             aLp.setMargins(0, scale(15), 0, scale(10));
             activeBoundariesContainer.addView(btnOpenArchive, aLp);
-            
+
             // Kill Orphans (Decommission zones no longer in cloud matrix)
             for (String oldId : new ArrayList<>(registeredGeofenceIds)) {
                 if (!currentIds.contains(oldId)) {
@@ -2432,8 +2692,13 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         });
         viewModel.loadArchivedSafeZones();
 
-        viewModel.getDraftCoordinateLocation().observe(this, latLng -> { if (latLng != null) renderMapDraftRings(latLng); else if (btnConfirmLocation != null) btnConfirmLocation.setVisibility(View.GONE); });
-        
+        viewModel.getDraftCoordinateLocation().observe(this, latLng -> {
+            if (latLng != null)
+                renderMapDraftRings(latLng);
+            else if (btnConfirmLocation != null)
+                btnConfirmLocation.setVisibility(View.GONE);
+        });
+
         // 🛰️ OBSERVER: Sync Targetable Nodes (L7 Lifecycle Fix)
         viewModel.fetchTargetableDevices();
         viewModel.getActiveTargetDevices().observe(this, newDevices -> {
@@ -2444,20 +2709,29 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                     if (dev.equalsIgnoreCase(targetUid)) {
                         selectedNodes.clear();
                         selectedNodes.add(dev);
-                        if (txtNodes != null) txtNodes.setText(dev);
+                        if (txtNodes != null)
+                            txtNodes.setText(dev);
                         break;
                     }
                 }
             }
         });
-        
-        viewModel.getUiToastEvent().observe(this, e -> { String m = e.getContentIfNotHandled(); if (m != null) Toast.makeText(this, m, Toast.LENGTH_SHORT).show(); });
-        viewModel.getCameraMoveEvent().observe(this, e -> { LatLng t = e.getContentIfNotHandled(); if (t != null) com.jdroidx.jfindme.engine.map.TacticalCameraController.animateTo(googleMap, t, 16f); });
-        viewModel.getCloseMapEvent().observe(this, e -> { 
-            Boolean a = e.getContentIfNotHandled(); 
+
+        viewModel.getUiToastEvent().observe(this, e -> {
+            String m = e.getContentIfNotHandled();
+            if (m != null)
+                Toast.makeText(this, m, Toast.LENGTH_SHORT).show();
+        });
+        viewModel.getCameraMoveEvent().observe(this, e -> {
+            LatLng t = e.getContentIfNotHandled();
+            if (t != null)
+                com.jdroidx.jfindme.engine.map.TacticalCameraController.animateTo(googleMap, t, 16f);
+        });
+        viewModel.getCloseMapEvent().observe(this, e -> {
+            Boolean a = e.getContentIfNotHandled();
             if (a != null && a) {
                 com.jdroidx.jfindme.utils.AngelLoader.hide(this);
-                closeMapEditorState(); 
+                closeMapEditorState();
             }
         });
         viewModel.getHistoryDialogEvent().observe(this, e -> {
@@ -2474,17 +2748,20 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             if (targetName != null && !targetName.trim().isEmpty()) {
                 selectedNodes.clear();
                 selectedNodes.add(targetName.trim());
-                if (txtNodes != null) txtNodes.setText(targetName.trim());
+                if (txtNodes != null)
+                    txtNodes.setText(targetName.trim());
             } else if (targetUid != null && !targetUid.trim().isEmpty()) {
                 String resolvedName = mapping.get(targetUid.trim());
                 if (resolvedName != null && !resolvedName.trim().isEmpty()) {
                     selectedNodes.clear();
                     selectedNodes.add(resolvedName.trim());
-                    if (txtNodes != null) txtNodes.setText(resolvedName.trim());
+                    if (txtNodes != null)
+                        txtNodes.setText(resolvedName.trim());
                 } else if (mapping.containsKey(targetUid.trim())) {
                     selectedNodes.clear();
                     selectedNodes.add(targetUid.trim());
-                    if (txtNodes != null) txtNodes.setText(targetUid.trim());
+                    if (txtNodes != null)
+                        txtNodes.setText(targetUid.trim());
                 }
             }
         });
@@ -2506,29 +2783,28 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             if (isEditorActive) {
                 openMapEditorState();
             }
-            
+
             // 🛰️ Map Fragment Re-Injection: Forced handshake after layout re-pivot
-            com.google.android.gms.maps.SupportMapFragment mapFragment = com.google.android.gms.maps.SupportMapFragment.newInstance();
+            com.google.android.gms.maps.SupportMapFragment mapFragment = com.google.android.gms.maps.SupportMapFragment
+                    .newInstance();
             getSupportFragmentManager().beginTransaction().replace(MAP_FRAGMENT_CONTAINER_ID, mapFragment).commit();
             mapFragment.getMapAsync(this);
         }
     }
 
-
     @Override
-    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
+            @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == GEOFENCE_PERMISSION_CODE &&
-            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isOsGateGranted(
-                this, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_FINE_LOCATION)) {
+                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasAnyLocationPermission(this)) {
             if (pendingZoneName != null && pendingLat != null && pendingLng != null) {
                 com.jdroidx.jfindme.utils.AngelLoader.show(this);
                 viewModel.submitCloudCoordinateSync(
-                    pendingZoneName, pendingAssignedName,
-                    pendingLat, pendingLng,
-                    pendingRadius != null ? pendingRadius : 100.0,
-                    pendingStartHour, pendingEndHour, pendingDays, pendingExistingId
-                );
+                        pendingZoneName, pendingAssignedName,
+                        pendingLat, pendingLng,
+                        pendingRadius != null ? pendingRadius : 100.0,
+                        pendingStartHour, pendingEndHour, pendingDays, pendingExistingId);
                 pendingZoneName = null;
                 pendingExistingId = null;
                 new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
@@ -2544,12 +2820,14 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         int m = time24H % 100;
         String ampm = (h >= 12) ? "PM" : "AM";
         int h12 = h % 12;
-        if (h12 == 0) h12 = 12;
+        if (h12 == 0)
+            h12 = 12;
         return String.format("%d:%02d %s", h12, m, ampm);
     }
 
     private int parseTo24H(String ampmTime) {
-        if (ampmTime == null || ampmTime.isEmpty() || !ampmTime.contains(":")) return 0;
+        if (ampmTime == null || ampmTime.isEmpty() || !ampmTime.contains(":"))
+            return 0;
         try {
             String[] main = ampmTime.split(" ");
             String[] parts = main[0].split(":");
@@ -2557,11 +2835,15 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             int m = Integer.parseInt(parts[1]);
             if (main.length > 1) {
                 String ampm = main[1].toUpperCase();
-                if (ampm.equals("PM") && h < 12) h += 12;
-                if (ampm.equals("AM") && h == 12) h = 0;
+                if (ampm.equals("PM") && h < 12)
+                    h += 12;
+                if (ampm.equals("AM") && h == 12)
+                    h = 0;
             }
             return h * 100 + m;
-        } catch (Exception e) { return 0; }
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     private void showGeofenceHistoryDialog(String[] logs) {
@@ -2606,7 +2888,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         java.util.List<String> rawLogList = new ArrayList<>();
         if (logs != null) {
             for (String l : logs) {
-                if (l != null && !l.trim().isEmpty()) rawLogList.add(l.trim());
+                if (l != null && !l.trim().isEmpty())
+                    rawLogList.add(l.trim());
             }
         }
 
@@ -2638,7 +2921,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 if (item.contains("📅 [") && item.contains("]")) {
                     int startIdx = item.indexOf("📅 [") + 4;
                     int endIdx = item.indexOf("]", startIdx);
-                    if (endIdx > startIdx) currentDate = item.substring(startIdx, endIdx);
+                    if (endIdx > startIdx)
+                        currentDate = item.substring(startIdx, endIdx);
                 }
 
                 if (!currentDate.isEmpty() && !currentDate.equalsIgnoreCase(lastDate)) {
@@ -2657,8 +2941,9 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 logItem.setOrientation(LinearLayout.VERTICAL);
                 UiArchitect.applyCardWithOverride(this, logItem, "CARD_STANDARD", 0.9f);
                 logItem.setPadding(p, p / 2, p, p / 2);
-                
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
                 lp.setMargins(0, 0, 0, scale(6));
                 logItem.setLayoutParams(lp);
 
@@ -2673,7 +2958,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 badge.setTextColor(Color.WHITE);
                 badge.setTypeface(null, Typeface.BOLD);
                 badge.setPadding(scale(8), scale(3), scale(8), scale(3));
-                
+
                 android.graphics.drawable.GradientDrawable badgeBg = new android.graphics.drawable.GradientDrawable();
                 badgeBg.setCornerRadius(scale(12));
                 badgeBg.setColor(isEnter ? Color.parseColor("#2E7D32") : Color.parseColor("#C62828"));
@@ -2710,57 +2995,64 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         populateList.run();
 
         edtFilter.addTextChangedListener(new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
                 populateList.run();
             }
-            @Override public void afterTextChanged(android.text.Editable s) {}
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
         });
 
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
-            .setTitle("📜 SAFE ZONE PERIMETER TIMELINE")
-            .setView(rootLayout)
-            .setPositiveButton("Close", null)
-            .create();
-        dialog.show();
-        applyDialogTheme(dialog);
+                .setTitle("📜 SAFE ZONE PERIMETER TIMELINE")
+                .setView(rootLayout)
+                .setPositiveButton("Close", null)
+                .create();
+        showSafeDialog(dialog);
     }
 
     private View buildIdentityBlock() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(scale(25), scale(25), scale(25), scale(25)); 
+        row.setPadding(scale(25), scale(25), scale(25), scale(25));
         row.setGravity(Gravity.CENTER_VERTICAL);
-        
+
         myAvatarField = new ImageView(this);
         com.jdroidx.jfindme.utils.AvatarLoader.bindCurrentUserAvatar(this, myAvatarField);
         myAvatarField.setBackground(null);
-        
-        int avatarSize = scale(168); 
+
+        int avatarSize = UiArchitect.getUniversalAvatarSize(this);
         row.addView(myAvatarField, new LinearLayout.LayoutParams(avatarSize, avatarSize));
-        
+
         LinearLayout textBlock = new LinearLayout(this);
         textBlock.setOrientation(LinearLayout.VERTICAL);
         textBlock.setPadding(scale(40), 0, 0, 0);
-        
+
         // --- 1. OWNER NAME ---
-        com.jdroidx.jfindme.data.repository.DeviceRepository db = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
+        com.jdroidx.jfindme.data.repository.DeviceRepository db = com.jdroidx.jfindme.data.repository.DeviceRepository
+                .getInstance(this);
         String myUid = com.google.firebase.auth.FirebaseAuth.getInstance().getUid();
-        
+
         // 🚀 QA Fix: Anchor to SSOT (DatabaseHelper)
         String agentId = (myUid != null) ? db.resolveAgentIdLocally(myUid) : null;
         String fallbackOwner = com.jdroidx.jfindme.utils.RegistryManager.getOwnerAgentId(this);
         java.util.Map<String, String> myDos = db.getLocalDossier(agentId != null ? agentId : fallbackOwner);
-        
+
         String nameStr = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
-        
+
         TextView myName = new TextView(this);
         myName.setText("👤 Owner: " + nameStr);
         myName.setTextColor(getTextColor());
         myName.setTextSize(scaleText(15));
         myName.setTypeface(null, Typeface.BOLD);
         textBlock.addView(myName);
-        
+
         // Fetch Persistent UIDs
         android.content.SharedPreferences jPrefs = getSharedPreferences("system_registry", MODE_PRIVATE);
         String hardwareId = jPrefs.getString("hardware_device_id", null);
@@ -2782,35 +3074,36 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         TextView tvDeviceUid = new TextView(this);
         tvDeviceUid.setText("📱 Device ID: - " + deviceId);
         tvDeviceUid.setTextColor(getSecondaryTextColor());
-        tvDeviceUid.setTextSize(10);
+        tvDeviceUid.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         textBlock.addView(tvDeviceUid);
 
         // --- 3. HARDWARE UID ---
         TextView tvHardwareUid = new TextView(this);
         tvHardwareUid.setText("⚙️ Hardware UID: - " + hardwareId);
         tvHardwareUid.setTextColor(getSecondaryTextColor());
-        tvHardwareUid.setTextSize(10);
+        tvHardwareUid.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         textBlock.addView(tvHardwareUid);
 
         // --- 4. NETWORK ID ---
         TextView tvNetworkId = new TextView(this);
         tvNetworkId.setText("🌐 Network ID: - " + upperFirebaseId);
         tvNetworkId.setTextColor(getSecondaryTextColor());
-        tvNetworkId.setTextSize(9);
+        tvNetworkId.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         textBlock.addView(tvNetworkId);
-        
+
         // 🛡️ ARCHITECTURAL SILENCE: Check local persistence for Hub status
         String localActiveGroup = getSharedPreferences("system_registry", MODE_PRIVATE).getString("active_group", null);
         if (localActiveGroup != null) {
+            boolean isDarkGeo = com.jdroidx.jfindme.ui.base.ThemeManager.isDarkTheme(getResolvedThemeId());
             TextView tvStatus = new TextView(this);
             tvStatus.setText("LOCKED TO HUB: " + localActiveGroup);
-            tvStatus.setTextColor(Color.parseColor("#00E676"));
-            tvStatus.setTextSize(10);
+            tvStatus.setTextColor(isDarkGeo ? Color.parseColor("#00E676") : Color.parseColor("#047857"));
+            tvStatus.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
             tvStatus.setTypeface(null, Typeface.BOLD);
             tvStatus.setPadding(0, 10, 0, 0);
             textBlock.addView(tvStatus);
         }
-        
+
         row.addView(textBlock);
         return row;
     }
@@ -2819,27 +3112,30 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         polygonDraftPoints.add(point);
         if (googleMap != null) {
             Marker m = googleMap.addMarker(new MarkerOptions()
-                .position(point)
-                .title("Vertex #" + polygonDraftPoints.size())
-                .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)));
-            if (m != null) polygonVertexMarkers.add(m);
+                    .position(point)
+                    .title("Vertex #" + polygonDraftPoints.size())
+                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)));
+            if (m != null)
+                polygonVertexMarkers.add(m);
             renderPolygonDraft();
         }
         updatePolygonStatusText();
     }
 
     private void renderPolygonDraft() {
-        if (googleMap == null) return;
-        if (previewPolygon != null) previewPolygon.remove();
+        if (googleMap == null)
+            return;
+        if (previewPolygon != null)
+            previewPolygon.remove();
 
         if (polygonDraftPoints.size() >= 3) {
             int accent = getGradientStart();
             int fill = Color.argb(60, Color.red(accent), Color.green(accent), Color.blue(accent));
             com.google.android.gms.maps.model.PolygonOptions polyOpts = new com.google.android.gms.maps.model.PolygonOptions()
-                .addAll(polygonDraftPoints)
-                .strokeWidth(scale(3))
-                .strokeColor(accent)
-                .fillColor(fill);
+                    .addAll(polygonDraftPoints)
+                    .strokeWidth(scale(3))
+                    .strokeColor(accent)
+                    .fillColor(fill);
             previewPolygon = googleMap.addPolygon(polyOpts);
         }
     }
@@ -2847,7 +3143,8 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
     private void clearPolygonDraft() {
         polygonDraftPoints.clear();
         for (Marker m : polygonVertexMarkers) {
-            if (m != null) m.remove();
+            if (m != null)
+                m.remove();
         }
         polygonVertexMarkers.clear();
         if (previewPolygon != null) {

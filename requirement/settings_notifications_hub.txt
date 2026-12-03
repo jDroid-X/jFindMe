@@ -1,0 +1,96 @@
+[SCREEN]: SettingsActivity - Category 02 (System Notifications & Alert Policies Hub)
+[DATE]: 2026-11-26
+[CODENAME]: jDroid-X | Lead Operator: JEET
+[MASTER TREE SPEC]: requirements/SETTINGS_AND_CONFIG_REQUIREMENTS_TREE.md | requirement/APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt
+
+[LAYERS]:
+  VIEW       -> SettingsActivity.java (Category 02 Page + Sub-Headings via SettingsPageNavigator & PreferenceViewFactory) & NotifActivity.java (SafeZone Sync Queue + Direct deep-link to Category 02)
+  CONTROLLER -> NotificationPolicyController.kt (Singleton SSOT Controller), AlertManager.kt, ForensicAlertDispatcher.kt, FCMService.kt, TrackingService.kt, ApkInstallerHelper.kt
+  MODEL      -> NotificationPolicyModel.kt (Data Contract covering Master Gates + 24 Alert Channels)
+
+[CONTRACT]:
+  1. Master Dual-Switch Header Controls (Top of Category 02 Root):
+     - 'All Notification OFF' (pref_all_notifications_off): Global hard kill-switch. When ON, 0 notifications are posted anywhere across the application (AlertManager, FCMService, ForensicAlertDispatcher, and ApkInstallerHelper short-circuit immediately). Clamps TrackingService to silent IMPORTANCE_MIN channel. Toggling this ON sets 'Set Default Notification' = OFF.
+     - 'Set Default Notification' (pref_default_notifications_enabled): Master baseline profile switch. When ON, clears All Notification OFF and custom override flag, activating exactly the 12 Must-Have Default Notifications and turning OFF the 12 Optional User-Choice notifications.
+     - Custom Overrides: When user changes any individual notification switch, marks pref_notif_custom_override=true and flips 'Set Default Notification' to OFF without reverting user-chosen states.
+  2. Four Hierarchical Sub-Heading Drill-Down Pages:
+     - Sub-02A: Critical Security & Emergency Alerts (4): Auth & Security (Mandatory/Locked unless Master All OFF is ON), Panic SOS (DND Bypass), GPS Disabled Warning, Permission Revocation Threat.
+     - Sub-02B: Tactical Tracking, Geofence & Battery (6): Geofence Perimeter Breach + Nested 10-Sec Persistent Haptic Checkbox, Local Sound & Banner, Cloud FCM Push Relay, Battery Critical (<15%/<20%), Silent Sentinel Status (Min Importance), Driving / Overspeed & Sudden Stop.
+     - Sub-02C: Circle, Mesh, Rendezvous & Remote Ring (4): Device Sharing & Mesh Sync, Butterfly Rendezvous & Quorum, SafeZone/Butterfly Check-In & No-Show Overdue, Remote Ring / Find My Device.
+     - Sub-02D: Connectivity, Integrity & Performance Alerts (10): Network Timeout (>10m), Device Hardware Powered Off, Root / Mock GPS Detected, SIM Swap / Airplane Mode Tamper, Ghost Mode Activation/Expiry, Offline Queue & Sync Quota, Forensic Diagnostics, System Updates (APK Download), Database Bloat, Network Latency, Thermal Guard.
+  3. Decoupling & Bug Fixes:
+     - FCMService.kt: Decoupled BUTTERFLY_INVITATION and BUTTERFLY_RESPONSE from showGeofenceNotification, routing them directly through Butterfly policy checks.
+     - Single Source of Truth: All notification dispatches across entire app check NotificationPolicyController before posting.
+
+[COORDINATE_TREE]:
+```text
+ROOT: APPLICATION MASTER PLAN
+│
+├── 💼 [BR]₄: System Notifications, Alert Policies & Persistent Haptics (Settings Category 02)
+│    ├── 🖱️ [EL]₄․₁: Master Dual-Switch Notification Head (Master Kill-Switch + Default Profile)
+│    │    ├── 🖥️ [FE]₄․₁․₁: Stacked Master Switches (`pref_all_notifications_off` & `pref_default_notifications_enabled`) (validation and conditional rules (FR1...FRn) including testing pass/fail scenarios)
+│    │    │    ├── Validation & Conditional Rules:
+│    │    │    │    ├── FR₄․₁․₁․₁: Toggling `All Notification OFF` = ON immediately silences 100% of app notifications and sets `Set Default Notification` = OFF.
+│    │    │    │    ├── FR₄․₁․₁․₂: Toggling `Set Default Notification` = ON clears `All Notification OFF`, activating exactly 12 Must-Have Default Notifications and turning OFF 12 Optional channels.
+│    │    │    │    └── FR₄․₁․₁․₃: Changing any individual notification switch marks `pref_notif_custom_override = true` and sets `Set Default Notification` = OFF without reverting.
+│    │    │    ├── Testing Pass/Fail Scenarios:
+│    │    │    │    ├── Pass: Toggling `All Notification OFF` = ON turns off all active alerts; background alerts produce 0 sound, banner, or vibration.
+│    │    │    │    └── Fail: Sound or toast plays after `All Notification OFF` is enabled.
+│    │    │    └── ⚙️ [BE]₄․₁․₁․₁: `NotificationPolicyController.isMasterAllOff()` + `applyDefaultNotifications()` (validation and conditional rules (BFR1...BFRn) including logic for testing pass/fail scenarios)
+│    │    │         ├── Validation & Conditional Rules:
+│    │    │         │    ├── BFR₄․₁․₁․₁․₁: Master kill-switch check must be O(1) memory lookup before channel post.
+│    │    │         │    └── BFR₄․₁․₁․₁․₂: Dispatch `ACTION_NOTIFICATION_POLICY_CHANGED` local broadcast on any state mutation.
+│    │    │         ├── Testing Pass/Fail Scenarios:
+│    │    │         │    ├── Pass: Policy changed broadcast received by `AlertManager` and `TrackingService` within 20ms.
+│    │    │         │    └── Fail: Notification posted to system drawer while master switch is ON.
+│    │    │         ├── 🗄️ [Master DB [<Online/Offline>]]₄․₁․₁․₁․₁: `system_registry.pref_all_notifications_off`
+│    │    │         │    └── 🗄️ [Sub Master/Fact DB]₄․₁․₁․₁․₁․₂: `sys_registry.notification_master_state`
+│    │    │         │         └── 🗄️ [Transaction DB]₄․₁․₁․₁․₁․₁․₂: `audit_log.notification_master_mutations`
+│    ├── 🖱️ [EL]₄․₂: 4 Notification Sub-Headings (Critical, Tactical, Mesh, Diagnostic)
+│    │    ├── 🖥️ [FE]₄․₂․₁: 24 Unified Policy Switches + Nested `10-Sec Persistent Haptic Alert` Checkbox (validation and conditional rules (FR1...FRn) including testing pass/fail scenarios)
+│    │    │    ├── Validation & Conditional Rules:
+│    │    │    │    ├── FR₄․₂․₁․₁: `Authentication & Security Intercepts` is Mandatory ON unless `All Notification OFF` is active.
+│    │    │    │    ├── FR₄․₂․₁․₂: `10-Sec Persistent Haptic Alert` checkbox appears directly nested under `Geofence Perimeter Breaches` and dims when parent is OFF.
+│    │    │    │    └── FR₄․₂․₁․₃: Decouples `BUTTERFLY_INVITATION`/`RESPONSE` in `FCMService` from Geofence gating.
+│    │    │    ├── Testing Pass/Fail Scenarios:
+│    │    │    │    ├── Pass: Disabling Geofence Breach dims Persistent Haptic switch and disables vibration pulses.
+│    │    │    │    └── Fail: Haptic alert triggers when Geofence notifications are turned off.
+│    │    │    └── ⚙️ [BE]₄․₂․₁․₁: `NotificationPolicyController.setSetting(key, enabled)` & Policy Changed Broadcast (validation and conditional rules (BFR1...BFRn) including logic for testing pass/fail scenarios)
+│    │    │         ├── Validation & Conditional Rules:
+│    │    │         │    ├── BFR₄․₂․₁․₁․₁: Validate key against canonical whitelist of 24 supported keys.
+│    │    │         │    └── BFR₄․₂․₁․₁․₂: Synchronize local changes to Firebase cloud node asynchronously.
+│    │    │         ├── Testing Pass/Fail Scenarios:
+│    │    │         │    ├── Pass: Setting key persists in SQLite SharedPreferences and broadcasts change.
+│    │    │         │    └── Fail: Invalid key throws IllegalArgumentException or corrupts registry.
+│    │    │         ├── 🗄️ [DB]₄․₂․₁․₁․₁: `system_registry.pref_notif_*`, `alert_*`, `perf_*`
+│    │    │         ├── 🗄️ [Master DB [<Online/Offline>]]₄․₂․₁․₁․₁: `NotificationPolicyModel` ⟷ `/devices/{agentId}/settings/notifications`
+│    │    │         │    └── 🗄️ [Sub Master/Fact DB]₄․₂․₁․₁․₁․₂: `sys_registry.notification_policy_state`
+│    │    │         │         └── 🗄️ [Transaction DB]₄․₂․₁․₁․₁․₁․₂: `audit_log.notification_policy_changes`
+│    └── 🖱️ [EL]₄․₃: SafeZone Sync Approval Queue (`NotifActivity` Decoupled Subsystem)
+│         └── 🖥️ [FE]₄․₃․₁: `NAV_NOTICE` Screen preserving `syncContainer` Approval Cards + `⚙️ Policies` Deep-Link CTA (validation and conditional rules (FR1...FRn) including testing pass/fail scenarios)
+│              ├── Validation & Conditional Rules:
+│              │    ├── FR₄․₃․₁․₁: `NotifActivity` displays incoming geofence sync approvals; clicking gear icon routes to `SettingsActivity(CATEGORY_NOTIFICATIONS)`.
+│              │    └── FR₄․₃․₁․₂: Approving safe zone adds it to local SQLite and updates sync status to `ACCEPTED`.
+│              ├── Testing Pass/Fail Scenarios:
+│              │    ├── Pass: Tapping gear icon opens Settings Category 02 in Level 1; back press returns to `NotifActivity`.
+│              │    └── Fail: Gear icon opens empty screen or crashes due to missing intent extras.
+│              └── ⚙️ [BE]₄․₃․₁․₁: `NotifViewModel` + `GeofenceHelper.addGeofence()` + `FirebaseComm` (validation and conditional rules (BFR1...BFRn) including logic for testing pass/fail scenarios)
+│                   ├── Validation & Conditional Rules:
+│                   │    ├── BFR₄․₃․₁․₁․₁: Validate polygon/circle bounds before inserting into `safe_zones` table.
+│                   │    └── BFR₄․₃․₁․₁․₂: Transmit sync confirmation back to requesting guardian via Firebase.
+│                   ├── Testing Pass/Fail Scenarios:
+│                   │    ├── Pass: Zone added to SQLite, geofence registered with OS `GeofencingClient`, and sync request purged.
+│                   │    └── Fail: Duplicate zone ID inserted, causing UNIQUE constraint violation.
+│                   ├── 🗄️ [Master DB [<Online/Offline>]]₄․₃․₁․₁․₁: SQLite `safe_zones` & `alerts` ⟷ `/devices/{id}/Identity/geofence_sync_requests`
+│                   │    └── 🗄️ [Sub Master/Fact DB]₄․₃․₁․₁․₁․₂: `geofence_events.sync_acceptances`
+│                   │         └── 🗄️ [Transaction DB]₄․₃․₁․₁․₁․₁․₂: `sys_log.notif_sync_audit`
+```
+
+
+---
+
+## Global UI Architect, Theme OS Sync & Contrast Addendum
+> **SSOT Specification:** `requirement/ui_config_architect.txt` (`BR1..BR2`) | **Master Coordinate Plan:** `requirement/APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt` (`[BR]₁₂`)
+
+- **Notification Hub Chrome & Contrast (`BR1 & BR2.3`)**: Approval cards, headers, slide banners (`UiArchitect.showSlideNotificationBanner`), and priority pills MUST inherit resolved OS/Global Aesthetic polarity via `ThemeManager.resolveThemeId()` and pass WCAG `>= 4.5:1` contrast without hardcoded dark `#0F172A` / `Color.WHITE` overrides.
+- **Emergency Bypass Views (`EmergencyAlertHelper`, `AcousticSirenActivity`)**: Apply `ThemeManager` & `UiArchitect` contrast tokens consistently alongside `showSafeDialog()`.

@@ -11,6 +11,14 @@ import com.jdroidx.jfindme.utils.SystemLogger;
  * ============================================================
  * Consolidates all map rendering into MapActivity (the Single Source of Truth).
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "MapActivity2"
+ * [Dependencies]       : Intent, Bundle, BaseActivityJava
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class MapActivity2 extends BaseActivityJava {
 
     private static final String TAG = "MapActivity2[REDIR]";

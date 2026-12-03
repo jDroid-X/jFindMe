@@ -84,13 +84,14 @@ Group secondary settings into a Horizontal Tile Grid and place the Primary Maste
 ### **7. Structural Hierarchy Matrices (Dynamic Scaling)**
 
 - **Iconography Scaling Matrix (Vitals):**
-    | Icon Tier | Base Size (Compact) | Liberal (1.6x) | Slim (0.8x) | Ultra (0.65x) |
+    | Icon Tier | Base Size (Compact) | Liberal (1.4x) | Slim (0.9x) | Ultra (0.8x) |
     | :--- | :--- | :--- | :--- | :--- |
     | **ICON_TINY** | 80px | 112px | 72px | 64px |
     | **ICON_SMALL** | 100px | 140px | 90px | 80px |
     | **ICON_STANDARD** | 120px | 168px | 108px | 96px |
     | **ICON_LARGE** | 140px | 196px | 126px | 112px |
     | **ICON_HERO** | 400px | 560px | 360px | 320px |
+- **Avatar Invariance Rule**: User/Device avatars (`UiArchitect.getUniversalAvatarSize()`) stay fixed at `44dp` (`dpToPx`) across all 5 stages (`LIBERAL` <-> `ULTRA_SLIM`) without applying `iconScale`.
 
 - **Shadow Elevation Matrix (Depth):**
     | Depth Tier | Base (Ultra 1.0x) | Compact (1.4x) | Standard (1.6x) | Liberal (2.0x) |

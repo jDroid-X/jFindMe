@@ -1708,178 +1708,92 @@ ROOT: FORENSIC_VAULT_EXPLORER_ACTIVITY_MASTER_PLAN (com.jdroidx.jfindme.ui.manag
 
 ### Domain 6: Tactical Alerts, Privacy Shields, OTA & Unified System Configuration
 
-#### 25. `NotifActivity` — Tactical Notification Center & Alert Dispatch Ledger
+#### 25. `NotifActivity` — Live Alert & SafeZone Sync Approval Inbox (Notification Policies Unified Under `SettingsActivity`)
+> **V5.0 Synchronization Update:** Notification configuration switches are unified under `SettingsActivity` (`CATEGORY_NOTIFICATIONS`) via `NotificationPolicyController`; `NotifActivity` retains the Live Alert Ledger & `syncContainer` SafeZone Sync Approval Queue (`NAV_NOTICE`) with a header deep-link to Settings. Full 3-tier tree: [requirements/SETTINGS_AND_CONFIG_REQUIREMENTS_TREE.md](../../requirements/SETTINGS_AND_CONFIG_REQUIREMENTS_TREE.md).
 ```text
 ROOT: NOTIF_ACTIVITY_MASTER_PLAN (com.jdroidx.jfindme.ui.management.NotifActivity)
 │
-├── 💼 [BR]₁: Tactical Notification Ingestion, Categorization & Dismissal
-│    ├── 🖱️ [EL]₂₅․₁: Global Navigation Bar & Action Strip
-│    │    ├── 🖥️ [FE]₂₅․₁․₁: Back Chevron (`backBtn`), Screen Title "NOTIFICATION CENTER", Subtitle "Tactical Alerts Ledger"
-│    │    └── 🖥️ [FE]₂₅․₁․₂: "CLEAR ALL" Action Button (`btnClearAll`)
-│    │         ├── (FR25.1): Prompts confirmation dialog; clears all read alerts; updates badge count on launcher icon.
-│    │         └── ⚙️ [BE]₂₅․₁․₂․₁: NotificationRepository.dismissAllAlerts
-│    │              └── 🗄️ [DB]₂₅․₁․₂․₁․₁: `notifications` (UPDATE `is_dismissed` = 1)
-│    ├── 🖱️ [EL]₂₅․₂: Notification Priority Filter Segmented Bar
-│    │    ├── 🖥️ [FE]₂₅․₂․₁: Category Chips: `ALL`, `CRITICAL_SOS`, `GEOFENCE_BREACH`, `BATTERY_LOW`, `SYSTEM`
-│    │    │    └── ⚙️ [BE]₂₅․₂․₁․₁: NotificationFilterAdapter.filterBySeverity
-│    └── 🖱️ [EL]₂₅․₃: Notification Event Cards Stream (`rvNotifs`)
-│         ├── 🖥️ [FE]₂₅․₃․₁: Alert Card: Severity Icon (Crimson Pulse for SOS, Amber for Geofence), Title, Body, Timestamp
-│         ├── 🖥️ [FE]₂₅․₃․₂: Inline Action Button 1: "LOCATE ON MAP"
-│         │    └── ⚙️ [BE]₂₅․₃․₂․₁: Intent -> LiveMapDashboardActivity (Focus coordinates)
-│         └── 🖥️ [FE]₂₅․₃․₃: Inline Action Button 2: "DISMISS / ACK"
-│              └── ⚙️ [BE]₂₅․₃․₃․₁: NotificationManager.acknowledgeAlert(notifId)
-│                   └── 🗄️ [DB]₂₅․₃․₃․₁․₁: `notifications` (UPDATE `is_acknowledged` = 1 WHERE `id` = ?)
+├── 💼 [BR]₁: SafeZone Sync Request Approvals, Alert Ingestion & Settings Policy Deep-Link
+│    ├── 🖱️ [EL]₂₅․₁: Global Navigation Bar & Notification Policy Deep-Link
+│    │    ├── 🖥️ [FE]₂₅․₁․₁: Header "SYSTEM ALERTS", Help Hub (`?`), & `⚙️ Policies` CTA (FR₂₅․₁: Opens `SettingsActivity` directly at `CATEGORY_NOTIFICATIONS`)
+│    │    │    ├── Pass: Deep-links into Level 1 Notification Policies sub-tree in < 100ms.
+│    │    │    └── Fail: Opens Level 0 Settings root or loses `NAV_NOTICE` back navigation.
+│    │    │    └── ⚙️ [BE]₂₅․₁․₁․₁: `SettingsRouter` Intent Launcher (`CATEGORY_ID = "CATEGORY_NOTIFICATIONS"`)
+│    │    │         └── 🗄️ [Transaction DB]₂₅․₁․₁․₁․₁: `sys_log.notif_to_settings_deeplink`
+│    ├── 🖱️ [EL]₂₅․₂: Dynamic SafeZone Sync Requests Zone (`syncContainer`)
+│    │    ├── 🖥️ [FE]₂₅․₂․₁: Approval Cards (`ACCEPT`, `DETAILS`, `REJECT`) & Empty-State Banner ("🟢 ALL SYNC REQUESTS PROCESSED")
+│    │    │    ├── (FR₂₅․₂): `DETAILS` fetches zone lat/lng/radius/active hours; `ACCEPT` writes local `safe_zones` & activates hardware `GeofenceHelper`; `REJECT` confirms decline via HITL dialog.
+│    │    │    └── ⚙️ [BE]₂₅․₂․₁․₁: `NotifViewModel.getPendingRequests()` + `processSyncAcceptance()` (`BFR₂₅․₂`: Resolves hardware Agent ID via `FirebaseComm.resolveHardwareIdentity` before updating status)
+│    │    │         ├── 🗄️ [DB]₂₅․₂․₁․₁․₁: SQLite `safe_zones` (`zone_id`, `st_sync_state = "ACCEPTED"`)
+│    │    │         ├── 🗄️ [Master DB [Online/Offline]]₂₅․₂․₁․₁․₁: `/devices/{id}/Identity/geofence_sync_requests` ⟷ SQLite `safe_zones`
+│    │    │         │    └── 🗄️ [Sub Master/Fact DB]₂₅․₂․₁․₁․₁․₂: `geofence_events.sync_acceptances`
+│    │    │         │         └── 🗄️ [Transaction DB]₂₅․₂․₁․₁․₁․₁․₂: `audit_log.geofence_sync_audit`
 ```
-*Testing Pass/Fail Scenario (FR25.1 / BFR25.1)*:
-- **PASS**: Tapping "CLEAR ALL" marks 40 notifications as dismissed, clears badge count, and shows empty-state vector graphic in < 100ms.
-- **FAIL**: Database lock during dismissal fails to update records and leaves stale cards on screen.
+*Testing Pass/Fail Scenario (FR25.2 / BFR25.2)*:
+- **PASS**: Tapping `ACCEPT` on a SafeZone Sync Request persists the zone to SQLite `safe_zones`, registers the hardware geofence, and marks Firebase `SYNC_CONFIRMED`.
+- **FAIL**: Network cancellation during `DETAILS` fetch fails to hide `AngelLoader` or crashes UI.
 
 ---
 
-#### 26. `PrivacyActivity` — Autonomous Ghost Mode, Privacy Tiers & Location Obfuscation
+#### 26. `PrivacyActivity` — Identity Security Protocol, Integrity Sweep & Permissions Deep-Link
+> **V5.0 Synchronization Update:** Full 22-gate OS & ACL management lives under `SettingsActivity` (`CATEGORY_PERMISSIONS`). `PrivacyActivity` preserves Identity Controls, Telemetry Redaction Matrix, Cryptographic Dossier, and delegates hardware gating cleanly via `ProfilePermissionsManager` SSOT (`SCROLL_TO_PERMISSIONS=true`).
 ```text
 ROOT: PRIVACY_ACTIVITY_MASTER_PLAN (com.jdroidx.jfindme.ui.management.PrivacyActivity)
 │
-├── 💼 [BR]₁: Privacy Tier Enforcement, Spatial Fuzzing & Ghost Mode Governance
-│    ├── 🖱️ [EL]₂₆․₁: Global Navigation Bar & Back Button
-│    │    ├── 🖥️ [FE]₂₆․₁․₁: Back Chevron (`backBtn`), Screen Title "PRIVACY & OBFUSCATION", Subtitle "Data Shield"
-│    │    │    └── ⚙️ [BE]₂₆․₁․₁․₁: BaseActivity Navigation Lifecycle
-│    ├── 🖱️ [EL]₂₆․₂: Global Ghost Mode Master Toggle Strip
-│    │    ├── 🖥️ [FE]₂₆․₂․₁: Master Switch: "GHOST MODE (ZERO CLOUD UPLOADS)" (`swGhostMode`)
-│    │    │    ├── (FR26.1): Enabling Ghost Mode immediately terminates all cloud dispatchers; GPS logs strictly to local SQLite.
-│    │    │    └── ⚙️ [BE]₂₆․₂․₁․₁: PrivacyManager.setGhostModeEnabled(boolean)
-│    │    │         └── 🗄️ [DB]₂₆․₂․₁․₁․₁: `system_registry.xml` (`KEY_GHOST_MODE_ENABLED`)
-│    ├── 🖱️ [EL]₂₆․₃: Privacy Tier Selector Radio Card Deck
-│    │    ├── 🖥️ [FE]₂₆․₃․₁: Tier 1: `PRECISION` (Raw GPS, 1-3m accuracy, intended for tactical navigation)
-│    │    ├── 🖥️ [FE]₂₆․₃․₂: Tier 2: `BALANCED` (Truncates Lat/Lng to 3 decimals, ~110m obfuscation radius)
-│    │    └── 🖥️ [FE]₂₆․₃․₃: Tier 3: `STEALTH` (Centroid fuzzing to neighborhood / postal sector ~1km)
-│    │         └── ⚙️ [BE]₂₆․₃․₃․₁: SpatialObfuscator.applySpatialFuzzing(lat, lng, tier)
-│    ├── 🖱️ [EL]₂₆․₄: Dynamic Spatial Fuzzing Radius Stepper Card
-│    │    ├── 🖥️ [FE]₂₆․₄․₁: Slider / Stepper: "Custom Obfuscation Radius: 0m to 1000m" (Default: 100m)
-│    │    └── ⚙️ [BE]₂₆․₄․₁․₁: SharedPreferences -> `KEY_PRIVACY_FUZZ_RADIUS_METERS`
-│    └── 🖱️ [EL]₂₆․₅: Autonomous Tracking Schedule Policy Card
-│         ├── 🖥️ [FE]₂₆․₅․₁: Schedule Switch: "Enable Scheduled Privacy Window" (`swPrivacySchedule`)
-│         └── 🖥️ [FE]₂₆․₅․₂: Time Pickers: "Active Window Start (22:00) — End (07:00)"
-│              └── ⚙️ [BE]₂₆․₅․₂․₁: AlarmManager / WorkManager PrivacyScheduleEnforcer
+├── 💼 [BR]₁: Identity Security Protocol, Hardware Integrity Sweep & SSOT Permission Delegation
+│    ├── 🖱️ [EL]₂₆․₁: Hardware Permissions & Deep-Link Strip (`pPanel`)
+│    │    ├── 🖥️ [FE]₂₆․₁․₁: `Location Services` Hardware Switch, `Telemetry Feedback`, `Developer Logging`, & `OPEN ALL DEVICE PERMISSIONS & TOGGLES` CTA
+│    │    │    ├── (FR₂₆․₁): Hardware switch routes through `ProfilePermissionsManager` HITL confirmation (`GAP-16` fix) and refreshes in `onResume()`; CTA launches `SettingsActivity` with `SCROLL_TO_PERMISSIONS=true`.
+│    │    │    └── ⚙️ [BE]₂₆․₁․₁․₁: `ProfilePermissionsManager.isEffectiveGateActive()` / `setSoftGateDisabled()` + `SettingsRouter`
+│    │    │         ├── 🗄️ [Master DB [Online/Offline]]₂₆․₁․₁․₁․₁: `system_registry.perm_gate_soft_disabled_*` ⟷ `/devices/{agentId}/profile`
+│    │    │         │    └── 🗄️ [Sub Master/Fact DB]₂₆․₁․₁․₁․₁․₂: `device_vitals.permission_snapshot`
+│    │    │         │         └── 🗄️ [Transaction DB]₂₆․₁․₁․₁․₁․₁․₂: `audit_log.privacy_permission_toggle`
+│    ├── 🖱️ [EL]₂₆․₂: Identity Controls (`2fa_enabled`, `strict_track`, `allow_dependents`, `ghost_mode`) & Telemetry Redaction Matrix
+│    │    ├── 🖥️ [FE]₂₆․₂․₁: Identity Toggles + `CONFIGURE TELEMETRY REDACTION` Multi-Choice Dialog (`filter_coarse_gps`, `filter_hide_battery`, `filter_hide_azimuth`, `filter_hide_address`)
+│    │    │    └── ⚙️ [BE]₂₆․₂․₁․₁: SharedPreferences `system_registry` + `PrivacyEngine`
+│    │    │         ├── 🗄️ [Master DB [Online/Offline]]₂₆․₂․₁․₁․₁: `system_registry.ghost_mode` ⟷ `/devices/{agentId}/device/live/ghost_mode`
+│    │    │         │    └── 🗄️ [Sub Master/Fact DB]₂₆․₂․₁․₁․₁․₂: `security_event.privacy_filter_changes`
+│    │    │         │         └── 🗄️ [Transaction DB]₂₆․₂․₁․₁․₁․₁․₂: `sys_log.privacy_audit`
+│    └── 🖱️ [EL]₂₆․₃: Integrity & Enterprise Compliance Sweep (`RUN_FULL_DIAGNOSTIC`)
+│         ├── 🖥️ [FE]₂₆․₃․₁: `RUN_FULL_DIAGNOSTIC` Button & 6-Check Report Panel (Root, ADB/DevMode, Mock GPS, Airplane, AES-256, WatchDog) + Crypto Dossier Accordion
+│         └── ⚙️ [BE]₂₆․₃․₁․₁: `SecurityEngine.isRooted()` + `Settings.Secure` / `Global` Hardware Audit Thread
+│              └── 🗄️ [Transaction DB]₂₆․₃․₁․₁․₁: `audit_log.security_diagnostic_sweep`
 ```
 *Testing Pass/Fail Scenario (FR26.1 / BFR26.1)*:
-- **PASS**: Enabling Ghost Mode halts Firebase RTDB and SIM SMS dispatch within 10ms; local GPS coordinates continue writing to SQLite `locations`.
-- **FAIL**: Disabling Ghost Mode fails to resume cloud listeners, leaving node permanently detached from circle telemetry.
+- **PASS**: Tapping `OPEN ALL DEVICE PERMISSIONS & TOGGLES` navigates straight to `SettingsActivity -> CATEGORY_PERMISSIONS`; `RUN_FULL_DIAGNOSTIC` evaluates all 6 checks off the main thread in < 200ms.
+- **FAIL**: Hardware switch bypasses HITL confirmation or fails to sync after returning from OS Settings.
 
 ---
 
-#### 27. `SettingsActivity` — Master Enterprise Configuration Engine (All 7 Priority Sections)
+#### 27. `SettingsActivity` — Android OS Settings 4-Level Hierarchical Control Hub (11 Categories, Permissions & Notifications Unified)
+> **V5.0 Master Tree:** Full 11-BR drill-down with every parameter, FR/BFR validation, testing pass/fail scenarios, and 3-tier DB links is maintained in [requirements/SETTINGS_AND_CONFIG_REQUIREMENTS_TREE.md](../../requirements/SETTINGS_AND_CONFIG_REQUIREMENTS_TREE.md) and [docs/design/ANDROID_OS_SETTINGS_HIERARCHICAL_REDESIGN_PLAN.md](ANDROID_OS_SETTINGS_HIERARCHICAL_REDESIGN_PLAN.md).
 ```text
 ROOT: SETTINGS_ACTIVITY_MASTER_PLAN (com.jdroidx.jfindme.ui.settings.SettingsActivity)
 │
-├── 💼 [BR]₁: Master Enterprise System Governance (7 Priority Domains)
-│    ├── 🖱️ [EL]₂₇․₁: Global Navigation Bar & Search Affordance
-│    │    ├── 🖥️ [FE]₂₇․₁․₁: Back Chevron (`backBtn`), Screen Title "SYSTEM SETTINGS", Subtitle "Enterprise Master Engine"
-│    │    └── ⚙️ [BE]₂₇․₁․₁․₁: BaseActivityJava Universal Settings Engine
-│    │
-│    ├── 💼 [BR]₂: Priority Section 1: Tracking Engine & Cadence
-│    │    ├── 🖱️ [EL]₂₇․₂: Section Header 1: `🛰️ TRACKING ENGINE & CADENCE (PRIORITY 1)`
-│    │    ├── 🖱️ [EL]₂₇․₃: Adaptive GPS Frequency Stepper Tile
-│    │    │    ├── 🖥️ [FE]₂₇․₃․₁: Setting Tile: "ACTIVE TRACKING INTERVAL" (Options: 5s, 10s, 30s, 60s, 300s)
-│    │    │    └── ⚙️ [BE]₂₇․₃․₁․₁: BackgroundJobManager.updateTrackingCadence
-│    │    │         └── 🗄️ [DB]₂₇․₃․₁․₁․₁: `system_registry.xml` (`KEY_TRACKING_INTERVAL_SEC`)
-│    │    ├── 🖱️ [EL]₂₇․₄: Stationary Dormancy Timeout Stepper Tile
-│    │    │    ├── 🖥️ [FE]₂₇․₄․₁: Setting Tile: "STATIONARY SLEEP CADENCE" (Options: 60s, 300s, 900s)
-│    │    │    └── ⚙️ [BE]₂₇․₄․₁․₁: MovementSentinel.setStationaryTimeout
-│    │    ├── 🖱️ [EL]₂₇․₅: High-Accuracy GPS Mode Switch
-│    │    │    ├── 🖥️ [FE]₂₇․₅․₁: Switch: "Dual-Frequency GNSS & Continuous Lock" (`swHighAccuracy`)
-│    │    │    └── ⚙️ [BE]₂₇․₅․₁․₁: LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY)
-│    │    └── 🖱️ [EL]₂₇․₆: Motion-Triggered Wake Switch
-│    │         ├── 🖥️ [FE]₂₇․₆․₁: Switch: "Accelerometer Significant Motion Trigger" (`swMotionWake`)
-│    │         └── ⚙️ [BE]₂₇․₆․₁․₁: SignificantMotionTriggerSensorListener
-│    │
-│    ├── 💼 [BR]₃: Priority Section 2: Network Dispatch & Failover
-│    │    ├── 🖱️ [EL]₂₇․₇: Section Header 2: `📡 NETWORK DISPATCH & FAILOVER (PRIORITY 2)`
-│    │    ├── 🖱️ [EL]₂₇․₈: Autonomous Transport Failover Toggle Switch
-│    │    │    ├── 🖥️ [FE]₂₇․₈․₁: Switch: "Automated Multi-Channel Failover (WiFi -> Cell -> SMS)"
-│    │    │    └── ⚙️ [BE]₂₇․₈․₁․₁: NetworkTransportManager.setFailoverEnabled
-│    │    ├── 🖱️ [EL]₂₇․₉: Primary Cloud Transport Selector Tile
-│    │    │    ├── 🖥️ [FE]₂₇․₉․₁: Setting Tile: "PRIMARY DISPATCH ENGINE" [FIREBASE_WEBSOCKET, REST_API, P2P_MESH]
-│    │    │    └── ⚙️ [BE]₂₇․₉․₁․₁: TransportRouter.setPrimaryTransport
-│    │    ├── 🖱️ [EL]₂₇․₁₀: HTTP Payload Compression Switch
-│    │    │    ├── 🖥️ [FE]₂₇․₁₀․₁: Switch: "GZIP / Deflate Telemetry Compression"
-│    │    │    └── ⚙️ [BE]₂₇․₁₀․₁․₁: OkHttpClient.Builder with GzipInterceptor
-│    │    └── 🖱️ [EL]₂₇․₁₁: Server Ping Heartbeat Interval Tile
-│    │         ├── 🖥️ [FE]₂₇․₁₁․₁: Setting Tile: "KEEPALIVE HEARTBEAT" (Options: 30s, 60s, 120s)
-│    │         └── ⚙️ [BE]₂₇․₁₁․₁․₁: FirebaseComm.setHeartbeatInterval
-│    │
-│    ├── 💼 [BR]₄: Priority Section 3: Sensor Filtering & Smoothing
-│    │    ├── 🖱️ [EL]₂₇․₁₂: Section Header 3: `🧭 SENSOR FILTERING & SMOOTHING (PRIORITY 3)`
-│    │    ├── 🖱️ [EL]₂₇․₁₃: Road Alignment & 2D Kalman Filter Switch
-│    │    │    ├── 🖥️ [FE]₂₇․₁₃․₁: Switch: "Road Alignment & 2D Kalman Filter" (`roadSmoothingEn`)
-│    │    │    └── ⚙️ [BE]₂₇․₁₃․₁․₁: KalmanFilter2D.setEnabled
-│    │    ├── 🖱️ [EL]₂₇․₁₄: Kalman Sensitivity & Heading EMA Stepper Tile
-│    │    │    ├── 🖥️ [FE]₂₇․₁₄․₁: Setting Tile: "KALMAN SENSITIVITY & HEADING EMA" (Alpha: 0.1 to 0.9)
-│    │    │    └── ⚙️ [BE]₂₇․₁₄․₁․₁: HeadingEmaSmoother.setAlpha
-│    │    └── 🖱️ [EL]₂₇․₁₅: Acceleration Noise Filter Switch
-│    │         ├── 🖥️ [FE]₂₇․₁₅․₁: Switch: "Jitter Noise Gate (Reject < 0.2m Movement)"
-│    │         └── ⚙️ [BE]₂₇․₁₅․₁․₁: MovementSentinel.setNoiseGateThreshold
-│    │
-│    ├── 💼 [BR]₅: Priority Section 4: Geofencing Sentinel & Perimeter Boundaries
-│    │    ├── 🖱️ [EL]₂₇․₁₆: Section Header 4: `🌐 GEOFENCING SENTINEL & PERIMETER BOUNDARIES (PRIORITY 4)`
-│    │    ├── 🖱️ [EL]₂₇․₁₇: Perimeter Jitter Filter Stepper Tile
-│    │    │    ├── 🖥️ [FE]₂₇․₁₇․₁: Setting Tile: "PERIMETER JITTER FILTER" (Options: 5m, 10m, 25m)
-│    │    │    └── ⚙️ [BE]₂₇․₁₇․₁․₁: GeofenceSentinel.setJitterFilterMeters
-│    │    ├── 🖱️ [EL]₂₇․₁₈: Dormancy State Latch Switch (Anti-Duplicate)
-│    │    │    ├── 🖥️ [FE]₂₇․₁₈․₁: Switch: "Dormancy State Latch (Anti-Duplicate)" (`latchEnabled`)
-│    │    │    └── ⚙️ [BE]₂₇․₁₈․₁․₁: GeofenceLatchManager.setAntiDuplicateLatchEnabled
-│    │    ├── 🖱️ [EL]₂₇․₁₉: Snap GPS to Safe Zone Centroid Switch
-│    │    │    ├── 🖥️ [FE]₂₇․₁₉․₁: Switch: "Snap GPS to Safe Zone Centroid on Entry" (`snapEnabled`)
-│    │    │    └── ⚙️ [BE]₂₇․₁₉․₁․₁: GeofenceSnapEngine.setSnapEnabled
-│    │    ├── 🖱️ [EL]₂₇․₂₀: Local Geofence Sound & Banner Switch
-│    │    │    ├── 🖥️ [FE]₂₇․₂₀․₁: Switch: "Local Device Geofence Sound & Banner" (`localNotifEnabled`)
-│    │    │    └── ⚙️ [BE]₂₇․₂₀․₁․₁: NotificationHelper.setGeofenceNotificationEnabled
-│    │    ├── 🖱️ [EL]₂₇․₂₁: Cloud FCM Guardian Push Broadcast Switch
-│    │    │    ├── 🖥️ [FE]₂₇․₂₁․₁: Switch: "Cloud FCM Guardian Push Broadcast" (`fcmEnabled`)
-│    │    │    └── ⚙️ [BE]₂₇․₂₁․₁․₁: FcmDispatcher.setGeofenceBroadcastEnabled
-│    │    └── 🖱️ [EL]₂₇․₂₂: Default Safe Zone Radius Stepper Tile
-│    │         ├── 🖥️ [FE]₂₇․₂₂․₁: Setting Tile: "DEFAULT SAFE ZONE RADIUS" (Options: 50m, 100m, 250m, 500m)
-│    │         └── ⚙️ [BE]₂₇․₂₂․₁․₁: GeofenceRepository.setDefaultRadius
-│    │
-│    ├── 💼 [BR]₆: Priority Section 5: RAG Telemetry & Alert Thresholds
-│    │    ├── 🖱️ [EL]₂₇․₂₃: Section Header 5: `🚦 RAG TELEMETRY & ALERT THRESHOLDS (PRIORITY 5)`
-│    │    ├── 🖱️ [EL]₂₇․₂₄: Low Battery Alert Threshold Stepper Tile
-│    │    │    ├── 🖥️ [FE]₂₇․₂₄․₁: Setting Tile: "LOW BATTERY ALERT THRESHOLD" (Options: 10%, 15%, 20%, 25%)
-│    │    │    └── ⚙️ [BE]₂₇․₂₄․₁․₁: BatterySentinel.setLowBatteryThreshold
-│    │    ├── 🖱️ [EL]₂₇․₂₅: Inactive Stale Threshold Stepper Tile (Amber)
-│    │    │    ├── 🖥️ [FE]₂₇․₂₅․₁: Setting Tile: "INACTIVE STALE THRESHOLD (AMBER)" (Options: 5m, 15m, 30m)
-│    │    │    └── ⚙️ [BE]₂₇․₂₅․₁․₁: RAGTelemetryEngine.setStaleThresholdMinutes
-│    │    └── 🖱️ [EL]₂₇․₂₆: Acoustic Siren Trigger Threshold Tile
-│    │         ├── 🖥️ [FE]₂₇․₂₆․₁: Setting Tile: "AUTO-SIREN ALARM THRESHOLD" (Off, Panic Only, Critical Breach)
-│    │         └── ⚙️ [BE]₂₇․₂₆․₁․₁: AcousticSirenSentinel.setTriggerMode
-│    │
-│    ├── 💼 [BR]₇: Priority Section 6: Forensic Storage & Pruning
-│    │    ├── 🖱️ [EL]₂₇․₂₇: Section Header 6: `🗄️ FORENSIC STORAGE & PRUNING (PRIORITY 6)`
-│    │    ├── 🖱️ [EL]₂₇․₂₈: Local Database Retention Days Stepper Tile
-│    │    │    ├── 🖥️ [FE]₂₇․₂₈․₁: Setting Tile: "LOCATION HISTORY RETENTION" (Options: 7d, 14d, 30d, 90d, Forever)
-│    │    │    └── ⚙️ [BE]₂₇․₂₈․₁․₁: DatabaseMaintenanceWorker.setRetentionDays
-│    │    ├── 🖱️ [EL]₂₇․₂₉: Auto-Vacuum on Launch Switch
-│    │    │    ├── 🖥️ [FE]₂₇․₂₉․₁: Switch: "Automated SQLite VACUUM on Clean Startup"
-│    │    │    └── ⚙️ [BE]₂₇․₂₉․₁․₁: DatabaseHelper.setAutoVacuumEnabled
-│    │    └── 🖱️ [EL]₂₇․₃₀: Storage Prune Periodic Worker Interval Tile
-│    │         ├── 🖥️ [FE]₂₇․₃₀․₁: Setting Tile: "MAINTENANCE WORKER CYCLE" (Options: 12h, 24h, 48h)
-│    │         └── ⚙️ [BE]₂₇․₃₀․₁․₁: BackgroundJobManager.rescheduleStoragePruneWorker
-│    │
-│    └── 💼 [BR]₈: Priority Section 7: Security, Vault & Enterprise
-│         ├── 🖱️ [EL]₂₇․₃₁: Section Header 7: `🔒 SECURITY, VAULT & ENTERPRISE (PRIORITY 7)`
-│         ├── 🖱️ [EL]₂₇․₃₂: Local Database AES-256 Encryption Switch
-│         │    ├── 🖥️ [FE]₂₇․₃₂․₁: Switch: "SQLCipher Full-Disk Database Encryption"
-│         │    └── ⚙️ [BE]₂₇․₃₂․₁․₁: SecurityManager.setEncryptionEnabled
-│         ├── 🖱️ [EL]₂₇․₃₃: Biometric Lock on Launch Switch
-│         │    ├── 🖥️ [FE]₂₇․₃₃․₁: Switch: "Biometric / Fingerprint Screen Lock"
-│         │    └── ⚙️ [BE]₂₇․₃₃․₁․₁: BiometricPromptHelper.setEnforced
-│         └── 🖱️ [EL]₂₇․₃₄: Master Factory Erase Redirect Tile
-│              ├── 🖥️ [FE]₂₇․₃₄․₁: Action Tile: "FACTORY RESET SYSTEM & PURGE DATA"
-│              └── ⚙️ [BE]₂₇․₃₄․₁․₁: Intent -> FactoryResetActivity
+├── 💼 [BR]₁: Android OS Hierarchical Dashboard, Global Search & Circular Sync Navigation (`SettingsPageNavigator`, `SettingsRouter`)
+│    ├── 🖱️ [EL]₂₇․₁: Level 0 Toolbar (`←`, Search Bar, Theme Cycle, Restore Defaults) & 11 Category Heading Cards
+│    │    ├── 🖥️ [FE]₂₇․₁․₁: Heading Cards w/ Icon, Title, Live Summary Chip, Chevron `❯` (FR₂₇․₁: Restore Defaults gated by Guardian PIN; Popping stack refreshes summaries in-place)
+│    │    │    ├── Pass: Level 3 edit updates SSOT & updates Level 0/1 summaries on back pop with zero flicker.
+│    │    │    └── Fail: Detached pages miss `onResume`/`onRequestPermissionsResult` or `SwitchCompat` stays stale on Restore Defaults.
+│    │    └── ⚙️ [BE]₂₇․₁․₁․₁: `SettingsHierarchyRegistry` + `PreferenceBindingBridge` + `PreferenceViewFactory`
+│    │         ├── 🗄️ [Master DB [Offline]]₂₇․₁․₁․₁․₁: `system_registry` + `app_settings`
+│    │         │    └── 🗄️ [Sub Master/Fact DB]₂₇․₁․₁․₁․₁․₂: `sys_registry.settings_change_log`
+│    │         │         └── 🗄️ [Transaction DB]₂₇․₁․₁․₁․₁․₁․₂: `audit_log.settings_mutations`
+│
+├── 💼 [BR]₂: Category 01 — Device Permissions & Access Control Hub (4 Sub-Headings: Mandatory, Background/OEM, Optional, In-App ACLs — 22 Gates)
+├── 💼 [BR]₃: Category 02 — System Notifications & Alert Policies (4 Sub-Headings: Critical SOS/Security, Tracking/Geofence + 10s Haptic, Circle/Mesh, Diagnostics — 18 Policies)
+├── 💼 [BR]₄: Category 03 — Child Protection, Circle Anchor Identity & Guardian Security (PIN SOP-00, Prime Target, Circle Host, Purge Phrase, Ghost/Redaction)
+├── 💼 [BR]₅: Category 04 — Location Tracking Cadence, Motion Co-Processor & 2D Kalman Smoothing
+├── 💼 [BR]₆: Category 05 — Geospatial Safe Zones & Geofencing Sentinel
+├── 💼 [BR]₇: Category 06 — RAG Telemetry & Proximity Thresholds (Distant Device Threshold SSOT, Radar Radius, Remote Locate Timeout)
+├── 💼 [BR]₈: Category 07 — Butterfly Point Rendezvous Hub & Quorum Governance (All 11 Parameters)
+├── 💼 [BR]₉: Category 08 — Emergency Acoustic Beacon & Closed-Loop SOS Sentinel
+├── 💼 [BR]₁₀: Category 09 — Offline Vault, DB Retention/TTLs (7 Nested), Spark Quota, Failover & 14 Background Jobs (`BackgroundJobsConfigDialog` w/ Close-Sync Callback)
+└── 💼 [BR]₁₁: Category 10 & 11 — Map Display, Global Aesthetics & 28 Screen Modules Directory (Async Badges + `safeLaunch`)
 ```
-*Testing Pass/Fail Scenario (FR27.18 / BFR27.18)*:
-- **PASS**: Toggling "Dormancy State Latch" immediately writes state to `system_registry.xml`, updates live `GeofenceLatchManager`, and suppresses redundant exit broadcasts.
-- **FAIL**: Writing settings without holding thread lock causes concurrent modification exception in SharedPreferences commit.
+*Testing Pass/Fail Scenario (FR27.1 / BFR27.1)*:
+- **PASS**: Every setting from Cards 1A–9, Permissions (22), Notifications (18 + haptic), Background Jobs (14), and Screen Modules (28) is reachable via Heading ➔ Sub-Heading ➔ Detail ➔ Modal and stays synchronized Start ➔ End ➔ Start.
+- **FAIL**: Duplicate card references overwrite `TextView` bindings (`GAP-12`) or Guardian PIN is overwritten without prior verification (`GAP-11`).
 
 ---
 
@@ -1977,42 +1891,43 @@ ROOT: SYSTEM_UPDATE_ACTIVITY_MASTER_PLAN (com.jdroidx.jfindme.ui.settings.System
 
 ---
 
-#### 31. `UiConfigActivity` — Universal UI Scaling Matrix, Master Themes & Elevation Lab
+#### 31. `UiConfigActivity` — Universal UI Scaling Matrix, Master Themes, OS Sync & Elevation Lab
 ```text
 ROOT: UI_CONFIG_ACTIVITY_MASTER_PLAN (com.jdroidx.jfindme.ui.settings.UiConfigActivity)
 │
-├── 💼 [BR]₁: Unified UI Geometry, Scaling Matrix & Master Theme Architecture
+├── 💼 [BR]₁: Unified UI Geometry, Theme Polarity (OS vs Aesthetic), Stage-Invariant Avatars & Stage-Scaled Icons
 │    ├── 🖱️ [EL]₃₁․₁: Global Navigation Bar & Back Button
 │    │    ├── 🖥️ [FE]₃₁․₁․₁: Back Chevron (`backBtn`), Screen Title "UI ARCHITECT & CONFIG", Subtitle "L7 Matrix"
-│    │    └── ⚙️ [BE]₃₁․₁․₁․₁: BaseActivityJava Universal Scaling Engine
-│    ├── 🖱️ [EL]₃₁․₂: Universal Stage Scaler Slider Card
+│    │    └── ⚙️ [BE]₃₁․₁․₁․₁: `BaseActivityJava` + `MobileSizeMatrixTable.reconcileStage(dpWidth)` (fix `COMPACT` hardcode)
+│    ├── 🖱️ [EL]₃₁․₂: Universal Stage Selector & Auto-Width Calibration Card
 │    │    ├── 🖥️ [FE]₃₁․₂․₁: Section Header: `SYSTEM STAGE (UNIVERSAL SCALING)`
-│    │    ├── 🖥️ [FE]₃₁․₂․₂: Slider: Scale Factor (0.70x to 1.40x) with Real-Time Multiplier Preview (e.g. `1.15x`)
-│    │    │    ├── (FR31.1): Slider change dynamically alters `UiArchitect.setScaleFactor()`; triggers hot-reload of current activity.
-│    │    │    └── ⚙️ [BE]₃₁․₂․₂․₁: UiArchitect.setScaleFactor(float)
-│    │    │         └── 🗄️ [DB]₃₁․₂․₂․₁․₁: `system_registry.xml` (`KEY_UI_SCALE_FACTOR`)
+│    │    ├── 🖥️ [FE]₃₁․₂․₂: Stage Presets (`AUTO`, `LIBERAL`, `STANDARD`, `COMPACT`, `SLIM`, `ULTRA_SLIM`) + Scale Matrix Preview (`1.40x..0.80x`)
+│    │    │    ├── (FR31.1): Updates `stage_override`; avatars remain invariant (`44dp`) while icons/tiles/headers/`R.drawable.ic_edit` rescale uniformly.
+│    │    │    └── ⚙️ [BE]₃₁․₂․₂․₁: `UiArchitect.getStage(ctx)` + `UiScalingMatrixTable` + `UiArchitect.getUniversalAvatarSize(ctx)`
+│    │    │         └── 🗄️ [DB]₃₁․₂․₂․₁․₁: `system_registry` (`stage_override`, `ui_config_hash`)
 │    ├── 🖱️ [EL]₃₁․₃: UI Scaling Matrix Table Card
 │    │    ├── 🖥️ [FE]₃₁․₃․₁: Section Header: `UI SCALING MATRIX TABLE (L7 ARCHITECT)`
-│    │    └── 🖥️ [FE]₃₁․₃․₂: Forensic Dimension Table: Base DP vs Scaled DP for Margins, Paddings, Corner Radii, Elevation
-│    ├── 🖱️ [EL]₃₁․₄: Shadow & Elevation Depth Preview Lab
-│    │    ├── 🖥️ [FE]₃₁․₄․₁: Section Header: `SHADOW VISIBILITY LAB (DEPTH PREVIEW)`
-│    │    └── 🖥️ [FE]₃₁․₄․₂: Forensic Depth Stack: Cards rendered at 0dp, 2dp, 4dp, 8dp, 16dp elevation
-│    ├── 🖱️ [EL]₃₁․₅: Structural Geometry (Corner Radii) Card
+│    │    └── 🖥️ [FE]₃₁․₃․₂: Forensic Dimension Table: Stage DP thresholds (`700/500/350/200/0`), Icon Scale (`1.40..0.80`), Header/Body Text Scale, Radius Scale, Border Stroke (`8..2`)
+│    ├── 🖱️ [EL]₃₁․₄: Shadow & Elevation Depth Preview Lab (Toggled Independently of Borders Lock)
+│    │    ├── 🖥️ [FE]₃₁․₄․₁: Section Header: `SHADOW VISIBILITY LAB (DEPTH PREVIEW)` + Borders Switch (`borders_enabled`)
+│    │    └── 🖥️ [FE]₃₁․₄․₂: Forensic Depth Stack: Cards rendered across elevation stages without hiding card controls when `borders_enabled == true`
+│    ├── 🖱️ [EL]₃₁․₅: Structural Geometry (Corner Radii & Active Sliders) Card
 │    │    ├── 🖥️ [FE]₃₁․₅․₁: Section Header: `STRUCTURAL GEOMETRY (CORNER RADII)`
-│    │    └── 🖥️ [FE]₃₁․₅․₂: Corner Radii Stepper: Compact (8dp), Modern (16dp), Full Bubble (28dp)
-│    ├── 🖱️ [EL]₃₁․₆: Master Theme Palette Selector Deck
+│    │    └── 🖥️ [FE]₃₁․₅․₂: Radii Presets (`radius_override_enabled`, `radius_mode`: `10f/30f/60f`) & Wired ViewModel Sliders (`custom_geometry_radius`, `custom_ui_padding`, `custom_icon_bounds`)
+│    ├── 🖱️ [EL]₃₁․₆: Master Theme Palette Selector Deck & Mutually-Exclusive Mode Switch (Synced with `SettingsActivity`)
 │    │    ├── 🖥️ [FE]₃₁․₆․₁: Section Header: `AESTHETIC MONITOR (MASTER THEMES)`
-│    │    ├── 🖥️ [FE]₃₁․₆․₂: Follow System Theme Toggle (`systemThemeCard`, `cbSystemTheme`)
-│    │    └── 🖥️ [FE]₃₁․₆․₃: Master Theme Tiles: `CYBER_STEALTH`, `HIGH_CONTRAST_MONO`, `EMERALD_SECURITY`, `TITANIUM_DARK`
-│    │         └── ⚙️ [BE]₃₁․₆․₃․₁: ThemeEngine.applyMasterTheme(themeId)
-│    │              └── 🗄️ [DB]₃₁․₆․₃․₁․₁: `system_registry.xml` (`KEY_MASTER_THEME_ID`)
-│    └── 🖱️ [EL]₃₁․₇: Typography & Component Density Matrix Card
+│    │    ├── 🖥️ [FE]₃₁․₆․₂: Radio Card 1: `System Default (Android OS Theme)` (`rbSystemTheme` -> `ThemeManager.setSystemDefaultMode()` -> `pref_system_default_theme=true`, `pref_aesthetic_os_shade_sync=false`, live OS Light/Dark + OS color combo swatch `100/101`)
+│    │    ├── 🖥️ [FE]₃₁․₆․₃: Radio Card 2: `Global Aesthetic (Default: Silver Slate)` (`rbGlobalAesthetic` -> `ThemeManager.setGlobalAestheticMode(ctx, true)` -> `pref_system_default_theme=false`, `pref_aesthetic_os_shade_sync=true`, defaults to `Silver Slate [11]` + Android OS Light/Dark shade)
+│    │    └── 🖥️ [FE]₃₁․₆․₄: 12 Master Themes (`ThemeManager.THEMES[0..11]`: `Coral Sea Teal [0]`..`Nordic Obsidian [1]`..`Silver Slate [11]`) + `AndroidManifest` `uiMode` hot-sync
+│    │         └── ⚙️ [BE]₃₁․₆․₄․₁: `ThemeManager.resolveThemeId(ctx)` + `BaseActivityJava.safeRecreate()` (300ms coalesced + `scrollY` restore)
+│    │              └── 🗄️ [DB]₃₁․₆․₄․₁․₁: `system_registry` (`theme_id`, `pref_system_default_theme`, `pref_aesthetic_os_shade_sync`) & `valuebase_schema.json`
+│    └── 🖱️ [EL]₃₁․₇: Typography & Component Contrast Matrix Card (SSOT Synced)
 │         ├── 🖥️ [FE]₃₁․₇․₁: Section Header: `UNIFIED TYPOGRAPHY TIERS (UI ARCHITECT)`
-│         └── 🖥️ [FE]₃₁․₇․₂: Typography Preview: Header L1 (22sp), Header L2 (18sp), Body (14sp), Micro Caption (11sp)
+│         └── 🖥️ [FE]₃₁․₇․₂: Typography Preview matching exact `UiArchitect.applyText`: `HEADER 17.5sp`, `TITLE 15.0sp`, `BODY 13.5sp`, `SUB 11.5sp`, `MINI 10.0sp` with WCAG `>= 4.5:1` Contrast Guard
 ```
 *Testing Pass/Fail Scenario (FR31.1 / BFR31.1)*:
-- **PASS**: Dragging scale slider to 1.25x re-scales all cards, headers, fonts, and paddings immediately with no clipped text.
-- **FAIL**: Setting scale factor < 0.5x or > 2.0x crashes UI with arithmetic overflow.
+- **PASS**: Ticking System Default = YES locks Aesthetic OS Sync and tracks Android Day (`0`) / Night (`1`) live; setting System Default = NO + Aesthetic OS Sync = YES preserves accent while syncing surface polarity to OS Day/Night; Avatars stay fixed (`44dp`) while Icons rescale smoothly per stage.
+- **FAIL**: `cbSystemTheme` checks `currentThemeId == 8`, OS Night toggle leaves screens/maps stale, Avatars shrink/grow with `iconScale`, or `UiConfigActivity` preview numbers mismatch rendered text.
 
 ---
 

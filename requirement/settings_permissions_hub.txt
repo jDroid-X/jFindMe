@@ -1,12 +1,94 @@
-[SCREEN]: SettingsActivity (Unified Device Permissions & Access Control Hub)
-[DATE]: 2026-11-25
+[SCREEN]: SettingsActivity (Android OS Settings Hierarchical Redesign & Unified Permissions Hub)
+[DATE]: 2026-11-26
+[CODENAME]: jDroid-X | Lead Operator: JEET
+[MASTER TREE SPEC]: requirements/SETTINGS_AND_CONFIG_REQUIREMENTS_TREE.md | requirement/APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt
+
 [LAYERS]:
-  VIEW       -> SettingsActivity.java (Card 1B: Unified Device Permissions & Access Control Hub + Tab 2 Screen Card + onResume/onRequestPermissionsResult live switch sync) & PrivacyActivity.java (delegates hardware toggle & links to Settings Hub)
-  CONTROLLER -> ProfilePermissionsManager.kt (SSOT PermissionGateSpec table: Mandatory, Background/OEM, Optional, In-App ACL) & OEMPowerWhitelistManager.kt (15+ OEMs)
-  MODEL      -> ProfileAclDossier.kt (SSOT ACL & OS Permission Dossier) + AndroidManifest.xml (Added READ_MEDIA_IMAGES, READ_MEDIA_VISUAL_USER_SELECTED, ACCESS_NOTIFICATION_POLICY, USE_BIOMETRIC)
+  VIEW       -> SettingsActivity.java (Level 0 Root Dashboard + Search + Theme/Restore -> Level 1 Sub-Headings -> Level 2 Feature Detail -> Level 3 Terminal Edit/HITL Modals via SettingsPageNavigator & PreferenceViewFactory) & PrivacyActivity.java (delegates hardware toggle via SSOT HITL confirmation & links to CATEGORY_PERMISSIONS) & NotifActivity.java (preserves SafeZone Sync Approval Queue & links to CATEGORY_NOTIFICATIONS)
+  CONTROLLER -> SettingsHierarchyRegistry.kt, SettingsPageNavigator.java, PreferenceBindingBridge.java, SettingsRouter, ProfilePermissionsManager.kt (SSOT 22 Gates), NotificationPolicyController.kt (Unified 18 Notification Keys + Haptic), BackgroundJobManager.kt
+  MODEL      -> SettingsModel.kt (delegating to RegistryManager SSOT) + ProfileAclDossier.kt + NotificationPolicyModel.kt
 
 [CONTRACT]:
-  1. Grouped all 22 device & in-app permissions (4 Mandatory, 4 Background/OEM, 7 Optional, 7 In-App ACLs) in one Settings section (`buildPermissionsHubCard`) with live interactive toggles.
-  2. Toggling ON missing OS permissions triggers runtime escalation, special Settings intents, or 15+ OEM autostart guidance; toggling OFF mandatory gates presents Human-in-the-Loop confirmation (`Pause App Gate` vs `OS Settings`).
-  3. PrivacyActivity delegates hardware location gate cleanly via ProfilePermissionsManager SSOT and opens SettingsActivity directly to the Permissions Hub (`SCROLL_TO_PERMISSIONS=true`).
-  4. Verified via `:jButterFly:compileDebugSources` (BUILD SUCCESSFUL), `audit_permissions_and_contracts.py` (17/17 pass), and `verify_module_parity.py` (26 files synced).
+  1. REA of Android OS Settings Architecture implemented as 4-level cascade:
+     - Level 0: Root Dashboard (11 Categories: Permissions Hub, Notifications Hub, Child Protection & Security, Location/Kalman, Geofencing, RAG Thresholds, Butterfly Point, Emergency SOS/Siren, Vault/Spark/Failover/14 Jobs, Map/Aesthetics, 28 Screen Modules Directory) + Global Multi-Keyword Search.
+     - Level 1: Category Sub-Heading Page with Breadcrumb toolbar and grouped sections.
+     - Level 2: Feature & Parameter Screen with live switches, sliders, radio options, and dependency dimming.
+     - Level 3: Terminal Edit / Modal with bounds validation and Guardian PIN challenges.
+  2. Moved Notifications and Permissions into dedicated first-class hierarchical sub-trees under Settings WITHOUT breaking external callers:
+     - Category 01 (Permissions Hub): 4 Sub-headings (Mandatory, 24/7 Background/OEM, Optional Hardware, In-App ACLs) -> 22 Gates -> Runtime/Intent/OEM Wizard + HITL mandatory revoke warning. Legacy `SCROLL_TO_PERMISSIONS=true` routes straight here.
+     - Category 02 (Notifications Hub): Master Controls (`All Notification OFF` global kill-switch + `Set Default Notification` profile toggle) + 4 Sub-headings (Critical SOS/Security, Tactical Tracking/Geofence/Driving + 10s Persistent Haptic, Circle/Mesh/Check-In/Ring, Connectivity/Tamper/Ghost/Quota/Diagnostics) -> 24 unified toggles via `NotificationPolicyController.setSetting()`. `NotifActivity` retains SafeZone Sync Approval Queue (`NAV_NOTICE`) and links its Settings gear to `CATEGORY_NOTIFICATIONS`.
+  3. Pre-Flight 7-Stage Verification & Gap Closure (Gaps 1-16 documented in `docs/design/SETTINGS_DUE_DILIGENCE_AND_GAP_ANALYSIS.md` and `docs/design/ANDROID_OS_SETTINGS_HIERARCHICAL_REDESIGN_PLAN.md`):
+     - Fixed split-brain keys (`guardian_pin` vs `guardian_pin_hash`, triple geofence notif keys, presence pulse ms/sec).
+     - Enforced prior Guardian PIN challenge before PIN overwrite or Restore Defaults.
+     - Eliminated duplicate Distant Device Panel Threshold card and stale Geocode/Butterfly/BackgroundJob callbacks.
+  4. Circular Sync (`Start -> End -> Start in Sync`):
+     - Level 3 atomic commit updates SSOT; popping `SettingsPageNavigator` triggers `onPageResume()` & `onRefreshSummaries()` across stacked pages with zero flicker.
+  5. 4-Tier Enterprise Permissions Taxonomy & Default Profile Master Sentinel:
+     - Tier 1: Mandatory Locked (ACCESS_COARSE_LOCATION, READ_PHONE_STATE) — Cannot be disabled in-app; routes to modal explanation or Android OS Settings.
+     - Tier 2: Mandatory Configurable (POST_NOTIFICATIONS, ACCESS_BACKGROUND_LOCATION, IGNORE_BATTERY_OPTIMIZATIONS, SCHEDULE_EXACT_ALARM, GATE_OEM_AUTOSTART) — Intercepts with warning dialog: "⚠️ System May Behave Improperly" with options [PAUSE GATE], [OS SETTINGS], or [CANCEL].
+     - Tier 3: Good to Have (ACL_LIVE_TRACKING, ACL_HISTORY_AUDIT, ACL_GEOFENCE, ACL_GHOST_OVERRIDE, ACL_CLOUD_SYNC, GATE_ACTIVITY_RECOGNITION) — Selected ON by default in recommended profile. Free user toggle.
+     - Tier 4: Best to Have (ACCESS_FINE_LOCATION, GATE_BLUETOOTH_MESH, GATE_DND_OVERRIDE, GATE_CAMERA, GATE_MEDIA_STORAGE, GATE_INSTALL_PACKAGES, GATE_BIOMETRIC_HW, ACL_BIOMETRICS, ACL_ADMIN) — Advanced context-driven gates; precise GPS requested only when Driving (speed >= 5.5m/s or IN_VEHICLE).
+     - Master Profile Toggle ("Default Permissions"): Dynamic switch in Settings permissions root. When ON, applies recommended default profile (clears overrides and restores lean baseline). If user toggles OFF the master switch or changes any individual permission, marks PREF_CUSTOM_PROFILE_OVERRIDE=true and sets switch to OFF without auto-reverting.
+     - OEM Background Whitelist: Dismissing with "LATER" or dialog cancellation sets PREF_PROMPTED=true and applies 7-day cooldown (PREF_DISMISSED_EPOCH), permanently suppressing dialog spam on Redmi/Xiaomi/POCO and 15+ OEMs.
+     - Low-Precision Runtime Safety: LocationEngine wraps all PRIORITY_HIGH_ACCURACY assignments in resolveEffectivePriority() to eliminate SecurityException on devices with only ACCESS_COARSE_LOCATION.
+
+[COORDINATE_TREE]:
+```text
+ROOT: APPLICATION MASTER PLAN
+│
+├── 💼 [BR]₃: Device Permissions & 4-Tier Hardware Gate Interceptors (Settings Category 01)
+│    ├── 🖱️ [EL]₃․₁: Live Permissions Status Hero & Batch Grant Affordance
+│    │    ├── 🖥️ [FE]₃․₁․₁: Live Gate Counter Hero (`7/7 Mandatory Active · 6/8 Optional · 5/7 ACLs`) with `[GRANT MANDATORY]` & `[OS APP SETTINGS]` Buttons (validation and conditional rules (FR1...FRn) including testing pass/fail scenarios)
+│    │    │    ├── Validation & Conditional Rules:
+│    │    │    │    ├── FR₃․₁․₁․₁: Hero badge turns Emerald (`#2E7D32`) when 4/4 Mandatory + 4/4 Background gates are active, Amber (`#D97706`) on partial optional/ACL restriction, Crimson (`#D32F2F`) if any mandatory gate is denied.
+│    │    │    │    ├── FR₃․₁․₁․₂: `[GRANT MANDATORY]` button only visible when at least one mandatory permission is missing.
+│    │    │    │    └── FR₃․₁․₁․₃: Master Profile Toggle ("Default Permissions") switch controls global baseline; toggling any individual switch turns master toggle OFF and sets `PREF_CUSTOM_PROFILE_OVERRIDE=true`.
+│    │    │    ├── Testing Pass/Fail Scenarios:
+│    │    │    │    ├── Pass: Granting missing permissions via OS dialog immediately increments `X/4` on `onRequestPermissionsResult()` & updates Level 0 summary.
+│    │    │    │    └── Fail: Counter remains stale until activity restart or requires manual swipe refresh.
+│    │    │    └── ⚙️ [BE]₃․₁․₁․₁: `ProfilePermissionsManager.requestMandatoryBatch()` & `openAppDetailsSettings()` (validation and conditional rules (BFR1...BFRn) including logic for testing pass/fail scenarios)
+│    │    │         ├── Validation & Conditional Rules:
+│    │    │         │    ├── BFR₃․₁․₁․₁․₁: Low-Precision-First batch request ladder: request `ACCESS_COARSE_LOCATION` before requesting `ACCESS_FINE_LOCATION` to prevent OS security crash.
+│    │    │         │    └── BFR₃․₁․₁․₁․₂: Query Android `PackageManager` + `PowerManager` for real-time hardware status.
+│    │    │         ├── Testing Pass/Fail Scenarios:
+│    │    │         │    ├── Pass: Dispatches standard Android runtime permissions dialog batch without SecurityException.
+│    │    │         │    └── Fail: Attempting background location request simultaneously with coarse location on Android 11+ causes silent OS drop.
+│    │    │         ├── 🗄️ [DB]₃․₁․₁․₁․₁: `system_registry.pref_custom_profile_override`
+│    │    │         ├── 🗄️ [Master DB [<Online/Offline>]]₃․₁․₁․₁․₁: Android `PackageManager` + `PowerManager` OS State
+│    │    │         │    └── 🗄️ [Sub Master/Fact DB]₃․₁․₁․₁․₁․₂: `sys_registry.permission_snapshots`
+│    │    │         │         └── 🗄️ [Transaction DB]₃․₁․₁․₁․₁․₁․₂: `sys_log.permission_batch_audit`
+│    ├── 🖱️ [EL]₃․₂: 4-Tier Permission Sub-Headings (Mandatory, Background/OEM, Optional, ACLs)
+│    │    ├── 🖥️ [FE]₃․₂․₁: 22 Gate Specification Cards with Tier Badge, Live Status Text, & `SwitchCompat` (validation and conditional rules (FR1...FRn) including testing pass/fail scenarios)
+│    │    │    ├── Validation & Conditional Rules:
+│    │    │    │    ├── FR₃․₂․₁․₁: Toggling ON missing OS permission triggers runtime prompt (`requestGate`) or OS special Settings intent (`Battery Doze`, `Exact Alarm`, `DND Override`, `Install Unknown Apps`, `15+ OEM Autostart Wizard`).
+│    │    │    │    ├── FR₃․₂․₁․₂: Toggling OFF any `isMandatory == true` gate MUST NOT immediately disable; triggers HITL Confirmation Modal (`PAUSE APP GATE` vs `OS SETTINGS` vs `CANCEL`).
+│    │    │    │    ├── FR₃․₂․₁․₃: Cancelling HITL modal reverts `SwitchCompat` in-place via `isRefreshingPermissionToggles` guard (zero recursion).
+│    │    │    │    └── FR₃․₂․₁․₄: OEM Whitelist dismiss with "LATER" sets `PREF_PROMPTED=true` and 7-day cooldown (`PREF_DISMISSED_EPOCH`), suppressing repeat dialog spam.
+│    │    │    ├── Testing Pass/Fail Scenarios:
+│    │    │    │    ├── Pass: Toggling OFF `Precise GPS Location` prompts HITL modal; clicking `CANCEL` reverts switch to ON with zero state write; clicking `PAUSE APP GATE` sets `pref_service_halted = true`.
+│    │    │    │    └── Fail: Toggling OFF mandatory gate silently halts tracking without HITL warning, or infinite `OnCheckedChangeListener` loop occurs.
+│    │    │    └── ⚙️ [BE]₃․₂․₁․₁: `ProfilePermissionsManager.isEffectiveGateActive()`, `setSoftGateDisabled()`, `setAclGateState()` (validation and conditional rules (BFR1...BFRn) including logic for testing pass/fail scenarios)
+│    │    │         ├── Validation & Conditional Rules:
+│    │    │         │    ├── BFR₃․₂․₁․₁․₁: Check OS hardware permission first. If granted by OS, verify local soft-disable flag. Return `false` if soft-disabled.
+│    │    │         │    └── BFR₃․₂․₁․₁․₂: Persist ACL mutations to `ProfileAclDossier` and broadcast local intent to notify active services.
+│    │    │         ├── Testing Pass/Fail Scenarios:
+│    │    │         │    ├── Pass: Soft-disabling GPS halts location polling in `TrackingService` within 100ms while keeping OS permission granted.
+│    │    │         │    └── Fail: `TrackingService` continues querying GPS when soft gate is disabled.
+│    │    │         ├── 🗄️ [DB]₃․₂․₁․₁․₁: `system_registry.perm_gate_soft_disabled_*` & `pref_service_halted`
+│    │    │         ├── 🗄️ [Master DB [<Online/Offline>]]₃․₂․₁․₁․₁: `ProfileAclDossier` (Local Prefs) ⟷ `/devices/{agentId}/profile` (Firebase RTDB)
+│    │    │         │    └── 🗄️ [Sub Master/Fact DB]₃․₂․₁․₁․₁․₂: `device_vitals.permission_snapshot`
+│    │    │         │         └── 🗄️ [Transaction DB]₃․₂․₁․₁․₁․₁․₂: `audit_log.permission_gate_mutations`
+```
+
+[ON-DEVICE PROOF]:
+- Physical Device: Xiaomi Redmi Note 5 Pro (`whyred`, serial `6ab190d3`, Android 9 / API 28)
+- Test Outcome: Cold-boot launch verified via ADB, Level 0 ➔ Level 1 ➔ Level 2 Section A navigation verified, back-press dispatcher verified, live counter verified.
+
+
+---
+
+## Global UI Architect, Theme OS Sync & Stage Scaling Addendum
+> **SSOT Specification:** `requirement/ui_config_architect.txt` (`BR1..BR2`) | **Master Coordinate Plan:** `requirement/APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt` (`[BR]₁₂`)
+
+- **Permissions Cards & Icons (`BR2.2`)**: Mandatory/OEM/Optional permission status icons and header action buttons scale uniformly per active `DesignStage` (`MobileSizeMatrixTable.reconcileStage()` when Auto) with dynamic Day/Night contrast from `ThemeManager`.
+- **Lifecycle-Safe Dialog Routing (`BR2.3`)**: Permission rationale popups route through `BaseActivityJava.showSafeDialog()` / `applyDialogTheme()` and resynchronize immediately on `onResume()` / `onConfigurationChanged(uiMode)`.

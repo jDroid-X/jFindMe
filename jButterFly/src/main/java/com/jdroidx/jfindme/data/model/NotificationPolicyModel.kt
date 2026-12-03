@@ -1,30 +1,51 @@
 package com.jdroidx.jfindme.data.model
 
 /**
- * 🔔 NotificationPolicyModel: Single Source of Truth (SSOT) Model for Notification Categories & Preferences.
+ * 🔔 NotificationPolicyModel: Single Source of Truth (SSOT) Model for ALL Notification Categories,
+ * Master Kill-Switches, Alert Triggers, Haptic Overrides & Performance Diagnostic Preferences.
  *
- * Requirements Matrix:
- * - Mandatory: Authentication & Security notifications (Enabled by default, strictly enforced or active).
- * - Optional / Silent by default:
- *   - Device Sharing & Mesh Sync (default: false / silent)
- *   - Foreground Tracking Sentinel ongoing alert (default: silent IMPORTANCE_MIN/LOW)
- *   - Geofence Perimeter Breaches (default: false / silent)
- *   - Butterfly Point Rendezvous (default: false / silent)
- *   - Battery Alerts (default: false / silent)
- *   - Performance / Diagnostic Warnings (default: false / silent)
+ * [Variables]: allNotificationsOff, defaultNotificationsEnabled, customOverrideActive, authSecurityEnabled..perfThermalGuardEnabled
+ * [Constants]: None
+ * [Dependencies]: None
+ * [Integration Points]: NotificationPolicyController.kt, SettingsActivity.java, NotifActivity.java, AlertManager.kt, TrackingService.kt
  */
 data class NotificationPolicyModel(
-    // 🛡️ Mandatory Category (Default: TRUE)
+    // 🎛️ Master Global Controls (Category 02 Root)
+    var allNotificationsOff: Boolean = false,
+    var defaultNotificationsEnabled: Boolean = true,
+    var customOverrideActive: Boolean = false,
+
+    // 🛡️ Sub-02A: Critical Security & Emergency Alerts (4)
     var authSecurityEnabled: Boolean = true,
+    var sosOverrideEnabled: Boolean = true,
+    var gpsDisabledAlertEnabled: Boolean = true,
+    var permsRevokedAlertEnabled: Boolean = true,
 
-    // 🔕 Optional Categories (Default: FALSE / SILENT per user mandate)
+    // 📍 Sub-02B: Tactical Tracking, Geofence & Battery Alerts (6)
+    var geofenceAlertsEnabled: Boolean = true,
+    var geofencePersistentHapticEnabled: Boolean = false,
+    var geofenceLocalNotifEnabled: Boolean = true,
+    var geofenceFcmRelayEnabled: Boolean = true,
+    var batteryAlertsEnabled: Boolean = true,
+    var silentForegroundService: Boolean = true,
+    var drivingSafetyAlertEnabled: Boolean = false,
+
+    // 🤝 Sub-02C: Circle, Mesh, Rendezvous & Remote Ring (4)
     var deviceSharingEnabled: Boolean = false,
-    var geofenceAlertsEnabled: Boolean = false,
     var butterflyPointEnabled: Boolean = false,
-    var batteryAlertsEnabled: Boolean = false,
-    var systemUpdatesEnabled: Boolean = false,
-    var forensicDiagnosticsEnabled: Boolean = false,
+    var checkinNoshowAlertEnabled: Boolean = false,
+    var remoteRingAlertEnabled: Boolean = true,
 
-    // Notification presentation mode
-    var silentForegroundService: Boolean = true
+    // 🔍 Sub-02D: Connectivity, Integrity & Performance Alerts (10)
+    var networkDropAlertEnabled: Boolean = false,
+    var devicePowerOffAlertEnabled: Boolean = false,
+    var rootDetectedAlertEnabled: Boolean = true,
+    var simAirplaneTamperAlertEnabled: Boolean = true,
+    var ghostModeAlertEnabled: Boolean = false,
+    var syncQuotaAlertEnabled: Boolean = false,
+    var forensicDiagnosticsEnabled: Boolean = false,
+    var systemUpdatesEnabled: Boolean = false,
+    var perfDbBloatEnabled: Boolean = false,
+    var perfNetLagEnabled: Boolean = false,
+    var perfThermalGuardEnabled: Boolean = false
 )

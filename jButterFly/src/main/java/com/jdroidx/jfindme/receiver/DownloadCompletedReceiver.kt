@@ -16,6 +16,14 @@ import java.io.File
  * Automatically dismisses progress alerts, verifies package integrity, prompts to install,
  * and reports completed status to Firebase RTDB.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "DownloadCompletedReceiver"
+ * [Dependencies]       : DownloadManager, BroadcastReceiver, Context
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 class DownloadCompletedReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {

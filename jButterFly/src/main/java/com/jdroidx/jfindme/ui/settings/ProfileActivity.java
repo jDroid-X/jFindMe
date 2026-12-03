@@ -21,6 +21,14 @@ import com.jdroidx.jfindme.utils.SystemLogger;
  * Main -> UI Engine -> ManagementCluster -> ProfileActivity
  * Level 5: Implementation of Secure Identity and Device Integrity.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "ProfileActivity"
+ * [Dependencies]       : Color, Typeface, Gravity
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class ProfileActivity extends BaseActivityJava {
 
     private final String TAG = "ProfileActivity";
@@ -78,11 +86,12 @@ public class ProfileActivity extends BaseActivityJava {
                 }
             };
             try {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                    registerReceiver(profileSyncReceiver, new android.content.IntentFilter("com.jdroidx.jfindme.ACTION_PROFILE_SYNCED"), android.content.Context.RECEIVER_NOT_EXPORTED);
-                } else {
-                    registerReceiver(profileSyncReceiver, new android.content.IntentFilter("com.jdroidx.jfindme.ACTION_PROFILE_SYNCED"));
-                }
+                com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(
+                        this,
+                        profileSyncReceiver,
+                        new android.content.IntentFilter("com.jdroidx.jfindme.ACTION_PROFILE_SYNCED"),
+                        false
+                );
             } catch (Exception ignored) {}
         }
 
@@ -144,7 +153,9 @@ public class ProfileActivity extends BaseActivityJava {
         ImageView backBtn = new ImageView(this);
         backBtn.setImageResource(android.R.drawable.ic_menu_revert);
         backBtn.setColorFilter(getGradientOverlayText());
-        int bS = scale(60);
+        int bS = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int bPad = Math.max(4, bS / 6);
+        backBtn.setPadding(bPad, bPad, bPad, bPad);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(bS, bS);
         bLp.setMargins(0, 0, scale(20), 0);
         backBtn.setLayoutParams(bLp);
@@ -320,7 +331,7 @@ public class ProfileActivity extends BaseActivityJava {
             }
         }), gLp);
         
-        gridRow2.addView(prepareGridIcon(android.R.drawable.ic_menu_edit, v -> showAvatarActionsDialog(nativeProfilePhoto)), gLp);
+        gridRow2.addView(prepareGridIcon(com.jdroidx.jfindme.R.drawable.ic_edit, v -> showAvatarActionsDialog(nativeProfilePhoto)), gLp);
 
         actionGrid.addView(gridRow1);
         actionGrid.addView(gridRow2);
@@ -448,7 +459,7 @@ public class ProfileActivity extends BaseActivityJava {
                 dobField.setText(java.lang.String.format(java.util.Locale.US, "%04d-%02d-%02d", year, month + 1, dayOfMonth));
             }, cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH), cal.get(java.util.Calendar.DAY_OF_MONTH));
             dpd.getDatePicker().setMaxDate(System.currentTimeMillis()); // Prevent future dates
-            dpd.show();
+            showSafeDialog(dpd);
         });
 
         genderField = new android.widget.AutoCompleteTextView(this);
@@ -675,7 +686,7 @@ public class ProfileActivity extends BaseActivityJava {
         row1.setOrientation(LinearLayout.HORIZONTAL);
         row1.setWeightSum(2.0f);
         
-        View dossierBtn = createIconButton("DETAIL PROFILE", android.R.drawable.ic_menu_edit, true, v -> {
+        View dossierBtn = createIconButton("DETAIL PROFILE", com.jdroidx.jfindme.R.drawable.ic_edit, true, v -> {
             String safeUid = (profileViewModel != null) ? profileViewModel.getCurrentUserId() : null;
             if (safeUid == null || safeUid.isEmpty()) {
                 safeUid = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(this);
@@ -690,7 +701,7 @@ public class ProfileActivity extends BaseActivityJava {
             }
         });
 
-        View orgBtn = createIconButton("ORGANIZATION", android.R.drawable.ic_menu_edit, true, v -> {
+        View orgBtn = createIconButton("ORGANIZATION", com.jdroidx.jfindme.R.drawable.ic_edit, true, v -> {
             try {
                 startActivity(new android.content.Intent(this, com.jdroidx.jfindme.ui.settings.OrgActivity.class));
             } catch (Exception e) {
@@ -710,7 +721,7 @@ public class ProfileActivity extends BaseActivityJava {
         row2.setOrientation(LinearLayout.HORIZONTAL);
         row2.setWeightSum(2.0f);
 
-        View passBtn = createIconButton("PASSWORD", android.R.drawable.ic_menu_edit, true, v -> {
+        View passBtn = createIconButton("PASSWORD", com.jdroidx.jfindme.R.drawable.ic_edit, true, v -> {
             UiArchitect.showInputPromptDialog(this,
                 "Update Password",
                 "Enter new password (min 6 chars)",
@@ -880,8 +891,7 @@ public class ProfileActivity extends BaseActivityJava {
             .setNegativeButton("Cancel", null)
             .create();
             
-        d.show();
-        applyDialogTheme(d);
+        showSafeDialog(d);
     }
 
     private void showAvatarSelectionDialog(final ImageView mainProfilePic) {
@@ -904,9 +914,9 @@ public class ProfileActivity extends BaseActivityJava {
 
         android.widget.EditText searchField = new android.widget.EditText(this);
         searchField.setHint("🔍 Search 50 Popular Avatars (e.g. King, Jane, Zombie)...");
-        searchField.setHintTextColor(Color.argb(140, 148, 163, 184));
+        searchField.setHintTextColor(getSecondaryTextColor());
         searchField.setTextColor(getTextColor());
-        searchField.setTextSize(13);
+        searchField.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
         searchField.setSingleLine(true);
         searchField.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         
@@ -975,10 +985,12 @@ public class ProfileActivity extends BaseActivityJava {
                 customTile.setGravity(Gravity.CENTER_HORIZONTAL);
                 customTile.setPadding((int) (4 * dm.density), (int) (6 * dm.density), (int) (4 * dm.density), (int) (6 * dm.density));
 
+                boolean isDarkMode = com.jdroidx.jfindme.ui.base.ThemeManager.isDarkTheme(getResolvedThemeId());
+                int activeEmerald = isDarkMode ? Color.parseColor("#00E676") : Color.parseColor("#047857");
                 android.graphics.drawable.GradientDrawable tileBg = new android.graphics.drawable.GradientDrawable();
                 tileBg.setCornerRadius((int) (12 * dm.density));
                 tileBg.setColor(getCardColor());
-                tileBg.setStroke((int) (isCustomEquipped ? 2.5f * dm.density : 1 * dm.density), isCustomEquipped ? Color.parseColor("#00E676") : Color.argb(60, 148, 163, 184));
+                tileBg.setStroke((int) (isCustomEquipped ? 2.5f * dm.density : 1 * dm.density), isCustomEquipped ? activeEmerald : Color.argb(60, 148, 163, 184));
                 customTile.setBackground(tileBg);
                 customTile.setFocusable(true);
                 customTile.setClickable(true);
@@ -1002,12 +1014,12 @@ public class ProfileActivity extends BaseActivityJava {
                 activeBadge.setText(isCustomEquipped ? "✓" : "☐");
                 // 🔧 THEME FIX: Use theme-aware overlay color instead of hardcoded WHITE
                 activeBadge.setTextColor(getGradientOverlayText());
-                activeBadge.setTextSize(isCustomEquipped ? 10 : 12);
+                activeBadge.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
                 activeBadge.setTypeface(null, Typeface.BOLD);
                 activeBadge.setGravity(Gravity.CENTER);
                 android.graphics.drawable.GradientDrawable badgeBg = new android.graphics.drawable.GradientDrawable();
                 badgeBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-                badgeBg.setColor(isCustomEquipped ? Color.parseColor("#00E676") : Color.argb(160, 100, 116, 139));
+                badgeBg.setColor(isCustomEquipped ? activeEmerald : Color.argb(160, 100, 116, 139));
                 activeBadge.setBackground(badgeBg);
                 int badgeSize = (int) (18 * dm.density);
                 android.widget.RelativeLayout.LayoutParams badgeParams = new android.widget.RelativeLayout.LayoutParams(badgeSize, badgeSize);
@@ -1049,8 +1061,8 @@ public class ProfileActivity extends BaseActivityJava {
 
                 TextView nameStr = new TextView(this);
                 nameStr.setText(isCustomEquipped ? "Selfie [✓]" : "Camera Selfie");
-                nameStr.setTextColor(isCustomEquipped ? Color.parseColor("#00E676") : getTextColor());
-                nameStr.setTextSize(11);
+                nameStr.setTextColor(isCustomEquipped ? activeEmerald : getTextColor());
+                nameStr.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
                 nameStr.setTypeface(null, Typeface.BOLD);
                 nameStr.setGravity(Gravity.CENTER);
                 nameStr.setSingleLine(true);
@@ -1137,15 +1149,18 @@ public class ProfileActivity extends BaseActivityJava {
                 imgContainer.addView(previewImg);
 
                 // Tick Box Indicator
+                boolean isDarkMode = com.jdroidx.jfindme.ui.base.ThemeManager.isDarkTheme(getResolvedThemeId());
+                int activeEmerald = isDarkMode ? Color.parseColor("#00E676") : Color.parseColor("#047857");
+                int badgeFill = isEquipped ? activeEmerald : Color.argb(160, 100, 116, 139);
                 TextView activeBadge = new TextView(this);
                 activeBadge.setText(isEquipped ? "✓" : "☐");
-                activeBadge.setTextColor(Color.WHITE);
-                activeBadge.setTextSize(isEquipped ? 10 : 12);
+                activeBadge.setTextColor(isEquipped ? com.jdroidx.jfindme.ui.base.ThemeManager.getContrastTextColor(badgeFill) : Color.WHITE);
+                activeBadge.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
                 activeBadge.setTypeface(null, Typeface.BOLD);
                 activeBadge.setGravity(Gravity.CENTER);
                 android.graphics.drawable.GradientDrawable badgeBg = new android.graphics.drawable.GradientDrawable();
                 badgeBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-                badgeBg.setColor(isEquipped ? Color.parseColor("#00E676") : Color.argb(160, 100, 116, 139));
+                badgeBg.setColor(badgeFill);
                 activeBadge.setBackground(badgeBg);
                 int badgeSize = (int) (18 * dm.density);
                 android.widget.RelativeLayout.LayoutParams badgeParams = new android.widget.RelativeLayout.LayoutParams(badgeSize, badgeSize);
@@ -1158,8 +1173,8 @@ public class ProfileActivity extends BaseActivityJava {
 
                 TextView nameStr = new TextView(this);
                 nameStr.setText(activeId + ". " + avatar.getType());
-                nameStr.setTextColor(isEquipped ? Color.parseColor("#00E676") : getTextColor());
-                nameStr.setTextSize(11);
+                nameStr.setTextColor(isEquipped ? activeEmerald : getTextColor());
+                nameStr.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
                 nameStr.setTypeface(null, Typeface.BOLD);
                 nameStr.setGravity(Gravity.CENTER);
                 nameStr.setSingleLine(true);
@@ -1247,7 +1262,7 @@ public class ProfileActivity extends BaseActivityJava {
             final String catKey = categories[k];
             TextView tab = new TextView(this);
             tab.setText(categoryLabels[k]);
-            tab.setTextSize(12);
+            tab.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
             tab.setTypeface(null, Typeface.BOLD);
             tab.setPadding((int) (12 * dm.density), (int) (6 * dm.density), (int) (12 * dm.density), (int) (6 * dm.density));
             LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1290,8 +1305,7 @@ public class ProfileActivity extends BaseActivityJava {
         // Initial Grid Render
         updateGrid[0].run();
 
-        dialog.show();
-        applyDialogTheme(dialog);
+        showSafeDialog(dialog);
         if (dialog.getWindow() != null) {
             int maxDialogWidth = (int) (dm.widthPixels * 0.94f);
             dialog.getWindow().setLayout(maxDialogWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1324,9 +1338,10 @@ public class ProfileActivity extends BaseActivityJava {
             else bigImage.setImageResource(android.R.drawable.ic_menu_gallery);
         }
 
+        boolean isDarkMode = com.jdroidx.jfindme.ui.base.ThemeManager.isDarkTheme(getResolvedThemeId());
         android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
         ring.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        ring.setStroke((int)(3 * dm.density), isEquipped ? Color.parseColor("#00E676") : Color.parseColor("#3B82F6"));
+        ring.setStroke((int)(3 * dm.density), isEquipped ? (isDarkMode ? Color.parseColor("#00E676") : Color.parseColor("#047857")) : Color.parseColor("#3B82F6"));
         ring.setColor(getCardColor());
         bigImage.setBackground(ring);
         layout.addView(bigImage);
@@ -1334,15 +1349,15 @@ public class ProfileActivity extends BaseActivityJava {
         TextView titleTv = new TextView(this);
         titleTv.setText(avatarTitle);
         titleTv.setTextColor(getTextColor());
-        titleTv.setTextSize(18);
+        titleTv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_HEADER"));
         titleTv.setTypeface(null, Typeface.BOLD);
         titleTv.setGravity(Gravity.CENTER);
         layout.addView(titleTv);
 
         TextView catTv = new TextView(this);
         catTv.setText("Tier: " + category + "  ●  ID: #" + (avatarId == -1 ? "CUSTOM" : avatarId));
-        catTv.setTextColor(Color.parseColor("#94A3B8"));
-        catTv.setTextSize(12);
+        catTv.setTextColor(getSecondaryTextColor());
+        catTv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         catTv.setGravity(Gravity.CENTER);
         catTv.setPadding(0, (int)(4 * dm.density), 0, (int)(14 * dm.density));
         layout.addView(catTv);
@@ -1356,8 +1371,7 @@ public class ProfileActivity extends BaseActivityJava {
             .setNegativeButton("Cancel", null)
             .create();
 
-        previewDialog.show();
-        applyDialogTheme(previewDialog);
+        showSafeDialog(previewDialog);
     }
 
     @Override
@@ -1609,8 +1623,7 @@ public class ProfileActivity extends BaseActivityJava {
                         })
                         .setNeutralButton("CANCEL", null)
                         .create();
-                    unsavedDialog.show();
-                    applyDialogTheme(unsavedDialog);
+                    showSafeDialog(unsavedDialog);
                     return;
                 }
 
@@ -1631,8 +1644,7 @@ public class ProfileActivity extends BaseActivityJava {
                         })
                         .setCancelable(false) // Hard Lock: Cannot dismiss without choosing an action
                         .create();
-                    missingDialog.show();
-                    applyDialogTheme(missingDialog);
+                    showSafeDialog(missingDialog);
                 } else {
                     prefs.edit().putBoolean("profile_bypass_nudge", true).putBoolean("profile_onboarded", true).apply();
                     com.jdroidx.jfindme.utils.AvatarLoader.clearCache();
@@ -1753,8 +1765,7 @@ public class ProfileActivity extends BaseActivityJava {
                             "This helps your friends and family find you quickly if you ever need them. It's like giving your house a proper address on the map! 🏠✨")
                     .setPositiveButton("LET'S DO IT! 🚀", null)
                     .create();
-                onboardingDialog.show();
-                applyDialogTheme(onboardingDialog);
+                showSafeDialog(onboardingDialog);
             }
         });
         
@@ -1794,8 +1805,7 @@ public class ProfileActivity extends BaseActivityJava {
                     .setMessage(displayMsg)
                     .setPositiveButton("RESOLVE ISSUES 🚀", null)
                     .create();
-                errorDialog.show();
-                applyDialogTheme(errorDialog);
+                showSafeDialog(errorDialog);
                 
                 profileViewModel.clearError();
             }
@@ -2016,7 +2026,7 @@ public class ProfileActivity extends BaseActivityJava {
             String message = "Identity Authorized. A physical Cloud Archive was located on the backend containing an active Network Matrix paired with target nodes.\n\n" +
                              "Do you want to securely restore this targeted Map data back to your local system now?";
 
-            new android.app.AlertDialog.Builder(this)
+            showSafeDialog(new android.app.AlertDialog.Builder(this)
                 .setTitle("🛡️ CLOUD ARCHIVE DETECTED")
                 .setMessage(message)
                 .setCancelable(false)
@@ -2034,8 +2044,7 @@ public class ProfileActivity extends BaseActivityJava {
                     
                     startActivity(new android.content.Intent(this, targetActivity));
                     finish();
-                })
-                .show();
+                }));
         } else {
             // Strict Standard Node Flow: Routing to target dashboard
             startActivity(new android.content.Intent(this, targetActivity));
@@ -2136,8 +2145,7 @@ public class ProfileActivity extends BaseActivityJava {
             .setView(detailsRoot)
             .setPositiveButton("OK", null)
             .create();
-        d.show();
-        applyDialogTheme(d);
+        showSafeDialog(d);
     }
     private void captureInitialState() {
         initialValues.clear();
@@ -2204,6 +2212,20 @@ public class ProfileActivity extends BaseActivityJava {
         if (emergencyNoteField != null && savedState.containsKey("PROFILE_EMERGENCY")) emergencyNoteField.setText(savedState.getString("PROFILE_EMERGENCY", ""));
         if (orgField != null && savedState.containsKey("PROFILE_ORG")) orgField.setText(savedState.getString("PROFILE_ORG", ""));
         if (deptField != null && savedState.containsKey("PROFILE_DEPT")) deptField.setText(savedState.getString("PROFILE_DEPT", ""));
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (activeProfileImgView != null) {
+            try {
+                activeProfileImgView.loadUrl("about:blank");
+                activeProfileImgView.onPause();
+                activeProfileImgView.removeAllViews();
+                activeProfileImgView.destroy();
+            } catch (Exception ignored) {}
+            activeProfileImgView = null;
+        }
     }
 
     @Override

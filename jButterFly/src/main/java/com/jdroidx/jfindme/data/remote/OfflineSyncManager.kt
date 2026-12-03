@@ -508,7 +508,11 @@ class OfflineSyncManager private constructor(context: Context) {
                         com.jdroidx.jfindme.data.local.tables.UserProfileTable.upsert(db.writableDatabase, internalId, map)
                     }
                     try {
-                        context.sendBroadcast(android.content.Intent("com.jdroidx.jfindme.ACTION_PROFILE_SYNCED").putExtra("agent_id", finalId))
+                        context.sendBroadcast(
+                            android.content.Intent("com.jdroidx.jfindme.ACTION_PROFILE_SYNCED")
+                                .setPackage(context.packageName)
+                                .putExtra("agent_id", finalId)
+                        )
                     } catch (e: Exception) { }
                     SystemLogger.d(TAG, "Reconciled Profile metadata for: $finalId")
                 }

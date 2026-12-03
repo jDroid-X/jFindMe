@@ -5,6 +5,14 @@ package com.jdroidx.jfindme.engine.data.avatar
  * QA ARCHITECTURE MANDATE: Injects the 50 Popular Avatar models from the Diverse Collection.
  * Provides the templates used to spawn copies across the spatial map grid and 3D studio.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "AvatarRegistry"
+ * [Dependencies]       : Android Core, Kotlin Stdlib
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object AvatarRegistry {
     
     // Master Registry containing all 50 Popular Avatars from Diverse Collection

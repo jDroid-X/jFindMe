@@ -7,6 +7,12 @@ import com.jdroidx.jfindme.ui.base.BaseActivityJava;
 import com.jdroidx.jfindme.utils.SystemLogger;
 
 /**
+ * ============================================================================
+ * [Variables]          : None (Stateless Redirect)
+ * [Constants]          : TAG = "LiveMapDashboard[REDIR]"
+ * [Dependencies]       : BaseActivityJava, MapActivity
+ * [Integration Points] : AndroidManifest, MapActivity
+ * ============================================================================
  * ============================================================
  * DEPRECATED: LiveMapDashboardActivity — Thin Redirect Shell
  * ============================================================

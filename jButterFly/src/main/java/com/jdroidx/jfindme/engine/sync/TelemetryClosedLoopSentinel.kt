@@ -121,6 +121,7 @@ object TelemetryClosedLoopSentinel {
 
                 // 2. Broadcast to UI (MapActivity status dot turns solid emerald green)
                 val ackIntent = Intent(ACTION_CLOSED_LOOP_ACK).apply {
+                    setPackage(appContext.packageName)
                     putExtra("agent_id", agentId)
                     putExtra("rtt_ms", rttMs)
                     putExtra("ack_timestamp", lastAckTimestamp)
@@ -144,6 +145,7 @@ object TelemetryClosedLoopSentinel {
 
                 // Broadcast failure status
                 val failIntent = Intent(ACTION_CLOSED_LOOP_ACK).apply {
+                    setPackage(appContext.packageName)
                     putExtra("agent_id", agentId)
                     putExtra("error", errorMsg)
                     putExtra("status", "ACK_FAILED")

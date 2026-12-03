@@ -17,6 +17,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
  * - IN_VEHICLE (Driving on roads) -> Spins up High-Accuracy road tracking (10-15s).
  * - WALKING / BICYCLE -> Moderate tracking duty cycle (20-30s).
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "ActivityRecognitionSentinel"
+ * [Dependencies]       : SuppressLint, PendingIntent, BroadcastReceiver
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object ActivityRecognitionSentinel {
 
     private const val TAG = "ActivityRecognitionSentinel"

@@ -56,7 +56,7 @@ Every incoming task is categorized into one of three execution lanes to balance 
 - **Scope**: Hotfixes, typo corrections, null checks, localized layout tweaks ($\le 2$ files).
 - **Protocol**:
   1. Check warm context or `git status -s` (Fast-Exit Guard).
-  2. Pre-change declaration: `[Variables] | [Constants] | [Dependencies] | [Integration Points]`.
+  2. Unified 7-Point Pre-Change Declaration (`BASE_AGENT_KERNEL.md` / `EMR-29`): `[Variables] | [Constants] | [Dependencies] | [Integration Points] | [OOPS based MVC Structure] | [Hardcode to Valuebase] | [Optimized Performance]`.
   3. Apply non-destructive fix (`@Deprecated` or merge).
   4. Sync twin module file immediately (`app` ⟷ `jButterFly`).
   5. Verify cross-references with zero unresolved symbols.
@@ -125,8 +125,8 @@ Every incoming task is categorized into one of three execution lanes to balance 
 - **Temporal Query Guarantee**: Ensure all database reads plan for descending ordering (`ORDER BY timestamp DESC`).
 
 ### Stage 4: Implementation (Modular OOPS Build)
-- **Pre-Change Declaration Mandatory**:
-  $$\text{[Variables]} \quad\vert\quad \text{[Constants]} \quad\vert\quad \text{[Dependencies]} \quad\vert\quad \text{[Integration Points]}$$
+- **Unified 7-Point Pre-Change Declaration Mandatory** (`BASE_AGENT_KERNEL.md` / `EMR-29`):
+  $$\text{[Variables]} \;\vert\; \text{[Constants]} \;\vert\; \text{[Dependencies]} \;\vert\; \text{[Integration Points]} \;\vert\; \text{[OOPS based MVC Structure]} \;\vert\; \text{[Hardcode to Valuebase]} \;\vert\; \text{[Optimized Performance]}$$
 - **Ponytail 96% Rule**: If a class or file reaches $\ge 1,920$ lines, decompose via Strangler Fig pattern or call-by-reference modular controllers.
 - **Dual-Module Synchronization**: Every line written to `app/src/main/...` must be mirrored in `jButterFly/src/main/...`.
 - **Non-Destructive Code Evolution**: Never delete earlier working code; deprecate gracefully (`@Deprecated`) or merge.

@@ -9,6 +9,14 @@ import com.jdroidx.jfindme.ui.base.EnterpriseCardTable
 import com.jdroidx.jfindme.ui.base.HeaderTable
 import com.jdroidx.jfindme.ui.base.IconTable
 
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "UiConfigViewModel"
+ * [Dependencies]       : Application, AndroidViewModel, LiveData
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 class UiConfigViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences("system_registry", 0)
@@ -42,15 +50,15 @@ class UiConfigViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun loadSettings() {
-        _themeId.value = prefs.getInt("theme_id", 0)
+        _themeId.value = com.jdroidx.jfindme.ui.base.ThemeManager.resolveThemeId(getApplication())
         _customRadius.value = prefs.getFloat("custom_geometry_radius", 30f)
         _customPadding.value = prefs.getInt("custom_ui_padding", 40)
         _iconScale.value = prefs.getInt("custom_icon_bounds", 140)
     }
 
     fun updateTheme(index: Int) {
-        prefs.edit().putInt("theme_id", index).apply()
-        _themeId.value = index
+        com.jdroidx.jfindme.ui.base.ThemeManager.selectGlobalAestheticTheme(getApplication(), index)
+        _themeId.value = com.jdroidx.jfindme.ui.base.ThemeManager.resolveThemeId(getApplication())
         updateConfigHash()
     }
 
@@ -82,7 +90,20 @@ class UiConfigViewModel(application: Application) : AndroidViewModel(application
     }
     
     fun factoryReset() {
-        prefs.edit().clear().apply()
+        // Only reset UI Architect & Theme keys — never clear() global agent_id, PIN, or circle settings.
+        prefs.edit()
+            .remove("pref_system_default_theme")
+            .remove("pref_aesthetic_os_shade_sync")
+            .remove("theme_id")
+            .remove("stage_override")
+            .remove("borders_enabled")
+            .remove("radius_override_enabled")
+            .remove("radius_mode")
+            .remove("custom_geometry_radius")
+            .remove("custom_ui_padding")
+            .remove("custom_icon_bounds")
+            .apply()
+        loadSettings()
         updateConfigHash()
     }
 }

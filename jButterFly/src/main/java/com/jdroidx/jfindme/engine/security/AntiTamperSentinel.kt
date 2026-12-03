@@ -10,6 +10,14 @@ import java.io.File
 /**
  * 🛡️ AntiTamperSentinel: Realtime Threat, Mock Location & Root Detection Engine
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "AntiTamperSentinel"
+ * [Dependencies]       : Context, Location, Build
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object AntiTamperSentinel {
     private const val TAG = "AntiTamperSentinel"
 

@@ -12,6 +12,14 @@ import java.util.UUID
  * ForensicAlertDispatcher: Real-time security and anti-tamper alert dispatcher.
  * Dispatches critical device anomalies (GPS disable, Mock GPS, Shutdown, Low Battery) to Guardians via Firebase and local DB.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "ForensicAlertDispatcher"
+ * [Dependencies]       : Context, FirebaseAuth, DatabaseHelper
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object ForensicAlertDispatcher {
 
     private const val TAG = "ForensicAlertDispatcher"
@@ -82,8 +90,21 @@ object ForensicAlertDispatcher {
                 SystemLogger.w(TAG, "Local DB alert insertion skipped: ${dbEx.message}")
             }
 
-            // 3. Local Vibration & Notification if high severity
-            if (severity == "CRITICAL" || severity == "HIGH") {
+            // 3. Local Vibration & Notification if high severity and permitted by policy
+            val policy = NotificationPolicyController.getInstance(context)
+            val isAllowed = when (alertType) {
+                "GPS_SERVICES_DISABLED" -> policy.isGpsOffAlertAllowed()
+                "PERMISSION_REVOKED" -> policy.isPermsRevokedAlertAllowed()
+                "NETWORK_DISCONNECT" -> policy.isNetworkDropAlertAllowed()
+                "DEVICE_POWER_OFF" -> policy.isDevicePowerAlertAllowed()
+                "ROOT_DETECTED", "MOCK_GPS_DETECTED" -> policy.isRootAlertAllowed()
+                "SIM_SWAP_DETECTED", "AIRPLANE_MODE_TAMPER" -> policy.isSimAirplaneTamperAllowed()
+                "GHOST_MODE_EXPIRED" -> policy.isGhostModeAlertAllowed()
+                "SYNC_QUOTA_EXCEEDED" -> policy.isSyncQuotaAlertAllowed()
+                else -> !policy.isAllNotificationsOff()
+            }
+
+            if (isAllowed && (severity == "CRITICAL" || severity == "HIGH")) {
                 AlertManager.vibrate(context, 400)
             }
 

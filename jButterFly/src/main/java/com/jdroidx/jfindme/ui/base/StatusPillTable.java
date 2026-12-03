@@ -15,6 +15,14 @@ import java.util.Map;
  * Manages all status badges, health indicators, and level markers.
  * Follows the 10-property "Enterprise Matrix" and 5-stage Universal Design rules.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "StatusPillTable"
+ * [Dependencies]       : Context, Color, Typeface
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class StatusPillTable {
 
     public static class PillRecord {
@@ -67,7 +75,9 @@ public class StatusPillTable {
         UiArchitect.DesignStage stage = UiArchitect.getStage(activity);
         TextView pill = new TextView(activity);
         pill.setText(record.label.toUpperCase());
-        pill.setTextColor(Color.WHITE);
+        int pillBaseColor = record.usesDynamicTheme ? record.tintColor : record.fallbackColor;
+        int pillFillColor = Color.argb(200, Color.red(pillBaseColor), Color.green(pillBaseColor), Color.blue(pillBaseColor));
+        pill.setTextColor(ThemeManager.getContrastTextColor(pillBaseColor));
         
         float textSize = UiArchitect.getResponsiveTextSize(activity, "TEXT_MINI");
         int padH = 20, padV = 10;
@@ -89,9 +99,7 @@ public class StatusPillTable {
 
         GradientDrawable gd = new GradientDrawable();
         gd.setCornerRadius(100f); // Perfect Capsule
-        
-        int color = record.usesDynamicTheme ? record.tintColor : record.fallbackColor;
-        gd.setColor(Color.argb(200, Color.red(color), Color.green(color), Color.blue(color)));
+        gd.setColor(pillFillColor);
         pill.setBackground(gd);
         
         // 🚀 QA Fix: Global Shadow Consistency (Neutral Forensic Grey)

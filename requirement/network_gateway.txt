@@ -32,3 +32,13 @@
   5. Multi-Surface Roster Notification:
      - *Issue:* Unlinking, parking, and restoring nodes did not notify active background listeners on other screens.
      - *Fix:* Dispatched `ACTION_ROSTER_REFRESH` local broadcast on member delete, park, unpark, restore, and handshake approval.
+
+
+---
+
+## Global UI Architect, Theme OS Sync, Avatar Invariance & Safe Dialog Addendum
+> **SSOT Specification:** `requirement/ui_config_architect.txt` (`BR1..BR2`) | **Master Coordinate Plan:** `requirement/APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt` (`[BR]₁₂`)
+
+- **Theme OS Polarity & Contrast (`BR1`)**: Peer cards, PIN/QR boxes, and status badges respect `ThemeManager.resolveThemeId(ctx)` (`pref_system_default_theme` -> `pref_aesthetic_os_shade_sync` -> `theme_id`) with dynamic `ThemeManager.getContrastTextColor` across all text and tiles.
+- **Stage-Invariant Peer Avatars vs Stage-Scaled Icons (`BR2.1..2.2`)**: Roster avatars remain constant `44dp` (`dpToPx`) across all stages; gateway card/header icons scale via `IconTable` / `UiScalingMatrixTable`.
+- **Safe Dialog Lifecycle Guard (`BR2.3`)**: Migrate all `14` raw `AlertDialog.Builder` popups in `NetworkGatewayActivity` through `BaseActivityJava.showSafeDialog()` / `applyDialogTheme()`.

@@ -17,6 +17,14 @@ import java.util.Map;
  * Standardizes primary CTAs, destructive actions, and workflow triggers.
  * Follows the 10-property "Enterprise Matrix" and 5-stage Universal Design rules.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "ActionButtonTable"
+ * [Dependencies]       : Color, Typeface, GradientDrawable
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class ActionButtonTable {
 
     public static class ActionRecord {
@@ -101,10 +109,16 @@ public class ActionButtonTable {
         btn.setOnClickListener(listener);
         btn.setContentDescription(record.talkBackDescription);
         
+        int btnTextColor = record.usesDynamicTheme
+            ? activity.getGradientOverlayText()
+            : (record.id.equals("BTN_LOGOUT")
+                ? ThemeManager.getContrastTextColor(activity.getCardColor())
+                : ThemeManager.getContrastTextColor(record.fallbackColor));
+
         // 🚀 Icons Integration: Left Compound Drawable
         if (record.iconRes != 0) {
             android.graphics.drawable.Drawable icon = activity.getResources().getDrawable(record.iconRes, null);
-            icon.setTint(record.id.equals("BTN_LOGOUT") ? activity.getGradientStart() : activity.getGradientOverlayText());
+            icon.setTint(btnTextColor);
             btn.setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null);
             btn.setCompoundDrawablePadding(20);
             btn.setPadding(30, 0, 10, 0); 
@@ -116,14 +130,15 @@ public class ActionButtonTable {
         float elevation = UiScalingMatrixTable.scaleElevation(stage, record.elevation);
 
         if (record.id.equals("BTN_LOGOUT")) {
-            btn.setTextColor(activity.getGradientStart());
+            int logoutCardColor = activity.getCardColor();
+            btn.setTextColor(ThemeManager.getContrastTextColor(logoutCardColor));
             GradientDrawable gd = new GradientDrawable();
-            gd.setColor(Color.WHITE);
+            gd.setColor(logoutCardColor);
             gd.setStroke(4, activity.getGradientStart());
             gd.setCornerRadius(UiArchitect.getResolvedRadius(activity, 20f));
             btn.setBackground(gd);
         } else {
-            btn.setTextColor(activity.getGradientOverlayText());
+            btn.setTextColor(btnTextColor);
             GradientDrawable gd;
             if (record.usesDynamicTheme) {
                 gd = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, 

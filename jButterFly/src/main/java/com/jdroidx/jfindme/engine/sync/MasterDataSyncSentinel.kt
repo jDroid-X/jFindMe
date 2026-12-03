@@ -52,6 +52,10 @@ object MasterDataSyncSentinel {
 
     // Active Child Listeners
     private val activeListeners = ConcurrentHashMap<String, ChildEventListener>()
+    // 🛡️ Loop & Storm Breaker: Throttles redundant identical master data mutations (<30s cooldown)
+    private val recentDispatches = ConcurrentHashMap<String, Long>()
+    // 🛡️ Broadcast Storm Breaker: Throttles ACTION_MASTER_DATA_UPDATED broadcasts to max 1 per 2 seconds per category
+    private val lastBroadcastMap = ConcurrentHashMap<String, Long>()
 
     /**
      * Checks if physical internet connectivity is active.
@@ -69,19 +73,33 @@ object MasterDataSyncSentinel {
 
     /**
      * 🚀 Master Dispatch: Intercepts local mutation and broadcasts to Cloud + All Connected Devices.
+     * [Variables] appContext, localAgentId, nowEpoch, forensicTs, dispatchKey, lastDispatch, db, metaRef, metadataPacket, entityRef, pairedIds, mutablePayload, peerPacket, sentCount, jobs
+     * [Constants] TAG, CATEGORY_PROFILE, CATEGORY_SAFE_ZONE, CATEGORY_SETTINGS, CATEGORY_ROSTER, TYPE_UPSERT, TYPE_DELETE
+     * [Dependencies] DatabaseHelper, SyncQueueTable, FirebaseComm, DeviceIdentityHelper, SystemLogger, CoroutineScope, Dispatchers.IO
+     * [Integration Points] OfflineSyncManager, ProfileActivity, SettingsActivity, SafeZoneEngine
      */
     @JvmStatic
+    @JvmOverloads
     fun notifyMasterDataChanged(
         context: Context,
         category: String,
         changeType: String,
         entityId: String,
-        payload: Map<String, Any?> = emptyMap()
+        payload: Map<String, Any?> = emptyMap(),
+        forceDispatch: Boolean = false
     ) {
         val appContext = context.applicationContext
         val localAgentId = DeviceIdentityHelper.getOrGenerateAgentId(appContext)
         val nowEpoch = System.currentTimeMillis()
         val forensicTs = FirebaseComm.getForensicTimestamp(nowEpoch)
+
+        // 🛡️ DEDUPLICATION & ECHO STORM BREAKER: Cooldown 30s per unique mutation signature (bypassed if forceDispatch=true)
+        val dispatchKey = "$category:$changeType:$entityId"
+        val lastDispatch = recentDispatches[dispatchKey] ?: 0L
+        if (!forceDispatch && nowEpoch - lastDispatch < 30000L) {
+            return
+        }
+        recentDispatches[dispatchKey] = nowEpoch
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -107,6 +125,7 @@ object MasterDataSyncSentinel {
                 val metadataPacket = mapOf(
                     "last_updated_ts" to nowEpoch,
                     "last_updated_forensic" to forensicTs,
+                    "last_updated_server_epoch" to com.google.firebase.database.ServerValue.TIMESTAMP,
                     "category" to category,
                     "change_type" to changeType,
                     "entity_id" to entityId,
@@ -124,6 +143,12 @@ object MasterDataSyncSentinel {
                 }
 
                 SystemLogger.i(TAG, "Local master data pushed to Cloud: $category [$changeType] -> $entityId")
+
+                // 🛡️ ANTI-STORM GUARD: Never fan-out ROSTER DELETE mutations to peer inboxes!
+                // Circle tombstones and membership already propagate roster deletions to all devices without flooding inboxes.
+                if (category == CATEGORY_ROSTER && changeType == TYPE_DELETE) {
+                    return@launch
+                }
 
                 // 3. Simultaneous Peer Fan-out: Send to all connected/paired devices in parallel
                 val pairedIds = db.getAllPairedDeviceIds()
@@ -201,64 +226,71 @@ object MasterDataSyncSentinel {
             .child("inbox")
             .child("master_sync")
 
-        // 🚀 BACKLOG THROTTLE: If backlog exceeds 15 items, purge stale entries to prevent GC thrashing
+        // 🚀 BACKLOG THROTTLE: If backlog exceeds 5 items, purge stale entries to prevent GC thrashing
         inboxRef.get().addOnSuccessListener { snapshot ->
-            if (snapshot.childrenCount > 15) {
+            if (snapshot.childrenCount > 5) {
                 SystemLogger.i(TAG, "Pruning ${snapshot.childrenCount} backlog inbox items for $localAgentId")
                 inboxRef.removeValue()
             }
         }
 
-        // Limit listener strictly to latest 10 messages
-        val inboxQuery = inboxRef.limitToLast(10)
+        // Limit listener strictly to latest 5 messages
+        val inboxQuery = inboxRef.limitToLast(5)
 
         val listener = object : ChildEventListener {
             override fun onChildAdded(snapshot: DataSnapshot, previousChildName: String?) {
-                try {
-                    val senderId = snapshot.child("sender_agent_id").getValue(String::class.java) ?: ""
-                    val category = snapshot.child("category").getValue(String::class.java) ?: ""
-                    val changeType = snapshot.child("change_type").getValue(String::class.java) ?: ""
-                    val entityId = snapshot.child("entity_id").getValue(String::class.java) ?: ""
+                // ⚡ Immediately offload inbox processing to IO dispatcher to shield UI thread
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val senderId = snapshot.child("sender_agent_id").getValue(String::class.java) ?: ""
+                        val category = snapshot.child("category").getValue(String::class.java) ?: ""
+                        val changeType = snapshot.child("change_type").getValue(String::class.java) ?: ""
+                        val entityId = snapshot.child("entity_id").getValue(String::class.java) ?: ""
 
-                    SystemLogger.i(TAG, "Incoming master data change from peer $senderId: $category [$changeType] -> $entityId")
+                        // Acknowledge and clean up inbox node immediately
+                        snapshot.ref.removeValue()
 
-                    // Reconcile peer updates in local database cache
-                    CoroutineScope(Dispatchers.IO).launch {
-                        try {
-                            val db = DatabaseHelper.getInstance(appContext)
-                            if (category == CATEGORY_PROFILE && senderId.isNotEmpty()) {
-                                val cleanSender = DeviceIdentityHelper.toCanonicalAgentId(senderId)
-                                if (db.isDeviceDeleted(cleanSender) || db.isDeviceDeleted(senderId)) return@launch
-                                val payloadSnap = snapshot.child("payload")
+                        if (senderId.isBlank() || entityId.isBlank()) return@launch
+                        // Drop redundant roster delete messages from inbox
+                        if (category == CATEGORY_ROSTER && changeType == TYPE_DELETE) return@launch
 
-                                // 1. Direct Payload Extraction (Immediate Zero-Latency Decode)
-                                val directAvData = payloadSnap.child("avatar_data").value?.toString()
-                                val directAvId = payloadSnap.child("avatar_id").value?.toString() ?: "AV_${cleanSender}_01"
-                                val directName = payloadSnap.child("name").value?.toString()
-                                if (!directAvData.isNullOrEmpty()) {
+                        SystemLogger.i(TAG, "Incoming master data change from peer $senderId: $category [$changeType] -> $entityId")
+
+                        // Reconcile peer updates in local database cache
+                        val db = DatabaseHelper.getInstance(appContext)
+                        if (category == CATEGORY_PROFILE && senderId.isNotEmpty()) {
+                            val cleanSender = DeviceIdentityHelper.toCanonicalAgentId(senderId)
+                            if (db.isDeviceDeleted(cleanSender) || db.isDeviceDeleted(senderId)) return@launch
+                            val payloadSnap = snapshot.child("payload")
+
+                            // 1. Direct Payload Extraction (Immediate Zero-Latency Decode)
+                            val directAvData = payloadSnap.child("avatar_data").value?.toString()
+                            val directAvId = payloadSnap.child("avatar_id").value?.toString() ?: "AV_${cleanSender}_01"
+                            val directName = payloadSnap.child("name").value?.toString()
+                            if (!directAvData.isNullOrEmpty()) {
+                                try {
+                                    val cleanB64 = if (directAvData.contains(",")) directAvData.substringAfter(",") else directAvData
+                                    val bytes = android.util.Base64.decode(cleanB64, android.util.Base64.DEFAULT)
+                                    val dir = java.io.File(appContext.filesDir, "avatars")
+                                    if (!dir.exists()) dir.mkdirs()
+                                    for (fname in listOf(senderId, cleanSender, cleanSender.removePrefix("HW_"), "HW_$cleanSender").distinct()) {
+                                        java.io.File(dir, "${fname}_custom.png").writeBytes(bytes)
+                                    }
+                                    db.saveRosterNode(cleanSender, directName ?: "Member", "MEMBER", "ACTIVE", false, true, qrCode = directAvId, avatarId = directAvId, notifyPeers = false)
+                                    db.updateDeviceIdentityAndAvatar(cleanSender, directName, directAvId, notifyCloud = false)
+                                    db.commitAnalyticalDossier(cleanSender, mapOf("avatar_id" to directAvId, "equipped_avatar_id" to "-1"))
+                                    com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(cleanSender)
+                                    com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(senderId)
+                                } catch (_: Exception) {}
+                            }
+
+                            // 2. Fallback Deep Refresh from Cloud Profile Node (Offloaded to IO thread)
+                            FirebaseComm.devicesRef.child(senderId).child("profile").get().addOnSuccessListener { profSnap ->
+                                if (!profSnap.exists()) return@addOnSuccessListener
+                                CoroutineScope(Dispatchers.IO).launch {
                                     try {
-                                        val cleanB64 = if (directAvData.contains(",")) directAvData.substringAfter(",") else directAvData
-                                        val bytes = android.util.Base64.decode(cleanB64, android.util.Base64.DEFAULT)
-                                        val dir = java.io.File(appContext.filesDir, "avatars")
-                                        if (!dir.exists()) dir.mkdirs()
-                                        for (fname in listOf(senderId, cleanSender, cleanSender.removePrefix("HW_"), "HW_$cleanSender").distinct()) {
-                                            java.io.File(dir, "${fname}_custom.png").writeBytes(bytes)
-                                        }
-                                        db.saveRosterNode(cleanSender, directName ?: "Member", "MEMBER", "ACTIVE", false, true, qrCode = directAvId, avatarId = directAvId, notifyPeers = false)
-                                        db.updateDeviceIdentityAndAvatar(cleanSender, directName, directAvId)
-                                        db.commitAnalyticalDossier(cleanSender, mapOf("avatar_id" to directAvId, "equipped_avatar_id" to "-1"))
-                                        com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(cleanSender)
-                                        com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(senderId)
-                                        com.jdroidx.jfindme.utils.AvatarLoader.clearCache()
-                                    } catch (_: Exception) {}
-                                }
-
-                                // 2. Fallback Deep Refresh from Cloud Profile Node
-                                FirebaseComm.devicesRef.child(senderId).child("profile").get().addOnSuccessListener { profSnap ->
-                                    if (profSnap.exists()) {
                                         val name = profSnap.child("name").getValue(String::class.java)
                                             ?: profSnap.child("fullName").getValue(String::class.java) ?: "Member"
-                                        val phone = profSnap.child("phone").getValue(String::class.java) ?: ""
                                         val equippedId = profSnap.child("equipped_avatar_id").getValue(Int::class.java)
                                             ?: FirebaseComm.safeInt(profSnap.child("equipped_avatar_id"))
                                         val nestedAv = profSnap.child(cleanSender).child("avatar_id").value?.toString()
@@ -288,34 +320,35 @@ object MasterDataSyncSentinel {
                                         }
 
                                         db.saveRosterNode(cleanSender, name, "MEMBER", "ACTIVE", false, true, qrCode = resolvedAv, avatarId = resolvedAv, notifyPeers = false)
-                                        db.updateDeviceIdentityAndAvatar(cleanSender, name, resolvedAv)
+                                        db.updateDeviceIdentityAndAvatar(cleanSender, name, resolvedAv, notifyCloud = false)
                                         db.commitAnalyticalDossier(cleanSender, mapOf("avatar_id" to resolvedAv, "equipped_avatar_id" to (equippedId ?: 1).toString()))
                                         com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(cleanSender)
                                         com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(senderId)
-                                        com.jdroidx.jfindme.utils.AvatarLoader.clearCache()
+                                    } catch (e: Exception) {
+                                        SystemLogger.w(TAG, "Profile deep refresh IO note for $senderId: ${e.message}")
                                     }
                                 }
                             }
-                        } catch (e: Exception) {
-                            SystemLogger.w(TAG, "Peer data reconciliation note: ${e.message}")
                         }
+
+                        // Broadcast event to UI components with 2s debounce per category
+                        val nowEpoch = System.currentTimeMillis()
+                        val bcastKey = "$category:$changeType"
+                        val lastBcast = lastBroadcastMap[bcastKey] ?: 0L
+                        if (nowEpoch - lastBcast >= 2000L) {
+                            lastBroadcastMap[bcastKey] = nowEpoch
+                            val intent = Intent(ACTION_MASTER_DATA_UPDATED).apply {
+                                putExtra(EXTRA_CATEGORY, category)
+                                putExtra(EXTRA_CHANGE_TYPE, changeType)
+                                putExtra(EXTRA_ENTITY_ID, entityId)
+                                putExtra(EXTRA_SENDER_ID, senderId)
+                                setPackage(appContext.packageName)
+                            }
+                            appContext.sendBroadcast(intent)
+                        }
+                    } catch (e: Exception) {
+                        SystemLogger.e(TAG, "Failed to process incoming peer master sync", e)
                     }
-
-                    // Broadcast event to UI components
-                    val intent = Intent(ACTION_MASTER_DATA_UPDATED).apply {
-                        putExtra(EXTRA_CATEGORY, category)
-                        putExtra(EXTRA_CHANGE_TYPE, changeType)
-                        putExtra(EXTRA_ENTITY_ID, entityId)
-                        putExtra(EXTRA_SENDER_ID, senderId)
-                        setPackage(appContext.packageName)
-                    }
-                    appContext.sendBroadcast(intent)
-
-                    // Acknowledge and clean up inbox node
-                    snapshot.ref.removeValue()
-
-                } catch (e: Exception) {
-                    SystemLogger.e(TAG, "Failed to process incoming peer master sync", e)
                 }
             }
 
@@ -468,9 +501,26 @@ object MasterDataSyncSentinel {
                         } catch (e: Exception) {
                             SystemLogger.w(TAG, "Safe zone payload lookup note: ${e.message}")
                         }
+                    } else if (category == CATEGORY_SETTINGS || category == "POLICY") {
+                        try {
+                            val policyCursor = sqliteDb.query(
+                                com.jdroidx.jfindme.data.local.tables.DevicePolicyTable.TABLE_NAME,
+                                null, null, null, null, null, null, "1"
+                            )
+                            policyCursor.use { c ->
+                                if (c.moveToFirst()) {
+                                    for (colName in c.columnNames) {
+                                        payload[colName] = c.getString(c.getColumnIndexOrThrow(colName)) ?: ""
+                                    }
+                                }
+                            }
+                        } catch (e: Exception) {
+                            SystemLogger.w(TAG, "Policy payload lookup note: ${e.message}")
+                        }
                     }
 
-                    notifyMasterDataChanged(appContext, category, TYPE_UPSERT, entityId, payload)
+                    // 🛡️ Force dispatch to bypass 30s deduplication cooldown when draining offline queue
+                    notifyMasterDataChanged(appContext, category, TYPE_UPSERT, entityId, payload, forceDispatch = true)
                     SyncQueueTable.markSuccess(db.writableDatabase, syncId)
                 }
             } catch (e: Exception) {

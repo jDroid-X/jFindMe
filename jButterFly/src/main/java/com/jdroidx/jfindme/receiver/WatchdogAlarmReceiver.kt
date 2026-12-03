@@ -59,11 +59,7 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
                 action = TrackingService.ACTION_START_TRACKING
             }
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    ContextCompat.startForegroundService(context, serviceIntent)
-                } else {
-                    context.startService(serviceIntent)
-                }
+                com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.startForegroundServiceCompat(context, serviceIntent)
                 SystemLogger.i(TAG, "TrackingService successfully revived by Watchdog.")
             } catch (e: Exception) {
                 SystemLogger.e(TAG, "Watchdog failed to revive service: ${e.message}")

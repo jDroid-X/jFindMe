@@ -50,7 +50,7 @@
           ".read": "auth != null",
           ".write": "auth != null",
           "avatar_data": {
-            ".validate": "!newData.exists() || (newData.isString() && newData.val().length < 500)"
+            ".validate": "!newData.exists() || (newData.isString() && newData.val().length < 50000)"
           }
         },
         "telemetry": {

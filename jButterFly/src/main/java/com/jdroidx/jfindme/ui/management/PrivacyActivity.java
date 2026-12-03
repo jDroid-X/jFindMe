@@ -7,8 +7,11 @@ import android.graphics.Color;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.ImageView;
 import com.jdroidx.jfindme.engine.security.SecurityEngine;
 import com.jdroidx.jfindme.ui.base.BaseActivityJava;
 import com.jdroidx.jfindme.utils.SystemLogger;
@@ -20,6 +23,32 @@ import com.jdroidx.jfindme.utils.SystemLogger;
 public class PrivacyActivity extends BaseActivityJava {
 
     private final String TAG = "PrivacyActivity";
+    private android.widget.Switch hardwareLocationSwitch;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshHardwareLocationSwitch();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @androidx.annotation.NonNull String[] permissions, @androidx.annotation.NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        refreshHardwareLocationSwitch();
+    }
+
+    private void refreshHardwareLocationSwitch() {
+        if (hardwareLocationSwitch != null) {
+            boolean isServiceActive = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(
+                this,
+                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_COARSE_LOCATION
+            ) || com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(
+                this,
+                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_FINE_LOCATION
+            );
+            hardwareLocationSwitch.setChecked(isServiceActive);
+        }
+    }
 
     @Override
     protected View createLayout() {
@@ -32,11 +61,28 @@ public class PrivacyActivity extends BaseActivityJava {
         header.setOrientation(LinearLayout.VERTICAL);
         applyGlobalHeaderGeometry(header); 
 
+        // [Variables] topRow, backBtn, title, bPad | [Constants] None | [Dependencies] LinearLayout, ImageView, TextView | [Integration Points] Privacy Header Navigation SSOT
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageView backBtn = new ImageView(this);
+        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
+        backBtn.setColorFilter(getGradientOverlayText());
+        int bPad = scale(10);
+        backBtn.setPadding(0, bPad, bPad * 2, bPad);
+        backBtn.setContentDescription("Back");
+        backBtn.setClickable(true);
+        backBtn.setFocusable(true);
+        backBtn.setOnClickListener(v -> finish());
+        topRow.addView(backBtn);
+
         TextView title = new TextView(this);
         title.setText("IDENTITY SECURITY PROTOCOL");
         title.setTextColor(getGradientOverlayText());
         UiArchitect.applyText(this, title, "TEXT_HEADER");
-        header.addView(title);
+        topRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        header.addView(topRow);
 
         TextView subtitle = new TextView(this);
         subtitle.setText("Privacy Engines & System Telemetry");
@@ -70,6 +116,7 @@ public class PrivacyActivity extends BaseActivityJava {
             android.content.Intent i = new android.content.Intent(this, com.jdroidx.jfindme.ui.settings.SettingsActivity.class);
             i.putExtra("ACTIVE_TAB", "UNIVERSAL");
             i.putExtra("SCROLL_TO_PERMISSIONS", true);
+            i.putExtra("CATEGORY_ID", com.jdroidx.jfindme.ui.settings.SettingsHierarchyRegistry.CATEGORY_PERMISSIONS);
             startActivity(i);
         });
         LinearLayout.LayoutParams permBtnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -274,12 +321,12 @@ public class PrivacyActivity extends BaseActivityJava {
         row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
         android.widget.Switch toggle = new android.widget.Switch(this);
-        boolean g = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isOsGateGranted(
-            this,
-            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_FINE_LOCATION
-        );
+        this.hardwareLocationSwitch = toggle;
         // 🚀 QA Fix: Master Override. Checking both OS Permission AND the internal Service Halt flag.
         boolean isServiceActive = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(
+            this,
+            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_COARSE_LOCATION
+        ) || com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(
             this,
             com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_FINE_LOCATION
         );
@@ -291,24 +338,12 @@ public class PrivacyActivity extends BaseActivityJava {
         row.setClickable(true);
         row.setOnClickListener(v -> {
             boolean wasActive = toggle.isChecked();
-            if (!wasActive && !g) {
-                 // Trigger OS Permission Request via SSOT ProfilePermissionsManager
-                 com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestGate(
-                     this,
-                     com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_FINE_LOCATION,
-                     100
-                 );
-            } else {
-                 boolean nextState = !wasActive;
-                 toggle.setChecked(nextState);
-                 // 🔒 Enterprise Logic: If user manually switches OFF, we halt the service logic globally via SSOT
-                 com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.setSoftGateDisabled(
-                     this,
-                     com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_FINE_LOCATION,
-                     !nextState
-                 );
-                 com.jdroidx.jfindme.utils.SystemLogger.w("PrivacyShield", "Background Protection Strategy Mutated: Service Halt = " + !nextState);
-            }
+            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.handleGateToggleWithConfirmation(
+                this,
+                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_COARSE_LOCATION,
+                !wasActive,
+                this::refreshHardwareLocationSwitch
+            );
             v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
         });
         applyAccessibility(row, "Toggle " + l);

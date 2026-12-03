@@ -11,6 +11,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
  * SecurityReceiver: Monitors system-level security events.
  * Rule 5: Heartbeat and Reboot detection.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "SecurityReceiver"
+ * [Dependencies]       : BroadcastReceiver, Context, Intent
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 class SecurityReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -114,11 +122,7 @@ class SecurityReceiver : BroadcastReceiver() {
     private fun startTrackingService(context: Context) {
         try {
             val serviceIntent = Intent(context, TrackingService::class.java)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                context.startForegroundService(serviceIntent)
-            } else {
-                context.startService(serviceIntent)
-            }
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.startForegroundServiceCompat(context, serviceIntent)
         } catch (e: Exception) {
             SystemLogger.e(TAG, "FAILED_TO_START_TRACKING_SERVICE_ON_BOOT", e)
         }

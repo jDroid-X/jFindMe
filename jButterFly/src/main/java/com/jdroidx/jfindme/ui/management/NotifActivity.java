@@ -30,11 +30,32 @@ public class NotifActivity extends BaseActivityJava {
     private NotifViewModel viewModel;
     private LinearLayout alertLogContainer;
     private LinearLayout syncContainer;
+    private TextView tvPolicySummary;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         viewModel = new ViewModelProvider(this).get(NotifViewModel.class);
         super.onCreate(onCreateSavedInstanceState(savedInstanceState));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshPolicySummary();
+    }
+
+    private void refreshPolicySummary() {
+        if (tvPolicySummary != null) {
+            tvPolicySummary.setText(
+                com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(this).getDynamicSummary()
+            );
+        }
+    }
+
+    private void openNotificationSettingsTree() {
+        android.content.Intent intent = new android.content.Intent(this, com.jdroidx.jfindme.ui.settings.SettingsActivity.class);
+        intent.putExtra("CATEGORY_ID", com.jdroidx.jfindme.ui.settings.SettingsHierarchyRegistry.CATEGORY_NOTIFICATIONS);
+        startActivity(intent);
     }
 
     private Bundle onCreateSavedInstanceState(Bundle b) { return b; }
@@ -54,19 +75,44 @@ public class NotifActivity extends BaseActivityJava {
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
         
+        // [Variables] backBtn, bPad | [Constants] None | [Dependencies] ImageView, UiArchitect | [Integration Points] Notif Header Navigation SSOT
+        ImageView backBtn = new ImageView(this);
+        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
+        backBtn.setColorFilter(getGradientOverlayText());
+        int bPad = scale(10);
+        backBtn.setPadding(0, bPad, bPad * 2, bPad);
+        backBtn.setContentDescription("Back");
+        backBtn.setClickable(true);
+        backBtn.setFocusable(true);
+        backBtn.setOnClickListener(v -> finish());
+        topRow.addView(backBtn);
+
         TextView title = new TextView(this);
         title.setText("SYSTEM ALERTS");
         title.setTextColor(getGradientOverlayText());
-        title.setTextSize(26);
+        title.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_HEADER"));
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         topRow.addView(title);
+
+        // ⚙️ NOTIFICATION POLICIES DEEP-LINK GEAR
+        ImageView settingsGearBtn = new ImageView(this);
+        settingsGearBtn.setImageResource(com.jdroidx.jfindme.R.drawable.ic_settings_gears);
+        settingsGearBtn.setColorFilter(getGradientOverlayText());
+        int gSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int gPad = Math.max(4, gSize / 6);
+        settingsGearBtn.setPadding(gPad, gPad, gPad, gPad);
+        settingsGearBtn.setContentDescription("Notification Policies");
+        settingsGearBtn.setOnClickListener(v -> openNotificationSettingsTree());
+        LinearLayout.LayoutParams gearLp = new LinearLayout.LayoutParams(gSize, gSize);
+        gearLp.setMargins(0, 0, scale(10), 0);
+        topRow.addView(settingsGearBtn, gearLp);
 
         // 🚀 HELP HUB (?) Restored
         TextView helpBtn = new TextView(this);
         helpBtn.setText("?");
         helpBtn.setTextColor(getGradientOverlayText());
-        helpBtn.setTextSize(18);
+        helpBtn.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
         helpBtn.setGravity(Gravity.CENTER);
         helpBtn.setTypeface(null, Typeface.BOLD);
         android.graphics.drawable.GradientDrawable qBg = new android.graphics.drawable.GradientDrawable();
@@ -86,7 +132,7 @@ public class NotifActivity extends BaseActivityJava {
         subtitle.setText("Alert Configuration & Hardware Triggers");
         subtitle.setTextColor(getGradientOverlayText());
         subtitle.setAlpha(0.9f);
-        subtitle.setTextSize(13);
+        subtitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         subtitle.setPadding(0, scale(5), 0, 0);
         header.addView(subtitle);
 
@@ -107,8 +153,8 @@ public class NotifActivity extends BaseActivityJava {
         syncContainer.setOrientation(LinearLayout.VERTICAL);
         contentWrapper.addView(syncContainer);
 
-        // --- 2. SYSTEM CONFIGURATION ZONE (Primary) ---
-        contentWrapper.addView(createNotifList());
+        // --- 2. NOTIFICATION POLICIES ROUTING CARD (Unified Under Settings Hub) ---
+        contentWrapper.addView(createPolicyRoutingCard());
 
         scroll.addView(contentWrapper);
         mainRoot.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
@@ -120,178 +166,52 @@ public class NotifActivity extends BaseActivityJava {
         return mainRoot;
     }
 
-    private View createNotifList() {
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
+    private View createPolicyRoutingCard() {
+        LinearLayout wrapper = new LinearLayout(this);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
         int lPad = getResponsivePaddingQuota();
-        list.setPadding(lPad * 2, lPad, lPad * 2, lPad * 2);
+        wrapper.setPadding(lPad * 2, lPad, lPad * 2, lPad * 2);
 
-        // 🚀 ENTERPRISE SSOT TIERS: Governed by NotificationPolicyController
-        // Mandatory Auth/Security Category (Default: TRUE)
-        list.addView(createNotifConfigItem(
-            "Authentication & Security Intercept", 
-            "Mandatory Core. Session handshakes, biometric intercepts, and root defense.", 
-            com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_AUTH_SECURITY, 
-            true, 
-            Color.parseColor("#4CAF50")
-        ));
-
-        // Panic SOS Alert (High Priority)
-        list.addView(createNotifConfigItem("Panic SOS Override", "Highest Priority. Bypasses DND volume constraints natively.", "alert_sos", true, Color.parseColor("#F44336")));
-
-        // Optional Categories (Default: FALSE / SILENT per User Mandate)
-        list.addView(createNotifConfigItem(
-            "Device Sharing & Mesh Sync", 
-            "Peer pairing, Co-Guardian handshakes and roster synchronization.", 
-            com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_DEVICE_SHARING, 
-            false, 
-            Color.parseColor("#00BCD4")
-        ));
-
-        list.addView(createNotifConfigItem(
-            "Geofence Perimeter Breach", 
-            "Triggers autonomously when a target exits or enters a Safe Zone.", 
-            com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_GEOFENCE, 
-            false, 
-            Color.parseColor("#9C27B0"),
-            "10-Sec Persistent Haptic Alert",
-            "pref_geofence_persistent_haptic",
-            false
-        ));
-
-        list.addView(createNotifConfigItem(
-            "Butterfly Rendezvous & Quorum", 
-            "Rendezvous points, quorum arrival signals and time extension nudges.", 
-            com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_BUTTERFLY, 
-            false, 
-            Color.parseColor("#E91E63")
-        ));
-
-        list.addView(createNotifConfigItem(
-            "Battery Critical Warning", 
-            "Warns Host prior to child device hardware shutdown (Under 15%).", 
-            com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_BATTERY, 
-            false, 
-            Color.parseColor("#FF9800")
-        ));
-
-        list.addView(createNotifConfigItem(
-            "System Updates & APK Download", 
-            "In-progress and completed silent APK update downloads.", 
-            com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_SYSTEM_UPDATES, 
-            false, 
-            Color.parseColor("#2196F3")
-        ));
-        
-        // Connectivity RESTORED
-        list.addView(createNotifConfigItem("Network Timeout / Dropped", "Absolute loss of signal for more than 10 consecutive minutes.", "alert_network", false, Color.parseColor("#9E9E9E")));
-        list.addView(createNotifConfigItem("Device Powered Off", "Notifies heavily when Target shuts down hardware physically.", "alert_power", false, Color.parseColor("#9E9E9E")));
-        
-        // Security RESTORED
-        list.addView(createNotifConfigItem("Gps Services Disabled", "Critical security failure if Location is manually turned off.", "alert_gps_off", true, Color.parseColor("#F44336")));
-        list.addView(createNotifConfigItem("App Permission Revoked", "Detects if tracking Background rights are removed in OS Settings.", "alert_perms", true, Color.parseColor("#F44336")));
-        list.addView(createNotifConfigItem("Root / Jailbreak Detected", "Severe Security Compromise alert. Blocks malicious Mock GPS systems.", "alert_root", false, Color.parseColor("#9E9E9E")));
-        
-        // 🚀 PERFORMANCE OPTIMIZATION SUITE (V50.6)
-        list.addView(createNotifConfigItem("Database Bloat Warning", "Alerts when forensic logs exceed threshold for optimal speed.", "perf_db_bloat", false, Color.parseColor("#4CAF50")));
-        list.addView(createNotifConfigItem("Network Latency Monitor", "Provides visibility into telemetry transmission delays.", "perf_net_lag", false, Color.parseColor("#4CAF50")));
-        list.addView(createNotifConfigItem("Thermal Tracking Guard", "Warns if continuous GPS causes hardware overheating.", "perf_thermal", false, Color.parseColor("#4CAF50")));
-
-        return list;
-    }
-
-    private View createNotifConfigItem(String title, String body, String prefKey, boolean defVal, int accentColor) {
-        return createNotifConfigItem(title, body, prefKey, defVal, accentColor, null, null, false);
-    }
-
-    private View createNotifConfigItem(String title, String body, String prefKey, boolean defVal, int accentColor, String subOptionTitle, String subOptionPrefKey, boolean defSubVal) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         UiArchitect.applyCard(this, card, "CARD_STANDARD");
-        
-        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        int cMargin = getResponsivePaddingQuota();
-        cardLp.setMargins(0, 0, 0, cMargin);
-        card.setLayoutParams(cardLp);
-        
-        LinearLayout innerRow = new LinearLayout(this);
-        innerRow.setOrientation(LinearLayout.HORIZONTAL);
-        innerRow.setGravity(Gravity.CENTER_VERTICAL);
-        
-        View statusRibbon = new View(this);
-        statusRibbon.setBackgroundColor(accentColor);
-        innerRow.addView(statusRibbon, new LinearLayout.LayoutParams(scale(15), ViewGroup.LayoutParams.MATCH_PARENT));
+        int pad = scale(25);
+        card.setPadding(pad, pad, pad, pad);
 
-        LinearLayout textBlock = new LinearLayout(this);
-        textBlock.setOrientation(LinearLayout.VERTICAL);
-        int tPad = getResponsivePaddingQuota() * 2;
-        textBlock.setPadding(tPad, tPad, tPad / 2, tPad);
-        textBlock.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        
-        TextView tvTitle = new TextView(this);
-        tvTitle.setText(title.toUpperCase());
-        tvTitle.setTextColor(accentColor);
-        tvTitle.setTextSize(13);
-        tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
-        textBlock.addView(tvTitle);
+        TextView title = new TextView(this);
+        title.setText("🔔 NOTIFICATION CHANNELS & ALERT POLICIES");
+        title.setTextColor(getGradientStart());
+        title.setTypeface(null, Typeface.BOLD);
+        title.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
+        card.addView(title);
 
-        TextView tvBody = new TextView(this);
-        tvBody.setText(body);
-        tvBody.setTextColor(getTextColor());
-        tvBody.setAlpha(0.85f);
-        tvBody.setTextSize(11);
-        textBlock.addView(tvBody);
-        
-        innerRow.addView(textBlock);
+        tvPolicySummary = new TextView(this);
+        tvPolicySummary.setText(
+            com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(this).getDynamicSummary()
+        );
+        tvPolicySummary.setTextColor(getSecondaryTextColor());
+        tvPolicySummary.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
+        tvPolicySummary.setPadding(0, scale(8), 0, scale(18));
+        card.addView(tvPolicySummary);
 
-        android.widget.Switch toggle = new android.widget.Switch(this);
-        android.content.SharedPreferences prefs = getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE);
-        toggle.setChecked(prefs.getBoolean(prefKey, defVal));
-        toggle.setPadding(0, 0, tPad, 0);
-        toggle.setOnCheckedChangeListener((btn, isChecked) -> prefs.edit().putBoolean(prefKey, isChecked).apply());
-        
-        innerRow.addView(toggle);
-        card.addView(innerRow);
+        TextView desc = new TextView(this);
+        desc.setText("All 18 notification channels, SOS DND override, 10-second persistent geofence haptic alert, and forensic/diagnostic alert toggles are now unified under Settings > System Notifications.");
+        desc.setTextColor(getTextColor());
+        desc.setAlpha(0.85f);
+        desc.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
+        desc.setPadding(0, 0, 0, scale(20));
+        card.addView(desc);
 
-        if (subOptionPrefKey != null) {
-            View divider = new View(this);
-            divider.setBackgroundColor(Color.parseColor("#15000000"));
-            card.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, scale(1)));
+        View openBtn = UiArchitect.createPrimaryButton(
+            this,
+            "OPEN NOTIFICATION SETTINGS",
+            com.jdroidx.jfindme.R.drawable.ic_settings_gears,
+            v -> openNotificationSettingsTree()
+        );
+        card.addView(openBtn);
 
-            LinearLayout subRow = new LinearLayout(this);
-            subRow.setOrientation(LinearLayout.HORIZONTAL);
-            subRow.setGravity(Gravity.CENTER_VERTICAL);
-            subRow.setPadding(scale(24), scale(8), scale(16), scale(12));
-
-            android.widget.CheckBox cbSub = new android.widget.CheckBox(this);
-            cbSub.setChecked(prefs.getBoolean(subOptionPrefKey, defSubVal));
-            cbSub.setOnCheckedChangeListener((btn, isChecked) -> prefs.edit().putBoolean(subOptionPrefKey, isChecked).apply());
-            subRow.addView(cbSub);
-
-            LinearLayout subTextBlock = new LinearLayout(this);
-            subTextBlock.setOrientation(LinearLayout.VERTICAL);
-            subTextBlock.setPadding(scale(8), 0, 0, 0);
-            subTextBlock.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-
-            TextView tvSubTitle = new TextView(this);
-            tvSubTitle.setText("📳 " + (subOptionTitle != null ? subOptionTitle : "10-Sec Persistent Haptic Alert"));
-            tvSubTitle.setTextColor(getTextColor());
-            tvSubTitle.setTextSize(12);
-            tvSubTitle.setTypeface(null, Typeface.BOLD);
-            subTextBlock.addView(tvSubTitle);
-
-            TextView tvSubDesc = new TextView(this);
-            tvSubDesc.setText("[Checked]: Vibrate 10 seconds continuous | [Unchecked]: 1-time short pulse");
-            tvSubDesc.setTextColor(getSecondaryTextColor());
-            tvSubDesc.setTextSize(10);
-            subTextBlock.addView(tvSubDesc);
-
-            subRow.addView(subTextBlock);
-            subRow.setOnClickListener(v -> cbSub.setChecked(!cbSub.isChecked()));
-            card.addView(subRow);
-        }
-        
-        return card;
+        wrapper.addView(card);
+        return wrapper;
     }
 
 
@@ -308,7 +228,7 @@ public class NotifActivity extends BaseActivityJava {
 
         TextView t = new TextView(this); t.setText("SAFEZONE SYNC REQUEST"); UiArchitect.applyText(this, t, "TEXT_LABEL"); card.addView(t);
         TextView b = new TextView(this); b.setText("Admin requests sync of '" + zoneName + "'.");
-        b.setTextColor(getTextColor()); b.setTextSize(12); b.setPadding(0, p, 0, p); card.addView(b);
+        b.setTextColor(getTextColor()); b.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY")); b.setPadding(0, p, 0, p); card.addView(b);
 
         LinearLayout row = new LinearLayout(this);
         row.addView(createCapsuleButton("ACCEPT", getGradientStart(), v -> processSyncAcceptance(req.get("id"), zoneId, zoneName, req.get("group_id"), req)));
@@ -407,8 +327,7 @@ public class NotifActivity extends BaseActivityJava {
                     builder.setNegativeButton("DISMISS", null);
 
                     android.app.AlertDialog dialog = builder.create();
-                    dialog.show();
-                    applyDialogTheme(dialog);
+                    showSafeDialog(dialog);
                 }
 
                 @Override
@@ -421,8 +340,8 @@ public class NotifActivity extends BaseActivityJava {
 
     private View createCapsuleButton(String text, int color, View.OnClickListener cl) {
         TextView b = new TextView(this);
-        b.setText(text); b.setTextColor(Color.WHITE); b.setGravity(Gravity.CENTER); b.setPadding(30, 20, 30, 20);
-        b.setTypeface(null, android.graphics.Typeface.BOLD); b.setTextSize(11);
+        b.setText(text); b.setTextColor(com.jdroidx.jfindme.ui.base.ThemeManager.getContrastTextColor(color)); b.setGravity(Gravity.CENTER); b.setPadding(30, 20, 30, 20);
+        b.setTypeface(null, android.graphics.Typeface.BOLD); b.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
         g.setColor(color); g.setCornerRadius(100f); b.setBackground(g);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f); lp.setMargins(10, 10, 10, 10); b.setLayoutParams(lp);
@@ -544,7 +463,7 @@ public class NotifActivity extends BaseActivityJava {
                 TextView tvSub = new TextView(this);
                 tvSub.setText("No pending geofence or pairing requests awaiting approval.");
                 tvSub.setTextColor(getSecondaryTextColor());
-                tvSub.setTextSize(11f);
+                tvSub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
                 tvSub.setPadding(0, 5, 0, 0);
                 emptyBox.addView(tvSub);
                 

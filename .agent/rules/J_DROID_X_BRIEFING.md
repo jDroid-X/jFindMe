@@ -27,9 +27,9 @@ Immediately reset context to the Constitution and resume disciplined execution.
 - **Never delete earlier working code outright**: Either update the deprecated logic (`@Deprecated`) or add and merge the new code alongside existing callers.
 - Preserve legacy parameter signatures via overloads (`@JvmOverloads`) to prevent breaking existing components.
 
-### Section 5: Prime Directive 2 — Pre-Change Declaration & Post-Change Verification
-Before touching or modifying any code file, first declare:
-$$\text{[Variables]} \quad\vert\quad \text{[Constants]} \quad\vert\quad \text{[Dependencies]} \quad\vert\quad \text{[Integration Points]}$$
+### Section 5: Prime Directive 2 — Unified 7-Point Pre-Change Declaration & Post-Change Verification
+Before touching or modifying any code file, first declare (`BASE_AGENT_KERNEL.md` / `EMR-29`):
+$$\text{[Variables]} \;\vert\; \text{[Constants]} \;\vert\; \text{[Dependencies]} \;\vert\; \text{[Integration Points]} \;\vert\; \text{[OOPS based MVC Structure]} \;\vert\; \text{[Hardcode to Valuebase]} \;\vert\; \text{[Optimized Performance]}$$
 Post-change: verify all cross-references, missing parameters, imported packages, and caller signatures across both modules (`app` and `jButterFly`).
 
 ### Section 6: Prime Directive 3 — Zero-Tolerance for Basic Errors

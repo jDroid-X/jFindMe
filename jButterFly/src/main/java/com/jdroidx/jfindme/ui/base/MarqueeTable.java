@@ -13,6 +13,14 @@ import java.util.Map;
  * Standardizes scrolling text notifications, ticker bars, and moving state alerts.
  * Follows the 10-property "Enterprise Matrix" and 5-stage Universal Design rules.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "MarqueeTable"
+ * [Dependencies]       : Color, Typeface, GradientDrawable
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class MarqueeTable {
 
     public static class MarqueeRecord {

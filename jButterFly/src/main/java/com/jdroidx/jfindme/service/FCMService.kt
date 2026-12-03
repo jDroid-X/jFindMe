@@ -8,6 +8,12 @@ import com.jdroidx.jfindme.data.remote.FirebaseComm
 import com.jdroidx.jfindme.utils.SystemLogger
 
 /**
+ * ============================================================================
+ * [Variables]          : TAG = "FCMService", data, remoteMessage
+ * [Constants]          : CHANNEL_CRITICAL_GEOFENCE, CHANNEL_ALERTS
+ * [Dependencies]       : FirebaseMessagingService, AlertManager, DatabaseHelper
+ * [Integration Points] : AndroidManifest, AcousticSirenActivity, AlertHistoryTable
+ * ============================================================================
  * FCMService: Background Push Sentinel for Geofence Breaches & Cloud Commands.
  * Wakes up dormant / backgrounded devices on perimeter violations.
  */
@@ -60,8 +66,13 @@ class FCMService : FirebaseMessagingService() {
                         AlertManager.playRingBeaconAlarm(applicationContext, 20)
                     }
                     "RING_DEVICE" -> {
-                        val duration = data["duration_sec"]?.toIntOrNull() ?: 30
-                        AlertManager.playRingBeaconAlarm(applicationContext, duration)
+                        val policy = com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(applicationContext)
+                        if (policy.isRemoteRingAllowed()) {
+                            val duration = data["duration_sec"]?.toIntOrNull() ?: 30
+                            AlertManager.playRingBeaconAlarm(applicationContext, duration)
+                        } else {
+                            SystemLogger.d(TAG, "RING_DEVICE suppressed by policy.")
+                        }
                     }
                     "STOP_RING" -> {
                         AlertManager.stopRingBeaconAlarm()
@@ -224,9 +235,13 @@ class FCMService : FirebaseMessagingService() {
                         }
                     }
                     "BUTTERFLY_INVITATION" -> {
-                        AlertManager.showGeofenceNotification(
-                            applicationContext,
-                            "🦋 Butterfly Point: $body"
+                        val ptName = data["point_name"] ?: body
+                        val ptId = data["point_id"] ?: ""
+                        AlertManager.showButterflyInvitationNotification(
+                            context = applicationContext,
+                            pointId = ptId,
+                            pointName = ptName,
+                            creatorName = avatarName.ifEmpty { "Host" }
                         )
                         val refreshIntent = android.content.Intent("com.jdroidx.jfindme.ACTION_MASTER_DATA_UPDATED").apply {
                             setPackage(applicationContext.packageName)
@@ -236,9 +251,12 @@ class FCMService : FirebaseMessagingService() {
                         applicationContext.sendBroadcast(refreshIntent)
                     }
                     "BUTTERFLY_RESPONSE" -> {
-                        AlertManager.showGeofenceNotification(
-                            applicationContext,
-                            "🦋 Rendezvous Update: $body"
+                        val ptName = data["point_name"] ?: "Butterfly Point"
+                        val updateMsg = body.ifEmpty { "Member responded to rendezvous." }
+                        AlertManager.showButterflyNudgeNotification(
+                            context = applicationContext,
+                            pointName = ptName,
+                            message = updateMsg
                         )
                         val refreshIntent = android.content.Intent("com.jdroidx.jfindme.ACTION_MASTER_DATA_UPDATED").apply {
                             setPackage(applicationContext.packageName)

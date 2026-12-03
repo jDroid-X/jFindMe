@@ -15,6 +15,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
  * and piping their positional JSON payloads directly into the Unity Render Engine
  * at 60 Frames Per Second without blocking the main Android UI thread.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "UnityFirebaseBridge"
+ * [Dependencies]       : DataSnapshot, DatabaseError, DatabaseReference
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object UnityFirebaseBridge {
 
     private const val TAG = "UnityFirebaseBridge"

@@ -22,6 +22,12 @@ import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.*
 
 /**
+ * ============================================================================
+ * [Variables]          : locationEngine, repository, cpuWakeLock, batteryReceiver
+ * [Constants]          : NOTIFICATION_CHANNEL_ID, FOREGROUND_SERVICE_ID
+ * [Dependencies]       : LocationEngine, LocationRepository, DeviceRepository
+ * [Integration Points] : AndroidManifest, MapActivity, TrackingBroadcastReceiver
+ * ============================================================================
  * TrackingService: Foreground service for persistent GPS tracking.
  * Main -> Background Ops -> Service Layer -> TrackingService
  */
@@ -44,9 +50,12 @@ class TrackingService : Service() {
     @Volatile private var lastUploadedLocation: android.location.Location? = null
     @Volatile private var lastLocationFixEpoch: Long = 0L
     @Volatile private var lastPresencePulseEpoch: Long = 0L
+    @Volatile private var isInsideSafeZoneDwell: Boolean = false
+    @Volatile private var isNearGeofencePerimeter: Boolean = false
     private val PING_INTERVAL_MS = 60000L // 60 Second Forensic Cycle
     private var serviceStartEpoch: Long = System.currentTimeMillis()
     private var avatarClosedLoopCallback: ((String, Map<String, Any>) -> Unit)? = null
+    private var hasRunCloudDecomSweep = false
 
     private fun hasLocationPermission(): Boolean {
         return androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
@@ -91,11 +100,8 @@ class TrackingService : Service() {
         // 🛡️ FORENSIC FIX: Call startForeground IMMEDIATELY on line 1 of onCreate to prevent RemoteServiceException
         try {
             val hasLocPerm = hasLocationPermission()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && hasLocPerm) {
-                startForeground(SERVICE_NOTIFICATION_ID, getNotification("jFindMe Sentinel Active"), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-            } else {
-                startForeground(SERVICE_NOTIFICATION_ID, getNotification("jFindMe Sentinel Standby"))
-            }
+            val notif = getNotification(if (hasLocPerm) "jFindMe Sentinel Active" else "jFindMe Sentinel Standby")
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.startForegroundCompat(this, SERVICE_NOTIFICATION_ID, notif)
         } catch (e: Exception) {
             SystemLogger.e(TAG, "startForeground error: ${e.message}")
         }
@@ -303,7 +309,8 @@ class TrackingService : Service() {
                 batteryPct = curBat,
                 isCharging = isCharging,
                 isStationary = isPhysicallyStationary,
-                context = applicationContext
+                context = applicationContext,
+                isSafeZoneDwell = isInsideSafeZoneDwell
             )
             
             if (currentTime - lastPulseTime < adaptiveInterval) {
@@ -407,11 +414,24 @@ class TrackingService : Service() {
             val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
             val userName = prefs.getString("user_nickname", "Agent") ?: "Agent"
 
+            var anyInsideDwell = false
+            var anyNearPerimeter = false
+
             for (zone in activeZones) {
                 if (!zone.isPolygon) continue
                 if (!com.jdroidx.jfindme.engine.location.GisSpatialEngine.isSafeZoneInSchedule(zone)) continue
 
                 val isInside = com.jdroidx.jfindme.engine.location.GisSpatialEngine.isLocationInsideSafeZone(lat, lng, zone)
+                if (isInside) {
+                    val vertices = com.jdroidx.jfindme.engine.location.PolygonGeofenceHelper.parseVertices(zone.polygonPointsJson)
+                    val edgeDist = com.jdroidx.jfindme.engine.location.PolygonGeofenceHelper.minDistanceToEdgesMeters(lat, lng, vertices)
+                    if (edgeDist > 150.0) {
+                        anyInsideDwell = true
+                    } else {
+                        anyNearPerimeter = true
+                    }
+                }
+
                 val stateKey = "POLY_LATCH_${zone.zoneId}"
                 val timeKey = "POLY_LATCH_TIME_${zone.zoneId}"
                 val lastState = prefs.getString(stateKey, null)
@@ -433,6 +453,13 @@ class TrackingService : Service() {
                         db.saveGeofenceEvent(myAgentId, zone.zoneId, currentState)
                     }
                 }
+            }
+
+            // 🛡️ Safe-Zone Dwell Battery Relaxation: If resting deep inside (>150m from border), engage low power
+            isInsideSafeZoneDwell = anyInsideDwell && !anyNearPerimeter
+            isNearGeofencePerimeter = anyNearPerimeter
+            if (isInsideSafeZoneDwell || isNearGeofencePerimeter) {
+                locationEngine?.setLowPowerMode(isLowPowerMode || isInsideSafeZoneDwell, isNearGeofencePerimeter)
             }
         } catch (e: Exception) {
             SystemLogger.e(TAG, "evaluateSoftwareGeofences error: ${e.message}")
@@ -459,6 +486,22 @@ class TrackingService : Service() {
 
         // 🔄 System Update Closed-Loop Sentinel: Flush pending cloud ACK if deferred during boot
         com.jdroidx.jfindme.utils.RegistryManager.flushPendingUpdateFeedback(applicationContext)
+
+        // 🪦 Decommissioned Node Target Eviction (Once per session):
+        // Evicts decommissioned nodes from active location polling without triggering network purge loops
+        if (!hasRunCloudDecomSweep) {
+            hasRunCloudDecomSweep = true
+            try {
+                val decommissionedNodes = RegistryManager.getDecommissionedAgentIds(applicationContext)
+                for (decomNode in decommissionedNodes) {
+                    if (decomNode.isNotBlank() && !decomNode.equals(localAgentId, ignoreCase = true)) {
+                        LocationRepository.getInstance(applicationContext).removeTarget(decomNode)
+                    }
+                }
+            } catch (e: Exception) {
+                SystemLogger.w(TAG, "Decommissioned node eviction note: ${e.message}")
+            }
+        }
 
         // 🛡️ HOST PEER TOMBSTONE LISTENER (<500ms Acoustic Disarm & Marker Eviction on DECOMMISSIONED)
         // [Variables]: activeGrp, tombRef, peerId, action | [Constants]: ACTION_MASTER_DATA_UPDATED
@@ -661,22 +704,31 @@ class TrackingService : Service() {
                         snapshot.ref.removeValue()
                     } else if (action == "UNLINK") {
                         val fromAgent = snapshot.child("from_agent").getValue(String::class.java) ?: ""
-                        if (fromAgent.isNotBlank()) {
-                            try {
-                                val sLocalDb = DeviceRepository.getInstance(applicationContext)
-                                sLocalDb.deleteRosterNode(fromAgent, null)
-                                com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(applicationContext).removeTarget(fromAgent)
-                                com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(applicationContext, fromAgent)
-                                SystemLogger.i(TAG, "🛡️ Remote UNLINK command processed for peer: $fromAgent")
-                                val refreshIntent = android.content.Intent("com.jdroidx.jfindme.ACTION_MASTER_DATA_UPDATED").apply {
-                                    setPackage(applicationContext.packageName)
-                                    putExtra("category", "ROSTER")
-                                    putExtra("EXTRA_CATEGORY", "ROSTER")
+                        val isCanonical = com.jdroidx.jfindme.utils.DeviceIdentityHelper.isCanonicalRosterId(fromAgent)
+                        if (fromAgent.isNotBlank() && !isCanonical && isFreshCommand) {
+                            if (!RegistryManager.isAgentIdDecommissioned(applicationContext, fromAgent)) {
+                                try {
+                                    val sLocalDb = DeviceRepository.getInstance(applicationContext)
+                                    sLocalDb.deleteRosterNode(fromAgent, null, false)
+                                    com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(applicationContext).removeTarget(fromAgent)
+                                    com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(applicationContext, fromAgent)
+                                    SystemLogger.i(TAG, "🛡️ Remote UNLINK command processed for peer: $fromAgent")
+                                    val refreshIntent = android.content.Intent("com.jdroidx.jfindme.ACTION_MASTER_DATA_UPDATED").apply {
+                                        setPackage(applicationContext.packageName)
+                                        putExtra("category", "ROSTER")
+                                        putExtra("EXTRA_CATEGORY", "ROSTER")
+                                    }
+                                    applicationContext.sendBroadcast(refreshIntent)
+                                } catch (e: Exception) {
+                                    SystemLogger.e(TAG, "Error processing remote UNLINK command: ${e.message}")
                                 }
-                                applicationContext.sendBroadcast(refreshIntent)
-                            } catch (e: Exception) {
-                                SystemLogger.e(TAG, "Error processing remote UNLINK command: ${e.message}")
+                            } else {
+                                try {
+                                    com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(applicationContext).removeTarget(fromAgent)
+                                } catch (_: Exception) {}
                             }
+                        } else {
+                            SystemLogger.w(TAG, "🛡️ Remote UNLINK command rejected: fromAgent=$fromAgent, isCanonical=$isCanonical, isFreshCommand=$isFreshCommand")
                         }
                         snapshot.ref.removeValue()
                     } else if (action == "REMOTE_DECOMMISSION" || action == "STANDBY_DECOMMISSION") {
@@ -821,22 +873,33 @@ class TrackingService : Service() {
                         snapshot.ref.removeValue()
                     } else if (action == "UNLINK") {
                         val fromAgent = snapshot.child("from_agent").getValue(String::class.java) ?: ""
-                        if (fromAgent.isNotBlank()) {
-                            try {
-                                val sLocalDb = DeviceRepository.getInstance(applicationContext)
-                                sLocalDb.deleteRosterNode(fromAgent, null)
-                                com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(applicationContext).removeTarget(fromAgent)
-                                com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(applicationContext, fromAgent)
-                                SystemLogger.i(TAG, "🛡️ Remote UNLINK command processed for peer: $fromAgent")
-                                val refreshIntent = android.content.Intent("com.jdroidx.jfindme.ACTION_MASTER_DATA_UPDATED").apply {
-                                    setPackage(applicationContext.packageName)
-                                    putExtra("category", "ROSTER")
-                                    putExtra("EXTRA_CATEGORY", "ROSTER")
+                        val isCanonical = com.jdroidx.jfindme.utils.DeviceIdentityHelper.isCanonicalRosterId(fromAgent)
+                        val cmdEpochMs = FirebaseComm.safeLong(snapshot.child("epoch_ms")) ?: 0L
+                        val isFreshCommand = (cmdEpochMs <= 0L) || (Math.abs(System.currentTimeMillis() - cmdEpochMs) < 180000L)
+                        if (fromAgent.isNotBlank() && !isCanonical && isFreshCommand) {
+                            if (!RegistryManager.isAgentIdDecommissioned(applicationContext, fromAgent)) {
+                                try {
+                                    val sLocalDb = DeviceRepository.getInstance(applicationContext)
+                                    sLocalDb.deleteRosterNode(fromAgent, null, false)
+                                    com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(applicationContext).removeTarget(fromAgent)
+                                    com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(applicationContext, fromAgent)
+                                    SystemLogger.i(TAG, "🛡️ Remote UNLINK command processed for peer: $fromAgent")
+                                    val refreshIntent = android.content.Intent("com.jdroidx.jfindme.ACTION_MASTER_DATA_UPDATED").apply {
+                                        setPackage(applicationContext.packageName)
+                                        putExtra("category", "ROSTER")
+                                        putExtra("EXTRA_CATEGORY", "ROSTER")
+                                    }
+                                    applicationContext.sendBroadcast(refreshIntent)
+                                } catch (e: Exception) {
+                                    SystemLogger.e(TAG, "Error processing remote UNLINK command: ${e.message}")
                                 }
-                                applicationContext.sendBroadcast(refreshIntent)
-                            } catch (e: Exception) {
-                                SystemLogger.e(TAG, "Error processing remote UNLINK command: ${e.message}")
+                            } else {
+                                try {
+                                    com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(applicationContext).removeTarget(fromAgent)
+                                } catch (_: Exception) {}
                             }
+                        } else {
+                            SystemLogger.w(TAG, "🛡️ Remote UNLINK command rejected: fromAgent=$fromAgent, isCanonical=$isCanonical, isFreshCommand=$isFreshCommand")
                         }
                         snapshot.ref.removeValue()
                     }
@@ -1228,7 +1291,12 @@ class TrackingService : Service() {
             val fusedClient = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(this)
             val cts = com.google.android.gms.tasks.CancellationTokenSource()
 
-            fusedClient.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, cts.token)
+            val locatePriority = if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasPreciseLocationPermission(this)) {
+                com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY
+            } else {
+                com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY
+            }
+            fusedClient.getCurrentLocation(locatePriority, cts.token)
                 .addOnSuccessListener { loc ->
                     if (loc != null) {
                         SystemLogger.i(TAG, "IMMEDIATE_GPS_FIX_PUBLISHED: Lat=${loc.latitude}, Lng=${loc.longitude}")
@@ -1401,17 +1469,21 @@ class TrackingService : Service() {
 
                     try {
                         var resolvedLoc: android.location.Location? = null
+                        val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(applicationContext, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(applicationContext, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
                         
                         // Tier 1: Fresh Balanced Fused Location (2-second fast budget)
-                        try {
-                            val task = fusedClient.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, null)
-                            resolvedLoc = com.google.android.gms.tasks.Tasks.await(task, 2, java.util.concurrent.TimeUnit.SECONDS)
-                        } catch (timeoutEx: Exception) {
-                            SystemLogger.d(TAG, "Tier 1 fresh location timed out, proceeding to Tier 2 cache: ${timeoutEx.message}")
+                        if (hasFine || hasCoarse) {
+                            try {
+                                val task = fusedClient.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, null)
+                                resolvedLoc = com.google.android.gms.tasks.Tasks.await(task, 2, java.util.concurrent.TimeUnit.SECONDS)
+                            } catch (timeoutEx: Exception) {
+                                SystemLogger.d(TAG, "Tier 1 fresh location timed out, proceeding to Tier 2 cache: ${timeoutEx.message}")
+                            }
                         }
 
                         // Tier 2: Fused Provider Cached Last Location (instantaneous)
-                        if (resolvedLoc == null || resolvedLoc.latitude == 0.0 && resolvedLoc.longitude == 0.0) {
+                        if ((hasFine || hasCoarse) && (resolvedLoc == null || resolvedLoc.latitude == 0.0 && resolvedLoc.longitude == 0.0)) {
                             try {
                                 val lastTask = fusedClient.lastLocation
                                 resolvedLoc = com.google.android.gms.tasks.Tasks.await(lastTask, 1, java.util.concurrent.TimeUnit.SECONDS)
@@ -1702,14 +1774,17 @@ class TrackingService : Service() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (com.jdroidx.jfindme.engine.alert.NotificationPolicyController.ACTION_NOTIFICATION_POLICY_CHANGED == intent.action) {
                     val key = intent.getStringExtra("policy_key") ?: ""
-                    if (key == com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_SILENT_FOREGROUND) {
+                    if (key == com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_SILENT_FOREGROUND
+                        || key == com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_ALL_NOTIFICATIONS_OFF
+                        || key == com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_DEFAULT_NOTIFICATIONS_ENABLED
+                        || key == "ALL_POLICIES") {
                         try {
                             val nm = getSystemService(NotificationManager::class.java)
                             createNotificationChannel()
                             val hasLocPerm = hasLocationPermission()
                             val notif = getNotification(if (hasLocPerm) "jFindMe Sentinel Active" else "jFindMe Sentinel Standby")
                             nm.notify(SERVICE_NOTIFICATION_ID, notif)
-                            SystemLogger.i(TAG, "Notification policy refreshed in real-time on TrackingService.")
+                            SystemLogger.i(TAG, "Notification policy ($key) refreshed in real-time on TrackingService.")
                         } catch (e: Exception) {
                             SystemLogger.w(TAG, "Dynamic notification refresh error: ${e.message}")
                         }
@@ -1726,18 +1801,14 @@ class TrackingService : Service() {
             }
         }
         closedLoopReceiver?.let {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(it, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                registerReceiver(it, filter)
-            }
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(this, it, filter, false)
         }
     }
 
     private fun getNotification(content: String): Notification {
         val policy = com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(this)
         val isSilent = policy.isSilentForeground()
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("jFindMe Sentinel")
             .setContentText(content)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
@@ -1745,7 +1816,23 @@ class TrackingService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(!isSilent)
-            .build()
+
+        if (!isSilent && !com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.isBatteryOptimizationIgnored(this)) {
+            try {
+                val oemIntent = Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val pFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                } else {
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                }
+                val oemPending = PendingIntent.getActivity(this, 8821, oemIntent, pFlags)
+                builder.addAction(android.R.drawable.ic_lock_idle_charging, "⚡ Optimize Battery", oemPending)
+            } catch (_: Exception) {}
+        }
+
+        return builder.build()
     }
 
     private fun createNotificationChannel() {
@@ -1779,14 +1866,25 @@ class TrackingService : Service() {
             val localAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
             if (peerId.isBlank() || peerId.equals(localAgentId, ignoreCase = true)) return
 
+            // 🛡️ ANTI-ECHO GUARD: Prevent repetitive re-broadcast loop if device is already purged locally
+            if (RegistryManager.isAgentIdDecommissioned(applicationContext, peerId)) {
+                try {
+                    LocationRepository.getInstance(applicationContext).removeTarget(peerId)
+                } catch (_: Exception) {}
+                return
+            }
+
+            // 🛡️ Immediately decommission peer locally before cascading teardown to block echo storms
+            RegistryManager.decommissionDevice(applicationContext, peerId)
+
             SystemLogger.w(TAG, "🪦 TOMBSTONE RECEIVED for peer [$peerId]: Silencing siren & evicting peer marker.")
             try {
                 com.jdroidx.jfindme.engine.alert.AcousticBeaconEngine.stopSiren(this@TrackingService)
             } catch (_: Exception) {}
             try {
-                DeviceRepository.getInstance(applicationContext).deleteRosterNode(peerId, null)
+                // Pass pushToCloud = false: this is an incoming tombstone from cloud, never echo it back!
+                DeviceRepository.getInstance(applicationContext).deleteRosterNode(peerId, null, false)
                 LocationRepository.getInstance(applicationContext).removeTarget(peerId)
-                RegistryManager.decommissionDevice(applicationContext, peerId)
                 val refreshIntent = Intent("com.jdroidx.jfindme.ACTION_MASTER_DATA_UPDATED").apply {
                     setPackage(applicationContext.packageName)
                     putExtra("category", "ROSTER")
@@ -1815,11 +1913,7 @@ class TrackingService : Service() {
         val hasPerm = hasLocationPermission()
         val notification = getNotification(if (hasPerm) "Live Location Tracking Active" else "jFindMe Sentinel Standby")
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && hasPerm) {
-                startForeground(SERVICE_NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-            } else {
-                startForeground(SERVICE_NOTIFICATION_ID, notification)
-            }
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.startForegroundCompat(this, SERVICE_NOTIFICATION_ID, notification)
         } catch (e: Exception) {
             SystemLogger.e(TAG, "startForeground error: ${e.message}")
         }
@@ -1866,15 +1960,13 @@ class TrackingService : Service() {
             }
             val pendingIntent = PendingIntent.getBroadcast(applicationContext, 1001, restartIntent, pFlags)
             val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    System.currentTimeMillis() + 2000L,
-                    pendingIntent
-                )
-            } else {
-                alarmManager.set(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 2000L, pendingIntent)
-            }
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.scheduleExactAlarmCompat(
+                alarmManager,
+                AlarmManager.RTC_WAKEUP,
+                System.currentTimeMillis() + 2000L,
+                pendingIntent,
+                applicationContext
+            )
         } catch (e: Exception) {
             SystemLogger.e(TAG, "Failed scheduling service resurrect on task removal", e)
         }
@@ -1953,7 +2045,7 @@ class TrackingService : Service() {
     companion object {
         const val ACTION_START_TRACKING = "com.jdroidx.jfindme.ACTION_START_TRACKING"
         const val ACTION_STOP_TRACKING = "com.jdroidx.jfindme.ACTION_STOP_TRACKING"
-        private const val CHANNEL_ID = "tracking_channel_v2"
+        private const val CHANNEL_ID = "tracking_channel_v3"
         private const val SERVICE_NOTIFICATION_ID = 101
 
         @Volatile private var lastProcessedOtaBuild: Int = -1

@@ -66,16 +66,21 @@ class LocationWatchdogWorker(context: Context, params: WorkerParameters) : Corou
 
             // 2. Fetch fresh GPS fix synchronously on worker thread via active getCurrentLocation with fallback to lastLocation
             try {
-                val fusedClient = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(applicationContext)
-                val cts = com.google.android.gms.tasks.CancellationTokenSource()
-                val locTask = fusedClient.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
-                var loc: android.location.Location? = try {
-                    com.google.android.gms.tasks.Tasks.await(locTask, 10, java.util.concurrent.TimeUnit.SECONDS)
-                } catch (e: Exception) { null }
-                if (loc == null) {
+                val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(applicationContext, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(applicationContext, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                var loc: android.location.Location? = null
+                if (hasFine || hasCoarse) {
+                    val fusedClient = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(applicationContext)
+                    val cts = com.google.android.gms.tasks.CancellationTokenSource()
+                    val locTask = fusedClient.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
                     loc = try {
-                        com.google.android.gms.tasks.Tasks.await(fusedClient.lastLocation, 3, java.util.concurrent.TimeUnit.SECONDS)
+                        com.google.android.gms.tasks.Tasks.await(locTask, 10, java.util.concurrent.TimeUnit.SECONDS)
                     } catch (e: Exception) { null }
+                    if (loc == null) {
+                        loc = try {
+                            com.google.android.gms.tasks.Tasks.await(fusedClient.lastLocation, 3, java.util.concurrent.TimeUnit.SECONDS)
+                        } catch (e: Exception) { null }
+                    }
                 }
                 if (loc != null) {
                     val repository = com.jdroidx.jfindme.data.repository.LocationRepository(applicationContext)

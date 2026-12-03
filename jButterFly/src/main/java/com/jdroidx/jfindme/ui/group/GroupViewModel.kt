@@ -275,6 +275,7 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
      * 🚀 Complete 2-Way Closed-Loop Node Unlinking and Deletion
      */
     @JvmOverloads
+    // [Variables] effectiveDb, updated | [Constants] None | [Dependencies] DeviceRepository | [Integration Points] NetworkGatewayActivity, FamilyFriendsActivity
     fun deleteMember(uid: String?, activeGroup: String?, db: DeviceRepository? = null, onComplete: Runnable? = null) {
         if (uid.isNullOrEmpty()) return
         _isLoading.postValue(true)
@@ -283,42 +284,15 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val effectiveDb = db ?: DeviceRepository.getInstance(getApplication())
-                val myAuthUid = com.google.firebase.auth.FirebaseAuth.getInstance().uid
-                val myAgentId = if (myAuthUid != null) effectiveDb.resolveAgentIdLocally(myAuthUid) ?: "" else ""
-
-                if (!activeGroup.isNullOrEmpty()) {
-                    // 1. Remove from group hub (Unified + Legacy)
-                    FirebaseComm.relationshipsRef.child(activeGroup).child("devices").child(uid).removeValue()
-                    FirebaseComm.relationshipsRef.child(activeGroup).child("members").child(uid).removeValue()
-                    FirebaseComm.relationshipsRef.child(activeGroup).child("citizen_dossiers").child(uid).removeValue()
-                    FirebaseComm.relationshipsRef.child(activeGroup).child("direct_pairs").child(uid).removeValue()
-                    FirebaseComm.relationshipsRef.child(activeGroup).child("signals").child("refresh_roster").setValue(System.currentTimeMillis())
-
-                    // 2. Remove 2-way device relationships
-                    if (myAgentId.isNotEmpty()) {
-                        FirebaseComm.devicesRef.child(myAgentId).child("relationships").child(uid).removeValue()
-                        FirebaseComm.devicesRef.child(uid).child("relationships").child(myAgentId).removeValue()
+                // 🚀 Delegate to SSOT Master Unlink (atomically handles 7 cloud paths, tombstone, SQLite, Registry & LocationRepo)
+                effectiveDb.executeUnlinkMaster(getApplication(), uid, activeGroup) {
+                    val updated = effectiveDb.getOfflineRoster()
+                    _rosterData.postValue(updated ?: emptyList())
+                    _syncStatus.postValue("NODE PURGED")
+                    _isLoading.postValue(false)
+                    onComplete?.let {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post(it)
                     }
-
-                    // 3. Isolate unlinked member to their own circle
-                    FirebaseComm.devicesRef.child(uid).child("profile").child("active_group").setValue("GRP_$uid")
-                    FirebaseComm.devicesRef.child(uid).child("Identity").child("active_group").setValue("GRP_$uid")
-                    FirebaseComm.relationshipsRef.child("GRP_$uid").child("signals").child("refresh_roster").setValue(System.currentTimeMillis())
-
-                    FirebaseComm.logChange(activeGroup, FirebaseComm.LOG_ITEM_PAIRING, "MEMBER_UNLINK", uid, mapOf("unlinked_member" to uid))
-                    com.google.firebase.database.FirebaseDatabase.getInstance().getReference("users").child(uid).child("joined_circles").child(activeGroup).removeValue()
-                }
-
-                // [Variables] | [Constants] | [Dependencies] | [Integration Points]
-                // Group-Scoped Unlink: Purges group_members entry for active group while keeping user_identities intact
-                effectiveDb.deleteRosterNode(uid, activeGroup)
-
-                val updated = effectiveDb.getOfflineRoster()
-                _rosterData.postValue(updated ?: emptyList())
-                _syncStatus.postValue("NODE PURGED")
-                _isLoading.postValue(false)
-                onComplete?.let {
-                    android.os.Handler(android.os.Looper.getMainLooper()).post(it)
                 }
             } catch (e: Exception) {
                 SystemLogger.e(TAG, "Failed to purge node $uid", e)
@@ -408,7 +382,10 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         if (allNodeSnaps.isEmpty() && snapshot.childrenCount > 0) {
                             for (c in snapshot.children) {
-                                if (c.key != "signals" && c.key != "created_at" && c.key != "owner_id") {
+                                val k = c.key ?: ""
+                                if (k != "signals" && k != "created_at" && k != "owner_id" && k != "tombstones" && 
+                                    k != "archived_geofences" && k != "citizen_dossiers" && k != "citizen_dossier_logs" && 
+                                    k != "group_info" && k != "ward_config" && k != "alerts" && k != "geofences" && k != "notifications") {
                                     allNodeSnaps.add(c)
                                 }
                             }
@@ -416,6 +393,43 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
 
                         for (nodeSnap in allNodeSnaps) {
                             val uid = nodeSnap.key ?: continue
+                            val cleanUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid)
+                            if (!com.jdroidx.jfindme.utils.DeviceIdentityHelper.isValidAgentId(cleanUid) && !com.jdroidx.jfindme.utils.DeviceIdentityHelper.isValidAgentId(uid)) {
+                                SystemLogger.w(TAG, "syncCloudGroupToLocalDb: rejecting invalid non-device node key / auth UID: $uid")
+                                continue
+                            }
+                            if (com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanUid) ||
+                                com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, uid)) {
+                                SystemLogger.w(TAG, "syncCloudGroupToLocalDb: PURGING decommissioned/ghost artifact: $uid")
+                                if (groupId.isNotBlank()) {
+                                    try {
+                                        FirebaseComm.relationshipsRef.child(groupId).child("members").child(uid).removeValue()
+                                        FirebaseComm.relationshipsRef.child(groupId).child("devices").child(uid).removeValue()
+                                        FirebaseComm.groupsRef.child(groupId).child("members").child(uid).removeValue()
+                                        FirebaseComm.groupsRef.child(groupId).child("devices").child(uid).removeValue()
+                                    } catch (_: Exception) {}
+                                }
+                                continue
+                            }
+
+                            // 🛡️ Ground Zero Deletion & Peer Isolation Sentinel:
+                            val localDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
+                            val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+                            val isHostDevice = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, myAgentId, groupId)
+
+                            if (localDb.isDeviceDeleted(uid, groupId) || localDb.isDeviceDeleted(cleanUid, groupId)) {
+                                SystemLogger.i(TAG, "syncCloudGroupToLocalDb: skipping deleted/unlinked node $uid")
+                                continue
+                            }
+
+                            if (!isHostDevice && !cleanUid.equals(myAgentId, true) && !cleanUid.equals(com.jdroidx.jfindme.utils.DevicePresentationResolver.getCircleHostDeviceId(context), true)) {
+                                val connectedIds = localDb.getConnectedDeviceIds(myAgentId)
+                                if (!connectedIds.contains(cleanUid) && !connectedIds.contains(uid)) {
+                                    SystemLogger.i(TAG, "syncCloudGroupToLocalDb: peer $myAgentId skipping unshared fleet node $uid")
+                                    continue
+                                }
+                            }
+
                             // [Variables] memSnap, idSnap, profSnap, role, name, avatar, upper, isAdmin, isFriend | [Constants] "Member", "1" | [Dependencies] DataSnapshot, DeviceRepository | [Integration Points] syncCloudGroupToLocalDb multi-schema cloud sync
                             val memSnap = if (nodeSnap.hasChild("membership")) nodeSnap.child("membership") else null
                             val idSnap = if (nodeSnap.hasChild("identity")) nodeSnap.child("identity") else null
@@ -441,7 +455,6 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
                                 ?: "1"
 
                             // [Variables] cleanUid, ssotRole, finalRole, finalName, finalAvatar, upper, circleTypeSnap, primeChildId, isChild, isSpouse, isAdmin, isFriend | [Constants] "Member", "1", "Active", "Cloud Group" | [Dependencies] DevicePresentationResolver, RegistryManager, DeviceIdentityHelper | [Integration Points] syncCloudGroupToLocalDb SSOT Protection
-                            val cleanUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid)
                             val rawRole = role
                             val ssotRole = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveRoleString(context, uid).let {
                                 if (it.isNullOrBlank() || it == "Member" || it == "Device" || it == "Host") {
@@ -660,44 +673,44 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
                             return@addOnCompleteListener
                         }
 
-                        FirebaseComm.devicesRef.get().addOnCompleteListener { devicesTask ->
+                        val uidList = authorizedLinkedUids.toList()
+                        val perNodeTasks = uidList.map { linkedId -> FirebaseComm.devicesRef.child(linkedId).get() }
+                        com.google.android.gms.tasks.Tasks.whenAllComplete(perNodeTasks).addOnCompleteListener {
                             val candidates = mutableListOf<LegacyNodeCandidate>()
-
-                            if (devicesTask.isSuccessful && devicesTask.result != null) {
-                                val devSnap = devicesTask.result
-                                for (linkedId in authorizedLinkedUids) {
-                                    if (devSnap.hasChild(linkedId)) {
-                                        val child = devSnap.child(linkedId)
-                                        var name: String? = null
-                                        if (child.hasChild("profile") && child.child("profile").hasChild("name")) {
-                                            name = child.child("profile").child("name").getValue(String::class.java)
-                                        } else if (child.hasChild("Identity") && child.child("Identity").hasChild("name")) {
-                                            name = child.child("Identity").child("name").getValue(String::class.java)
-                                        } else if (child.hasChild("name")) {
-                                            name = child.child("name").getValue(String::class.java)
-                                        }
-                                        name = DevicePresentationResolver.resolveDisplayName(app, linkedId, name)
-
-                                        var avatarId = "1"
-                                        if (child.hasChild("profile") && child.child("profile").hasChild("avatar_id")) {
-                                            avatarId = child.child("profile").child("avatar_id").value?.toString() ?: "1"
-                                        }
-
-                                        val rTitle = assetRoles[linkedId] ?: "Family Member"
-                                        val isAdmin = assetIsAdmin[linkedId] ?: false
-                                        val isFriend = assetIsFriend[linkedId] ?: false
-
-                                        candidates.add(
-                                            LegacyNodeCandidate(
-                                                uid = linkedId,
-                                                name = name,
-                                                role = rTitle,
-                                                avatarId = avatarId,
-                                                isAdmin = isAdmin,
-                                                isFriend = isFriend
-                                            )
-                                        )
+                            for (i in uidList.indices) {
+                                val linkedId = uidList[i]
+                                val task = perNodeTasks[i]
+                                val child = if (task.isSuccessful) task.result else null
+                                if (child != null && child.exists()) {
+                                    var name: String? = null
+                                    if (child.hasChild("profile") && child.child("profile").hasChild("name")) {
+                                        name = child.child("profile").child("name").getValue(String::class.java)
+                                    } else if (child.hasChild("Identity") && child.child("Identity").hasChild("name")) {
+                                        name = child.child("Identity").child("name").getValue(String::class.java)
+                                    } else if (child.hasChild("name")) {
+                                        name = child.child("name").getValue(String::class.java)
                                     }
+                                    name = DevicePresentationResolver.resolveDisplayName(app, linkedId, name)
+
+                                    var avatarId = "1"
+                                    if (child.hasChild("profile") && child.child("profile").hasChild("avatar_id")) {
+                                        avatarId = child.child("profile").child("avatar_id").value?.toString() ?: "1"
+                                    }
+
+                                    val rTitle = assetRoles[linkedId] ?: "Family Member"
+                                    val isAdmin = assetIsAdmin[linkedId] ?: false
+                                    val isFriend = assetIsFriend[linkedId] ?: false
+
+                                    candidates.add(
+                                        LegacyNodeCandidate(
+                                            uid = linkedId,
+                                            name = name,
+                                            role = rTitle,
+                                            avatarId = avatarId,
+                                            isAdmin = isAdmin,
+                                            isFriend = isFriend
+                                        )
+                                    )
                                 }
                             }
 

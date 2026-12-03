@@ -183,7 +183,8 @@ object GisSpatialEngine {
         batteryPct: Int,
         isCharging: Boolean,
         isStationary: Boolean,
-        context: android.content.Context? = null
+        context: android.content.Context? = null,
+        isSafeZoneDwell: Boolean = false
     ): Long {
         if (isSosActive) return 1000L // 1 sec emergency stream
         
@@ -193,6 +194,11 @@ object GisSpatialEngine {
         val walkingInterval = if (ctx != null) com.jdroidx.jfindme.utils.RegistryManager.getMotionWalkingIntervalMs(ctx) else 20000L
         val stillInterval = if (ctx != null) com.jdroidx.jfindme.utils.RegistryManager.getMotionStillIntervalMs(ctx) else 300000L
         val baseInterval = if (ctx != null) com.jdroidx.jfindme.utils.RegistryManager.getTrackingInterval(ctx) else 15000L
+
+        // 🔋 Critical Battery Preservation Guardrail (<10% & Not Charging): Extends to 15-min emergency guard
+        if (batteryPct in 1..9 && !isCharging) {
+            return maxOf(stillInterval, 900000L)
+        }
 
         // 🔋 Dynamic Battery Guardrail: Disables aggressive GPS when battery falls below configured threshold
         if (batteryPct in 1..lowBatThreshold && !isCharging) {
@@ -204,8 +210,20 @@ object GisSpatialEngine {
             return maxOf(walkingInterval * 2, 60000L) // 60s conservative power mode
         }
 
+        // 🛡️ Safe-Zone Dwell Relaxation: When resting deep inside a safe zone (>150m from border), relax to 300s
+        if (isSafeZoneDwell && !isSosActive) {
+            val dwellRelaxEnabled = if (ctx != null) com.jdroidx.jfindme.utils.RegistryManager.isSafeZoneDwellRelaxationEnabled(ctx) else true
+            if (dwellRelaxEnabled) {
+                return stillInterval
+            }
+        }
+
         if (isStationary && speedMps < 0.5f) return stillInterval
-        if (speedMps > 5.5f) return vehicleInterval // Fast vehicular motion (> 20 km/h)
+        if (speedMps > 5.5f) {
+            // [Variables] highFreqEnabled | [Constants] KEY_IN_VEHICLE_HIGH_FREQUENCY | [Dependencies] RegistryManager | [Integration Points] LocationEngine, TrackingService, SettingsActivity
+            val highFreqEnabled = if (ctx != null) com.jdroidx.jfindme.utils.RegistryManager.isInVehicleHighFrequencyEnabled(ctx) else false
+            return if (highFreqEnabled) vehicleInterval else maxOf(stillInterval, baseInterval)
+        }
         if (speedMps > 1.2f) return walkingInterval // Pedestrian motion (approx 4.3 km/h - 20 km/h)
         return baseInterval
     }

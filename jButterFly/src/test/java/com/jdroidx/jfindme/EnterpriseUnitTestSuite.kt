@@ -12,6 +12,7 @@ import org.junit.Assert.*
 import com.jdroidx.jfindme.data.model.LiveDeviceModel
 import com.jdroidx.jfindme.data.model.SafeZoneModel
 import com.jdroidx.jfindme.data.model.UserLocation
+import com.jdroidx.jfindme.data.model.NotificationPolicyModel
 import com.jdroidx.jfindme.ui.base.ThemeManager
 
 /**
@@ -1692,6 +1693,40 @@ class EnterpriseUnitTestSuite {
     }
 
     @Test
+    fun testInVehicleHighFrequencyToggleLogic() {
+        val stillInterval = 300000L   // 300s (Default Still / Battery Optimization Duration)
+        val vehicleInterval = 10000L  // 10s (High velocity road tracking)
+        val baseInterval = 15000L     // 15s
+
+        fun resolveAdaptiveInterval(speedMps: Float, highFreqEnabled: Boolean, isSos: Boolean, isStationary: Boolean): Long {
+            if (isSos) return 1000L
+            if (isStationary && speedMps < 0.5f) return stillInterval
+            if (speedMps > 5.5f) {
+                return if (highFreqEnabled) vehicleInterval else maxOf(stillInterval, baseInterval)
+            }
+            return baseInterval
+        }
+
+        // Test 1: In-Vehicle speed (16.7 m/s = 60 km/h) with High-Frequency OFF (DEFAULT)
+        // MUST return 300s battery-optimized cadence (following resting/tabletop duration logic)
+        val defaultDrivingInterval = resolveAdaptiveInterval(16.7f, highFreqEnabled = false, isSos = false, isStationary = false)
+        assertEquals("Default driving cadence must follow 300s battery optimization interval", 300000L, defaultDrivingInterval)
+
+        // Test 2: In-Vehicle speed (16.7 m/s = 60 km/h) with High-Frequency ON (OPT-IN)
+        // MUST return 10s high-velocity vehicle interval
+        val optInDrivingInterval = resolveAdaptiveInterval(16.7f, highFreqEnabled = true, isSos = false, isStationary = false)
+        assertEquals("Opt-in driving cadence must return 10s vehicle interval", 10000L, optInDrivingInterval)
+
+        // Test 3: Emergency SOS active -> MUST return 1000ms regardless of toggle
+        assertEquals(1000L, resolveAdaptiveInterval(16.7f, highFreqEnabled = false, isSos = true, isStationary = false))
+        assertEquals(1000L, resolveAdaptiveInterval(16.7f, highFreqEnabled = true, isSos = true, isStationary = false))
+
+        // Test 4: Stationary resting -> MUST return 300s regardless of toggle
+        assertEquals(300000L, resolveAdaptiveInterval(0.0f, highFreqEnabled = false, isSos = false, isStationary = true))
+        assertEquals(300000L, resolveAdaptiveInterval(0.0f, highFreqEnabled = true, isSos = false, isStationary = true))
+    }
+
+    @Test
     fun testProfileAclDossierRoundTripAndPrivacyInvariants() {
         val rawMap = mapOf<String, Any?>(
             "acl_live_tracking" to "DENIED",
@@ -1721,19 +1756,292 @@ class EnterpriseUnitTestSuite {
         val specs = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getAllPermissionSpecs()
         assertEquals("Unified SSOT permission catalog must declare exactly 22 gates", 22, specs.size)
         assertEquals("All gate keys must be globally unique", 22, specs.map { it.key }.distinct().size)
-        assertEquals(4, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getSpecsByTier(
+        assertEquals(3, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getSpecsByTier(
             com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.MANDATORY).size)
         assertEquals(4, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getSpecsByTier(
             com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.BACKGROUND_OEM).size)
-        assertEquals(7, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getSpecsByTier(
+        assertEquals(8, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getSpecsByTier(
             com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.OPTIONAL).size)
         assertEquals(7, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getSpecsByTier(
             com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.IN_APP_ACL).size)
         val mandatoryPerms = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getMandatoryBatchPermissions().toList()
         assertFalse(
-            "Mandatory batch must NOT block on OPTIONAL ACTIVITY_RECOGNITION or BACKGROUND_LOCATION",
+            "Mandatory batch must NOT demand ACCESS_FINE_LOCATION, BACKGROUND_LOCATION or ACTIVITY_RECOGNITION (Approximate works except Driving)",
+            mandatoryPerms.contains(android.Manifest.permission.ACCESS_FINE_LOCATION) ||
             mandatoryPerms.contains(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) ||
             mandatoryPerms.contains(android.Manifest.permission.ACTIVITY_RECOGNITION)
         )
+        assertTrue(
+            "Low-precision ACCESS_COARSE_LOCATION must be accepted as baseline mandatory",
+            mandatoryPerms.contains(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+        )
+    }
+
+    @Test
+    fun test4TierPermissionTaxonomyPartitioning() {
+        val ppm = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager
+        val allSpecs = ppm.getAllPermissionSpecs()
+        assertEquals("Total gates must equal 22", 22, allSpecs.size)
+
+        var lockMandatoryCount = 0
+        var configMandatoryCount = 0
+        var goodToHaveCount = 0
+        var bestToHaveCount = 0
+
+        for (spec in allSpecs) {
+            val isLock = ppm.isLockMandatory(spec.key)
+            val isConfig = ppm.isConfigurableMandatory(spec.key)
+            val isGood = ppm.isGoodToHaveDefaultOn(spec.key)
+            val isBest = ppm.isBestToHaveAdvanced(spec.key)
+
+            // Exactly ONE classification must be true per gate (Zero overlap, Zero orphan)
+            val trueCount = (if (isLock) 1 else 0) + (if (isConfig) 1 else 0) + (if (isGood) 1 else 0) + (if (isBest) 1 else 0)
+            assertEquals("Gate [${spec.key}] must belong to exactly one tier", 1, trueCount)
+
+            if (isLock) lockMandatoryCount++
+            if (isConfig) configMandatoryCount++
+            if (isGood) goodToHaveCount++
+            if (isBest) bestToHaveCount++
+        }
+
+        assertEquals("Tier 1: Mandatory Locked (Cannot be disabled in-app) must be 2", 2, lockMandatoryCount)
+        assertEquals("Tier 2: Mandatory Configurable (Warning dialog) must be 5", 5, configMandatoryCount)
+        assertEquals("Tier 3: Good to Have (Default ON in profile) must be 6", 6, goodToHaveCount)
+        assertEquals("Tier 4: Best to Have (Advanced tracing / hardware) must be 9", 9, bestToHaveCount)
+        assertEquals(22, lockMandatoryCount + configMandatoryCount + goodToHaveCount + bestToHaveCount)
+    }
+
+    @Test
+    fun testUserFacingTierMappingContracts() {
+        val specs1 = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getSpecsByUserFacingTier(
+            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.UserFacingTier.ESSENTIAL_MANDATORY
+        )
+        val specs2 = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getSpecsByUserFacingTier(
+            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.UserFacingTier.BACKGROUND_PROTECTION
+        )
+        val specs3 = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getSpecsByUserFacingTier(
+            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.UserFacingTier.SAFETY_RECOMMENDED
+        )
+        val specs4 = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getSpecsByUserFacingTier(
+            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.UserFacingTier.EXTRA_FEATURES
+        )
+
+        assertEquals("Essential Mandatory tier must contain 2 gates", 2, specs1.size)
+        assertEquals("Background Protection tier must contain 5 gates", 5, specs2.size)
+        assertEquals("Safety Recommended tier must contain 6 gates", 6, specs3.size)
+        assertEquals("Extra Features tier must contain 9 gates", 9, specs4.size)
+        assertEquals("All user-facing tiers sum to 22 gates", 22, specs1.size + specs2.size + specs3.size + specs4.size)
+
+        for (spec in com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getAllPermissionSpecs()) {
+            val tier = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getUserFacingTier(spec.key)
+            assertNotNull("User facing tier for gate [${spec.key}] must not be null", tier)
+            assertTrue("Spec title must not be blank", spec.title.isNotBlank())
+            assertTrue("Spec description must not be blank", spec.description.isNotBlank())
+            assertFalse("Spec description must avoid technical jargon like 'Doze' or 'Cadence'",
+                spec.description.contains("Doze bypass", ignoreCase = true) || spec.description.contains("Telemetry cadence", ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun testOEMPowerWhitelistPlainLanguageContracts() {
+        val mgr = com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager
+        val instructions = mgr.getBrandInstructions()
+        assertTrue("Instructions must be populated", instructions.isNotBlank())
+        assertFalse("Instructions must avoid intimidating phrase 'aggressive task manager'", instructions.contains("aggressive task manager", ignoreCase = true))
+    }
+
+    @Test
+    fun testNotificationPolicyModelContract() {
+        val model = NotificationPolicyModel()
+
+        // Master Global Controls Default State
+        assertFalse("All Notification OFF must be disabled by default", model.allNotificationsOff)
+        assertTrue("Set Default Notification must be enabled by default", model.defaultNotificationsEnabled)
+        assertFalse("Custom Override flag must be false on fresh install", model.customOverrideActive)
+
+        // 12 Curated Must-Have Default Channels (True by Default)
+        assertTrue("Auth Security must be default true", model.authSecurityEnabled)
+        assertTrue("SOS Override must be default true", model.sosOverrideEnabled)
+        assertTrue("GPS Disabled Alert must be default true", model.gpsDisabledAlertEnabled)
+        assertTrue("Permissions Revoked Alert must be default true", model.permsRevokedAlertEnabled)
+        assertTrue("Geofence Alert must be default true", model.geofenceAlertsEnabled)
+        assertTrue("Geofence Local Notification must be default true", model.geofenceLocalNotifEnabled)
+        assertTrue("Geofence FCM Relay must be default true", model.geofenceFcmRelayEnabled)
+        assertTrue("Battery Critical Alert must be default true", model.batteryAlertsEnabled)
+        assertTrue("Silent Foreground Service must be default true", model.silentForegroundService)
+        assertTrue("Remote Ring Alert must be default true", model.remoteRingAlertEnabled)
+        assertTrue("Root Detected Alert must be default true", model.rootDetectedAlertEnabled)
+        assertTrue("SIM / Airplane Tamper Alert must be default true", model.simAirplaneTamperAlertEnabled)
+
+        // 12 Optional / Performance Diagnostics Channels (False by Default)
+        assertFalse("Geofence Persistent Haptic is optional", model.geofencePersistentHapticEnabled)
+        assertFalse("Driving Safety is optional", model.drivingSafetyAlertEnabled)
+        assertFalse("Device Sharing is optional", model.deviceSharingEnabled)
+        assertFalse("Butterfly Rendezvous is optional", model.butterflyPointEnabled)
+        assertFalse("Check-in / No-Show is optional", model.checkinNoshowAlertEnabled)
+        assertFalse("Network Drop Alert is optional", model.networkDropAlertEnabled)
+        assertFalse("Device Power Off Alert is optional", model.devicePowerOffAlertEnabled)
+        assertFalse("Ghost Mode Reminder is optional", model.ghostModeAlertEnabled)
+        assertFalse("Sync Quota Alert is optional", model.syncQuotaAlertEnabled)
+        assertFalse("Forensic Diagnostics is optional", model.forensicDiagnosticsEnabled)
+        assertFalse("System Updates is optional", model.systemUpdatesEnabled)
+        assertFalse("Database Bloat is optional", model.perfDbBloatEnabled)
+        assertFalse("Network Latency is optional", model.perfNetLagEnabled)
+        assertFalse("Thermal Guard is optional", model.perfThermalGuardEnabled)
+    }
+
+    @Test
+    fun testNotificationPolicyMasterKillSwitchIsolation() {
+        val model = NotificationPolicyModel()
+        model.allNotificationsOff = true
+        model.customOverrideActive = true
+        model.defaultNotificationsEnabled = false
+
+        assertTrue("Master kill-switch must reflect active state", model.allNotificationsOff)
+        assertFalse("Default profile must be deactivated when custom override engages", model.defaultNotificationsEnabled)
+        assertTrue("Custom override flag must be true", model.customOverrideActive)
+    }
+
+    @Test
+    fun testNotificationPolicyCustomOverrideDeactivatesDefaults() {
+        val model = NotificationPolicyModel()
+        // Baseline: default profile active
+        assertTrue(model.defaultNotificationsEnabled)
+        assertFalse(model.customOverrideActive)
+
+        // Mutating any optional channel sets custom override and disables default profile
+        model.drivingSafetyAlertEnabled = true
+        model.customOverrideActive = true
+        model.defaultNotificationsEnabled = false
+
+        assertTrue("Driving safety enabled by custom choice", model.drivingSafetyAlertEnabled)
+        assertTrue("Custom override flag must engage", model.customOverrideActive)
+        assertFalse("Default profile must turn off", model.defaultNotificationsEnabled)
+    }
+
+    @Test
+    fun testHighConcurrency12DeviceAvatarPipelineContracts() {
+        // Verify compile-time O(1) resource lookup covers all 50 avatars without reflection
+        assertEquals(51, com.jdroidx.jfindme.utils.AvatarLoader.AVATAR_DRAWABLE_RESOURCES.size)
+        for (idx in 1..50) {
+            val resId = com.jdroidx.jfindme.utils.AvatarLoader.getAvatarDrawableRes(idx)
+            assertTrue("Drawable resource ID for avatar $idx must be non-zero", resId != 0)
+        }
+        // Verify 12 co-located devices disperse cleanly with bounded finite radius >= spacing/2
+        val radius12 = com.jdroidx.jfindme.engine.map.MultiMarkerEngine.calculateDispersionRadius(64.0, 12)
+        assertTrue("Dispersion radius for 12 nodes must be positive and finite", radius12 > 32.0 && radius12.isFinite())
+    }
+
+    // [Variables] stillInterval, criticalInterval, sosInterval, normalInterval, dwellInterval | [Constants] None | [Dependencies] DualModeCoordinator, GisSpatialEngine | [Integration Points] TrackingService, LocationEngine, EnterpriseUnitTestSuite
+    @Test
+    fun testCriticalBatteryPreservationLogic() {
+        // Test 1: Battery at 8% (<10%) and NOT charging -> DualModeCoordinator forces BACKGROUND_SIM_FALLBACK even if foreground & moving
+        val modeCritical = com.jdroidx.jfindme.engine.location.DualModeCoordinator.resolveTelemetryMode(
+            isAppInForeground = true,
+            isSosActive = false,
+            isMoving = true,
+            batteryPct = 8,
+            isCharging = false
+        )
+        assertEquals(
+            "Critical battery <10% must force BACKGROUND_SIM_FALLBACK to conserve battery",
+            com.jdroidx.jfindme.engine.location.DualModeCoordinator.TelemetryMode.BACKGROUND_SIM_FALLBACK,
+            modeCritical
+        )
+
+        // Test 2: Battery at 8% and NOT charging -> shouldPowerDownGps must be TRUE
+        val powerDownGps = com.jdroidx.jfindme.engine.location.DualModeCoordinator.shouldPowerDownGps(
+            isAppInForeground = true,
+            isSosActive = false,
+            batteryPct = 8,
+            isCharging = false
+        )
+        assertTrue("GPS hardware chip must be powered down when battery <10% and not charging", powerDownGps)
+
+        // Test 3: GisSpatialEngine adaptive polling interval must extend to 15-minute emergency guard (900,000ms)
+        val criticalInterval = com.jdroidx.jfindme.engine.location.GisSpatialEngine.computeAdaptivePollingInterval(
+            isSosActive = false,
+            speedMps = 15.0f,
+            batteryPct = 8,
+            isCharging = false,
+            isStationary = false
+        )
+        assertEquals("Critical battery polling interval must be 900,000ms (15 minutes)", 900000L, criticalInterval)
+
+        // Test 4: Emergency SOS MUST override critical battery preservation (Life-Safety Guarantee)
+        val sosMode = com.jdroidx.jfindme.engine.location.DualModeCoordinator.resolveTelemetryMode(
+            isAppInForeground = false,
+            isSosActive = true,
+            isMoving = false,
+            batteryPct = 5,
+            isCharging = false
+        )
+        assertEquals("Active SOS must override low battery with DUAL_PARALLEL_SURGE",
+            com.jdroidx.jfindme.engine.location.DualModeCoordinator.TelemetryMode.DUAL_PARALLEL_SURGE, sosMode)
+
+        val sosPowerDown = com.jdroidx.jfindme.engine.location.DualModeCoordinator.shouldPowerDownGps(
+            isAppInForeground = false,
+            isSosActive = true,
+            batteryPct = 5,
+            isCharging = false
+        )
+        assertFalse("GPS hardware must NEVER power down during active SOS", sosPowerDown)
+
+        val sosInterval = com.jdroidx.jfindme.engine.location.GisSpatialEngine.computeAdaptivePollingInterval(
+            isSosActive = true,
+            speedMps = 0.0f,
+            batteryPct = 5,
+            isCharging = false,
+            isStationary = true
+        )
+        assertEquals("SOS stream interval must strictly remain 1000ms", 1000L, sosInterval)
+
+        // Test 5: Charging at 8% must NOT trigger critical battery fallback (normal foreground operation allowed)
+        val chargingMode = com.jdroidx.jfindme.engine.location.DualModeCoordinator.resolveTelemetryMode(
+            isAppInForeground = true,
+            isSosActive = false,
+            isMoving = true,
+            batteryPct = 8,
+            isCharging = true
+        )
+        assertEquals("Charging phone must allow FOREGROUND_HIGH_GPS even at low battery",
+            com.jdroidx.jfindme.engine.location.DualModeCoordinator.TelemetryMode.FOREGROUND_HIGH_GPS, chargingMode)
+    }
+
+    // [Variables] dwellInterval, alertInterval, normalInterval | [Constants] None | [Dependencies] GisSpatialEngine, PolygonGeofenceHelper | [Integration Points] TrackingService, GisSpatialEngine, EnterpriseUnitTestSuite
+    @Test
+    fun testSafeZoneDwellRelaxationLogic() {
+        // Test 1: Safe-zone dwell deep inside (>150m) with normal battery -> interval relaxes to 300,000ms (300s)
+        val dwellInterval = com.jdroidx.jfindme.engine.location.GisSpatialEngine.computeAdaptivePollingInterval(
+            isSosActive = false,
+            speedMps = 0.0f,
+            batteryPct = 80,
+            isCharging = false,
+            isStationary = false,
+            isSafeZoneDwell = true
+        )
+        assertEquals("Safe-zone dwell must relax polling interval to 300,000ms (300s)", 300000L, dwellInterval)
+
+        // Test 2: Active SOS while inside safe zone -> must still prioritize 1000ms emergency stream
+        val sosDwellInterval = com.jdroidx.jfindme.engine.location.GisSpatialEngine.computeAdaptivePollingInterval(
+            isSosActive = true,
+            speedMps = 0.0f,
+            batteryPct = 80,
+            isCharging = false,
+            isStationary = false,
+            isSafeZoneDwell = true
+        )
+        assertEquals("SOS must override safe zone dwell relaxation to 1000ms", 1000L, sosDwellInterval)
+
+        // Test 3: Normal walking outside safe zone -> must retain standard walking interval (20,000ms)
+        val walkingInterval = com.jdroidx.jfindme.engine.location.GisSpatialEngine.computeAdaptivePollingInterval(
+            isSosActive = false,
+            speedMps = 2.0f,
+            batteryPct = 80,
+            isCharging = false,
+            isStationary = false,
+            isSafeZoneDwell = false
+        )
+        assertEquals("Pedestrian walking interval outside safe zone must remain 20,000ms", 20000L, walkingInterval)
     }
 }

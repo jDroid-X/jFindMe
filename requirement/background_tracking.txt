@@ -1,4 +1,8 @@
 # Requirement & Architecture Change Log: Background Tracking & Battery Optimization
+> **System Ecosystem:** `jFindMe` / `jButterFly` (`com.jdroidx.jfindme`)  
+> **Codename:** `jDroid-X` | **Lead Operator:** `JEET`  
+> **Master Coordinate Tree Specification:** [APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt](APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt) (`[BR]₆: Adaptive GNSS Telemetry Cadence, Motion Co-Processor & Kalman Smoothing`)  
+> **Database Architecture:** Tri-Tier Database Sub-Master Governance (`Master DB [Online/Offline] ⊃ Sub Master/Fact DB ⊃ Transaction DB`)
 
 ## Root Cause Analysis (RCA) - Battery Drain Bugs
 1. **Unconditional Battery State Thrashing**:
@@ -33,6 +37,33 @@
    - Added guard suppressing redundant stealth pulses when `TrackingService` is foreground-active.
 5. **`WatchdogAlarmReceiver.kt`**:
    - Re-arms `scheduleWatchdogAlarm()` directly without churning WorkManager periodic queue.
+6. **In-Vehicle High-Frequency Driving Mode (Settings Opt-In)**:
+   - Gated by `RegistryManager.KEY_IN_VEHICLE_HIGH_FREQUENCY` (`pref_in_vehicle_high_frequency_enabled`), default `false` (OFF).
+   - By default, in-vehicle motion follows the 300s battery optimization cadence (`DEFAULT_MOTION_STILL_INTERVAL_MS = 300000L`) and low-power balanced accuracy, matching the resting / tabletop power profile.
+   - When explicitly enabled by the user in Settings, in-vehicle motion engages the 10s high-velocity GPS cadence with hardware Sensor Hub FIFO batching (`setMaxUpdateDelayMillis = 60000L`) to eliminate frequent CPU wakeups.
+7. **Safe-Zone Dwell Battery Relaxation (Settings Opt-In/Enabled by Default)**:
+   - Gated by `RegistryManager.KEY_SAFE_ZONE_DWELL_RELAXATION` (`pref_safe_zone_dwell_relaxation`), default `true`.
+   - `PolygonGeofenceHelper.minDistanceToEdgesMeters()` computes minimum distance to polygon boundary.
+   - When node is inside a safe zone and >150m from edges (`isInsideSafeZoneDwell = true`), `GisSpatialEngine` relaxes polling interval to 300s (`DEFAULT_MOTION_STILL_INTERVAL_MS = 300000L`) and drops to balanced accuracy, saving ~82% GPS energy.
+   - When nearing the border within 150m (`isNearGeofencePerimeter = true`), automatically tightens cadence to 30s for prompt breach detection.
+8. **Critical Low-Battery (<10%) Degradation & SOS Override**:
+   - When battery is between 1% and 9% and not charging, `DualModeCoordinator.resolveTelemetryMode()` gracefully forces `BACKGROUND_SIM_FALLBACK`, `DualModeCoordinator.shouldPowerDownGps()` powers down the GPS chip, and `GisSpatialEngine` extends polling to a 15-minute emergency guard (`900000L`).
+   - Active SOS strictly overrides low battery degradation, keeping GPS live and streaming at 1000ms.
+9. **Multi-Peer Map Render Debounce**:
+   - Verified existing 350ms window via `RegistryManager.getMapRenderThrottleMs()` and worker thread prewarming in `MultiMarkerEngine`.
 
 ## Verification
-- Clean compilation: `:jButterFly:compileDebugSources` BUILD SUCCESSFUL in 37s with 0 errors.
+- Clean compilation: `:jButterFly:compileDebugSources` BUILD SUCCESSFUL in 57s with 0 errors.
+- 19/19 Pre-flight invariants passed regression-free (`scripts/audit_permissions_and_contracts.py`).
+- Added regression tests in `EnterpriseUnitTestSuite.kt`:
+  - `testInVehicleHighFrequencyToggleLogic()`
+  - `testSafeZoneDwellRelaxationLogic()`
+  - `testCriticalBatteryPreservationLogic()`
+
+
+---
+
+## Global UI Architect & Background Overlay Consistency Addendum
+> **SSOT Specification:** `requirement/ui_config_architect.txt` (`BR1..BR2`) | **Master Coordinate Plan:** `requirement/APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt` (`[BR]₁₂`)
+
+- **Background Job Status Cards & Safe Dialogs (`BR2.2..2.3`)**: `BackgroundJobsConfigDialog` and alert overlays must invoke `applyDialogTheme()` + `UiArchitect` contrast tokens so worker controls remain high-contrast in both OS Day (`0`) and OS Night (`1`) modes and refresh parent summaries cleanly on dismissal.

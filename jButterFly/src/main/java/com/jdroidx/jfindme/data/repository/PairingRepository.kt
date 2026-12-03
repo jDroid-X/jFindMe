@@ -11,6 +11,12 @@ import com.jdroidx.jfindme.JFindMeApplication
 import java.util.UUID
 
 /**
+ * ============================================================================
+ * [Variables]          : currentPairingSession, pairingCallback
+ * [Constants]          : HANDSHAKE_TIMEOUT_MS, TAG
+ * [Dependencies]       : FirebaseComm, DeviceRegistry, PairingSession
+ * [Integration Points] : QRScannerActivity, FamilyFriendsActivity, DatabaseHelper
+ * ============================================================================
  * PairingRepository: Handles device registry, pairing sessions, and multi-device sync.
  * Implements the Required Pairing Architecture (L4-L5).
  */
@@ -1671,6 +1677,8 @@ class PairingRepository {
                     prefs.edit().putString("active_group", hostGrp).apply()
 
                     val isFriend = requestedRole.contains("Friend", ignoreCase = true)
+                    localDb.reviveRosterNode(primaryDev, hostGrp)
+                    localDb.reviveRosterNode(cleanJoiner, hostGrp)
                     localDb.saveRosterNode(primaryDev, "Primary Hub ($primaryDev)", "ADMIN", "ACTIVE", true, false, activeGroupId = hostGrp)
                     localDb.saveRosterNode(cleanJoiner, cleanJoiner, requestedRole, "ACTIVE", false, isFriend, activeGroupId = hostGrp)
                     localDb.appendValidLinkedAgent(primaryDev, cleanJoiner)
@@ -1736,6 +1744,7 @@ class PairingRepository {
                                         targetId,
                                         "Persistent 24h ACK Received"
                                     )
+                                    localDb.reviveRosterNode(targetId)
                                     localDb.saveRosterNode(targetId, peerName, roleA, "ACTIVE", false, false)
                                     com.jdroidx.jfindme.engine.alert.AlertManager.showDeviceSharingNotification(
                                         context,

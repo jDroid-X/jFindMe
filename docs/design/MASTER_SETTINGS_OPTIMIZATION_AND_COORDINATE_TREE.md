@@ -1,8 +1,9 @@
 # Master Control Hub (Settings) Enterprise Architecture & Optimization Blueprint
 > **jFindMe Enterprise Location Tracking Ecosystem**  
 > *Dynamic OOPS-based MVC / MVVM Closed-Loop Waterfall Standard*  
-> Document Version: 4.0.0 (Enterprise Gold Master)  
-> Scope: Settings Reconstruction, Common/Uncommon Factor Extraction, Battery & Performance Optimization, and Full Coordinate Tree `(ROOT ⊃ BR ⊃ EL ⊃ FE ⊃ BE ⊃ DB)`
+> Document Version: 4.1.0 (Enterprise Gold Master — Cross-Linked to V5.0 Android OS Hierarchical Redesign)  
+> Scope: Settings Reconstruction, Common/Uncommon Factor Extraction, Battery & Performance Optimization, and Full Coordinate Tree `(ROOT ⊃ BR ⊃ EL ⊃ FE ⊃ BE ⊃ DB)`  
+> **V5.0 Hierarchical Redesign & Pre-Flight 7-Stage Plan:** [ANDROID_OS_SETTINGS_HIERARCHICAL_REDESIGN_PLAN.md](ANDROID_OS_SETTINGS_HIERARCHICAL_REDESIGN_PLAN.md) | [SETTINGS_DUE_DILIGENCE_AND_GAP_ANALYSIS.md](SETTINGS_DUE_DILIGENCE_AND_GAP_ANALYSIS.md)
 
 ---
 

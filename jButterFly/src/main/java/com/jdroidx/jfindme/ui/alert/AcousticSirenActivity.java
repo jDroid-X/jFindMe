@@ -23,6 +23,12 @@ import com.jdroidx.jfindme.ui.base.UiArchitect;
 import com.jdroidx.jfindme.utils.SystemLogger;
 
 /**
+ * ============================================================================
+ * [Variables]          : countDownTimer, tvCountdown, sirenAuditId
+ * [Constants]          : TAG = "AcousticSirenActivity"
+ * [Dependencies]       : AcousticBeaconEngine, NavigationContracts, DeviceRepository
+ * [Integration Points] : FCMService, FamilyFriendsActivity, SirenExecutionAuditTable
+ * ============================================================================
  * AcousticSirenActivity: Full-screen emergency alarm screen triggered remotely by a guardian.
  * Wakes up device, bypasses lockscreen, and allows one-tap dismissal.
  */
@@ -56,10 +62,10 @@ public class AcousticSirenActivity extends AppCompatActivity {
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        String initiator = getIntent().getStringExtra("INITIATOR_NAME");
+        String initiator = getIntent().getStringExtra(com.jdroidx.jfindme.ui.navigation.NavigationContracts.EXTRA_INITIATOR_NAME);
         if (initiator == null || initiator.isEmpty()) initiator = "Family Guardian";
         int defaultDuration = com.jdroidx.jfindme.utils.RegistryManager.getSirenDurationSec(this);
-        int durationSec = getIntent().getIntExtra("DURATION_SEC", defaultDuration);
+        int durationSec = getIntent().getIntExtra(com.jdroidx.jfindme.ui.navigation.NavigationContracts.EXTRA_DURATION_SEC, defaultDuration);
 
         try {
             sirenAuditId = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this).recordSirenStart(
@@ -75,10 +81,15 @@ public class AcousticSirenActivity extends AppCompatActivity {
     }
 
     private View buildLayout(String initiator, int durationSec) {
+        int resolvedTheme = ThemeManager.resolveThemeId(this);
+        int bgColor = ThemeManager.getScreenBackgroundColor(resolvedTheme);
+        int primaryText = ThemeManager.getContrastTextColor(bgColor);
+        int secondaryText = ThemeManager.getContrastSecondaryColor(bgColor);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(Color.parseColor("#0F172A")); // Deep Slate / Emergency Night
+        root.setBackgroundColor(bgColor);
         root.setPadding(48, 48, 48, 48);
 
         // Emergency Flashing Icon Card
@@ -90,15 +101,16 @@ public class AcousticSirenActivity extends AppCompatActivity {
 
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setShape(GradientDrawable.OVAL);
-        cardBg.setColor(Color.parseColor("#DC2626")); // Crimson Red
+        int sirenFill = Color.parseColor("#DC2626"); // Crimson Red
+        cardBg.setColor(sirenFill);
         cardBg.setStroke(8, Color.parseColor("#FCA5A5"));
         iconCard.setBackground(cardBg);
 
         ImageView sirenIcon = new ImageView(this);
         sirenIcon.setImageResource(android.R.drawable.ic_lock_idle_alarm);
-        // 🔧 THEME FIX: Use theme-aware overlay color instead of hardcoded WHITE
-        sirenIcon.setColorFilter(ThemeManager.getGradientOverlayColor(0));
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(140, 140);
+        sirenIcon.setColorFilter(ThemeManager.getContrastTextColor(sirenFill));
+        int sirenIconSize = UiArchitect.getResponsiveIconSize(this, "ICON_LARGE");
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(sirenIconSize, sirenIconSize);
         iconCard.addView(sirenIcon, iconParams);
 
         root.addView(iconCard);
@@ -106,8 +118,8 @@ public class AcousticSirenActivity extends AppCompatActivity {
         // Title
         TextView tvTitle = new TextView(this);
         tvTitle.setText(getString(com.jdroidx.jfindme.R.string.title_acousticsiren_acoustic_siren_active));
-        tvTitle.setTextColor(Color.parseColor("#F87171"));
-        tvTitle.setTextSize(22f);
+        tvTitle.setTextColor(Color.parseColor("#EF4444"));
+        tvTitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_HEADER"));
         tvTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         tvTitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
@@ -119,8 +131,8 @@ public class AcousticSirenActivity extends AppCompatActivity {
         // Subtitle / Initiator
         TextView tvSub = new TextView(this);
         tvSub.setText("Remotely triggered by " + initiator + "\nPlaying at 100% volume to locate device");
-        tvSub.setTextColor(Color.parseColor("#CBD5E1"));
-        tvSub.setTextSize(14f);
+        tvSub.setTextColor(primaryText);
+        tvSub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
         tvSub.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -131,8 +143,8 @@ public class AcousticSirenActivity extends AppCompatActivity {
         // Countdown Timer View
         tvCountdown = new TextView(this);
         tvCountdown.setText("Auto-silencing in " + durationSec + "s");
-        tvCountdown.setTextColor(Color.parseColor("#94A3B8"));
-        tvCountdown.setTextSize(13f);
+        tvCountdown.setTextColor(secondaryText);
+        tvCountdown.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         tvCountdown.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams cdParams = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -169,12 +181,13 @@ public class AcousticSirenActivity extends AppCompatActivity {
         ImageView checkIcon = new ImageView(this);
         checkIcon.setImageResource(android.R.drawable.checkbox_on_background);
         checkIcon.setColorFilter(Color.WHITE);
-        btnDismiss.addView(checkIcon, new LinearLayout.LayoutParams(48, 48));
+        int chkSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        btnDismiss.addView(checkIcon, new LinearLayout.LayoutParams(chkSize, chkSize));
 
         TextView tvDismiss = new TextView(this);
         tvDismiss.setText("  SILENCE & DISMISS");
         tvDismiss.setTextColor(Color.WHITE);
-        tvDismiss.setTextSize(16f);
+        tvDismiss.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
         tvDismiss.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         btnDismiss.addView(tvDismiss);
 

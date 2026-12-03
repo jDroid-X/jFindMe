@@ -172,9 +172,9 @@ public class UiGalleryActivity extends BaseActivityJava {
             
             TextView hLabel = new TextView(this);
             hLabel.setText(key);
-            hLabel.setTextColor(Color.WHITE);
+            hLabel.setTextColor(getGradientOverlayText());
             hLabel.setTypeface(null, Typeface.BOLD);
-            hLabel.setTextSize(10f);
+            hLabel.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
             hCard.addView(hLabel);
             
             content.addView(hCard, getCardParams());
@@ -210,7 +210,7 @@ public class UiGalleryActivity extends BaseActivityJava {
             TextView cLabel = new TextView(this);
             cLabel.setText(key + " (Forensic Geometry)");
             cLabel.setTextColor(getTextColor());
-            cLabel.setTextSize(12f);
+            cLabel.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
             cCard.addView(cLabel);
             
             content.addView(cCard, getCardParams());
@@ -334,8 +334,7 @@ public class UiGalleryActivity extends BaseActivityJava {
             
             TextView label = new TextView(this);
             label.setText(rt + "\n" + (int)rad + "px");
-            UiArchitect.applyText(this, label, "TEXT_LABEL");
-            label.setTextSize(8f);
+            UiArchitect.applyText(this, label, "TEXT_MINI");
             label.setTextColor(getTextColor());
             label.setGravity(Gravity.CENTER);
             box.addView(label);
@@ -534,7 +533,7 @@ public class UiGalleryActivity extends BaseActivityJava {
         UiArchitect.ValidatedInputComponent validatedInput = createValidatedInputBox(
             "INLINE VALIDATED INPUT BOX",
             "Enter 8-character Agent ID (e.g. " + dynamicSelfId + ")",
-            android.R.drawable.ic_menu_edit,
+            com.jdroidx.jfindme.R.drawable.ic_edit,
             new UiArchitect.TextValidator() {
                 @Override
                 public boolean validate(String text) {
@@ -616,7 +615,7 @@ public class UiGalleryActivity extends BaseActivityJava {
         blp2.bottomMargin = scale(8);
         actionRow.addView(btnMultiOption, blp2);
 
-        View btnValidation = createIconButton("TEST ACTIONABLE VALIDATION DIALOG", android.R.drawable.ic_menu_edit, v -> {
+        View btnValidation = createIconButton("TEST ACTIONABLE VALIDATION DIALOG", com.jdroidx.jfindme.R.drawable.ic_edit, v -> {
             showActionableValidationDialog(
                 "Cache Synchronization Notice",
                 "Local SQLite database contains 14 tables synchronized with cloud telemetry. Would you like to optimize indexes?",
@@ -694,8 +693,8 @@ public class UiGalleryActivity extends BaseActivityJava {
 
             TextView btnText = new TextView(this);
             btnText.setText(stage.name());
-            btnText.setTextColor(isActive ? Color.WHITE : getTextColor());
-            btnText.setTextSize(10f);
+            btnText.setTextColor(isActive ? getGradientOverlayText() : getTextColor());
+            btnText.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
             btnText.setTypeface(null, Typeface.BOLD);
             stageBtn.addView(btnText);
 
@@ -743,7 +742,7 @@ public class UiGalleryActivity extends BaseActivityJava {
         TextView tv = new TextView(this);
         tv.setText(auditText);
         tv.setTextColor(getSecondaryTextColor());
-        tv.setTextSize(9f);
+        tv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         tv.setTypeface(Typeface.MONOSPACE);
         matrix.addView(tv);
 
@@ -769,7 +768,7 @@ public class UiGalleryActivity extends BaseActivityJava {
             TextView tv = new TextView(this);
             tv.setText(col);
             tv.setTextColor(getGradientStart());
-            tv.setTextSize(8f);
+            tv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
             tv.setTypeface(null, Typeface.BOLD);
             header.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
@@ -796,7 +795,7 @@ public class UiGalleryActivity extends BaseActivityJava {
                 TextView tv = new TextView(this);
                 tv.setText(val);
                 tv.setTextColor(getTextColor());
-                tv.setTextSize(8f);
+                tv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
                 row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             }
             table.addView(row);
@@ -811,7 +810,7 @@ public class UiGalleryActivity extends BaseActivityJava {
         TextView footer = new TextView(this);
         footer.setText("Forensic Integrity: Any change to 'UiScalingMatrixTable.java' will physically propagate through this matrix waterfall to all enterprise nodes.");
         footer.setTextColor(getSecondaryTextColor());
-        footer.setTextSize(8f);
+        footer.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         footer.setGravity(Gravity.CENTER);
         footer.setPadding(40, 20, 40, 100);
         container.addView(footer);

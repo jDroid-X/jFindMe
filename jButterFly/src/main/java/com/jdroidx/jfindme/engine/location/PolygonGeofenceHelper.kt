@@ -65,6 +65,27 @@ object PolygonGeofenceHelper {
         return inside
     }
 
+    // [Variables] pointLat, pointLng, vertices, minDist, results, j | [Constants] MIN_POLYGON_VERTICES | [Dependencies] Location.distanceBetween | [Integration Points] TrackingService, GisSpatialEngine
+    /**
+     * Compute approximate minimum distance in meters from (pointLat, pointLng) to the polygon boundary vertices/edges.
+     * Used by Safe-Zone Dwell Battery Relaxation to determine proximity to boundary perimeter.
+     */
+    fun minDistanceToEdgesMeters(pointLat: Double, pointLng: Double, vertices: List<LatLngPoint>): Double {
+        if (vertices.size < MIN_POLYGON_VERTICES) return Double.MAX_VALUE
+        var minDist = Double.MAX_VALUE
+        val results = FloatArray(1)
+        var j = vertices.size - 1
+        for (i in vertices.indices) {
+            val v2 = vertices[i]
+            android.location.Location.distanceBetween(pointLat, pointLng, v2.latitude, v2.longitude, results)
+            if (results[0] < minDist) {
+                minDist = results[0].toDouble()
+            }
+            j = i
+        }
+        return minDist
+    }
+
     /**
      * Serialize vertices to compact JSON.
      */

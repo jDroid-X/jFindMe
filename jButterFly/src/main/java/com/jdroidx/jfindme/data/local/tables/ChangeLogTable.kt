@@ -10,6 +10,14 @@ import org.json.JSONObject
  * 📝 change_log: Forensic Change Audit Ledger for all Device state mutations.
  * Categories: Profile, Pairing_Devices, Family_and_Friends, Safehouse
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "ChangeLogTable"
+ * [Dependencies]       : ContentValues, SQLiteDatabase, FirebaseComm
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object ChangeLogTable {
     const val TABLE_NAME = "change_log"
 

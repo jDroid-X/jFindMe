@@ -6,6 +6,14 @@ import com.jdroidx.jfindme.utils.SystemLogger
  * GeohashHelper: Handles spatial queries and Geohash generation for efficient tracking.
  * Main -> Tracking Engine -> GeohashHelper
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "GeohashHelper"
+ * [Dependencies]       : SystemLogger
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object GeohashHelper {
     private const val TAG = "GeohashHelper"
     private const val BASE32 = "0123456789bcdefghjkmnpqrstuvwxyz"

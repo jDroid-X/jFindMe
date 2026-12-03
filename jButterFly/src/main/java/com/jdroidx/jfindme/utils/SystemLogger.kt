@@ -14,6 +14,14 @@ import java.util.concurrent.TimeUnit
  * SystemLogger: Enterprise-grade logging with standardized tagging and color-coded simulation.
  * ASYNC PROTOCOL: All IO is offloaded to a background thread pool to protect MainLooper stability.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "SystemLogger"
+ * [Dependencies]       : Context, Log, DatabaseHelper
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object SystemLogger {
     private const val GLOBAL_TAG = "jFindMe_SysLog"
     private const val MAX_LOG_AGE_DAYS = 7L

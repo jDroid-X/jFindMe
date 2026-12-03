@@ -103,16 +103,28 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
         header.setOrientation(LinearLayout.VERTICAL);
         applyGlobalHeaderGeometry(header);
 
-        // Header Title Row (with help icon)
+        // Header Title Row (with back navigation & title)
+        // [Variables] titleRow, backBtn, tvTitle, hTop, bPad | [Constants] None | [Dependencies] UiArchitect, ImageView | [Integration Points] Header Navigation SSOT
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         
+        int hTop = getResponsiveHeaderTopQuota();
+        ImageView backBtn = new ImageView(this);
+        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
+        backBtn.setColorFilter(getGradientOverlayText());
+        int bPad = scale(12);
+        backBtn.setPadding(0, hTop + bPad / 2, bPad * 2, bPad / 2);
+        backBtn.setContentDescription("Back");
+        backBtn.setClickable(true);
+        backBtn.setFocusable(true);
+        backBtn.setOnClickListener(v -> finish());
+        titleRow.addView(backBtn);
+
         TextView tvTitle = new TextView(this);
         tvTitle.setText("LOCATION LOGS");
         tvTitle.setTextColor(getGradientOverlayText());
         UiArchitect.applyText(this, tvTitle, "TEXT_HEADER");
-        int hTop = getResponsiveHeaderTopQuota();
         tvTitle.setPadding(0, hTop, 0, 0);
         titleRow.addView(tvTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         
@@ -188,7 +200,7 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
         UiArchitect.applyText(this, tvDays, "TEXT_MINI");
         pillBox.addView(tvDays);
 
-        // ≡ƒÜÇ QA Fix: Global UI Architecture Sync! Use the official ListItem engine.
+        // 🚀 QA Fix: Global UI Architecture Sync! Use the official ListItem engine.
         View storageCap = com.jdroidx.jfindme.ui.base.ListItemTable.createRow(
             this, 
             "ROW_STORAGE", 
@@ -197,13 +209,12 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
             pillBox
         );
         
-        // ≡ƒº▒ L7 Aesthetic Sync: Disable row-wide click to prevent 'Double-Tap' focus lag on nested EditText
+        // 🧪 L7 Aesthetic Sync: Disable row-wide click to prevent 'Double-Tap' focus lag on nested EditText
         storageCap.setFocusable(false);
         storageCap.setClickable(false);
         
         LinearLayout.LayoutParams capLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        capLp.setMargins(0, 0, 0, hSideGap);
-        content.addView(storageCap, capLp);
+        capLp.setMargins(0, hSideGap, 0, hSideGap);
 
         // --- LAYER 1: MAP ENGINE (With Embedded Distance) ---
         LinearLayout mapCard = new LinearLayout(this);
@@ -268,7 +279,6 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
         replayCard.setPadding(rPad, rPad, rPad, rPad);
 
         tvTrackLabel = new TextView(this);
-        updateTrackLabel();
         tvTrackLabel.setTextColor(getGradientStart());
         UiArchitect.applyText(this, tvTrackLabel, "TEXT_MINI");
         tvTrackLabel.setTypeface(null, Typeface.BOLD);
@@ -288,7 +298,7 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
         targetSelectorWrap.setPadding(tsPad, tsPad, tsPad, tsPad);
         
         targetAvatarView = new ImageView(this);
-        int avSize = scale(48);
+        int avSize = UiArchitect.getUniversalAvatarSize(this);
         targetAvatarView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         android.graphics.drawable.GradientDrawable gRing = new android.graphics.drawable.GradientDrawable();
         gRing.setShape(android.graphics.drawable.GradientDrawable.OVAL);
@@ -326,6 +336,8 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
         
         applyAccessibility(targetSelectorWrap, "SELECT TRACKING TARGET");
         replayCard.addView(targetSelectorWrap);
+
+        updateTrackLabel();
 
         // Time Selection Grid (2x2)
         android.widget.GridLayout timeGrid = new android.widget.GridLayout(this);
@@ -371,7 +383,7 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
         TextView lblSpeed = new TextView(this);
         lblSpeed.setText("REPLAY SPEED:");
         lblSpeed.setTextColor(getSecondaryTextColor());
-        lblSpeed.setTextSize(10);
+        lblSpeed.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         lblSpeed.setTypeface(null, Typeface.BOLD);
         lblSpeed.setPadding(0, 0, scale(10), 0);
         speedRow.addView(lblSpeed);
@@ -381,7 +393,7 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
         for (int spd : speeds) {
             TextView btnSpd = new TextView(this);
             btnSpd.setText(spd + "x");
-            btnSpd.setTextSize(10);
+            btnSpd.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
             btnSpd.setTypeface(null, Typeface.BOLD);
             btnSpd.setGravity(Gravity.CENTER);
             btnSpd.setPadding(scale(14), scale(6), scale(14), scale(6));
@@ -415,10 +427,13 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
         content.addView(createSectionHeader("DETAILED LOCATION LOGS"));
         logsContainer = new LinearLayout(this);
         logsContainer.setOrientation(LinearLayout.VERTICAL);
-        // ≡ƒÜÇ QA Fix: Force Clipping Disable to enable floating shadows on all data segments
+        // 🚀 QA Fix: Force Clipping Disable to enable floating shadows on all data segments
         logsContainer.setClipToPadding(false);
         logsContainer.setClipChildren(false);
         content.addView(logsContainer);
+
+        // 🛡️ Forensic Storage Override: Anchored at bottom of scrollable content
+        content.addView(storageCap, capLp);
 
         mainScrollView.addView(content);
         root.addView(mainScrollView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
@@ -790,10 +805,13 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
                 Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_history_no_forensic_segments), Toast.LENGTH_SHORT).show();
                 if (tvWaypointsCount != null) tvWaypointsCount.setText("0 WAYPOINTS LOADED SECURELY");
             } else {
-                historyPoints = points;
-                drawStaticPath(points);
-                calculateAnalytics(points);
-                if (tvWaypointsCount != null) tvWaypointsCount.setText(points.size() + " WAYPOINTS LOADED SECURELY");
+                // ⏱️ Chronological Sequence Sync: Sort ASCENDING for forward route replay and correct start/end markers
+                List<UserLocation> ascPoints = new ArrayList<>(points);
+                ascPoints.sort((a, b) -> Long.compare(a.getLongTimestamp(), b.getLongTimestamp()));
+                historyPoints = ascPoints;
+                drawStaticPath(historyPoints);
+                calculateAnalytics(historyPoints);
+                if (tvWaypointsCount != null) tvWaypointsCount.setText(historyPoints.size() + " WAYPOINTS LOADED SECURELY");
             }
         });
 
@@ -840,15 +858,9 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
 
         viewModel.fetchTrackingTargets(this);
         
-        // --- Intent Linkage Protocol (Case Insensitive) ---
-        currentTargetUid = getIntent().getStringExtra("TARGET_UID");
-        if (currentTargetUid == null || currentTargetUid.isEmpty()) {
-            currentTargetUid = getIntent().getStringExtra("target_uid");
-        }
-        currentTargetName = getIntent().getStringExtra("TARGET_NAME");
-        if (currentTargetName == null || currentTargetName.isEmpty()) {
-            currentTargetName = getIntent().getStringExtra("target_name");
-        }
+        // --- Intent Linkage Protocol via NavigationContracts SSOT ---
+        currentTargetUid = com.jdroidx.jfindme.ui.navigation.NavigationContracts.extractTargetUid(getIntent());
+        currentTargetName = com.jdroidx.jfindme.ui.navigation.NavigationContracts.extractTargetName(getIntent());
         
         if (currentTargetUid == null || currentTargetUid.isEmpty()) {
             // 🛡️ Human-In-The-Loop Fallback: Default to Self device when launched directly from main drawer
@@ -876,13 +888,23 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
         }
     }
 
+    private String cleanTargetName(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return "";
+        return raw.replaceAll("(?i)\\s*[\\[\\(]LINKED.*[\\]\\)]", "")
+                  .replaceAll("(?i)\\s*[\\[\\(]Active.*[\\]\\)]", "")
+                  .trim();
+    }
+
     private void updateTrackLabel() {
-        // [Variables] resolvedName, selfAgentId, myUid, isSelf, name
+        // [Variables] resolvedName, selfAgentId, myUid, isSelf, name, cleanRaw
         // [Dependencies] DevicePresentationResolver, DeviceIdentityHelper, FirebaseAuth
         // [Integration Points] HistoryActivity ⟷ DevicePresentationResolver SSOT
+        if (currentTargetName != null) {
+            currentTargetName = cleanTargetName(currentTargetName);
+        }
         String resolvedName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, currentTargetUid, currentTargetName);
         if (resolvedName != null && !resolvedName.isEmpty() && !resolvedName.equals("Device")) {
-            currentTargetName = resolvedName;
+            currentTargetName = cleanTargetName(resolvedName);
         }
 
         String myUid = FirebaseAuth.getInstance().getUid();
@@ -898,17 +920,18 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
             } catch (Exception ignored) {}
         }
 
-        String name = (currentTargetName != null && !currentTargetName.isEmpty()) ? 
-            currentTargetName.toUpperCase() : 
-            (isSelf ? "MY DEVICE (LOCAL LOGS)" : ("AGENT_" + currentTargetUid));
+        String canonicalId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(currentTargetUid);
+        String displayName = (currentTargetName != null && !currentTargetName.isEmpty()) ? 
+            currentTargetName : 
+            (isSelf ? "My Device (Host)" : ("Device " + canonicalId));
 
         if (tvTrackLabel != null) {
-            tvTrackLabel.setText("CURRENT TRACK: " + name);
+            tvTrackLabel.setText("CURRENT TRACK: " + displayName.toUpperCase());
             tvTrackLabel.setAlpha(1.0f);
         }
 
         if (tvSelectTarget != null) {
-            tvSelectTarget.setText(name);
+            tvSelectTarget.setText(displayName);
         }
 
         if (targetAvatarView != null) {
@@ -1004,7 +1027,7 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
         long to = parseEpochMillis(toObj);
         if (to < from) to = from;
         
-        String fromDateStr = new java.text.SimpleDateFormat("MMM dd", java.util.Locale.getDefault()).format(new java.util.Date(from));
+        String fromDateStr = new java.text.SimpleDateFormat("MMM dd, yyyy", java.util.Locale.getDefault()).format(new java.util.Date(from));
         String fromTimeStr = new java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault()).format(new java.util.Date(from));
         String toTimeStr = new java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault()).format(new java.util.Date(to));
         
@@ -1018,13 +1041,14 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
             long mins = durationMs / 60000L;
             stayDurationStr = mins + "m stay";
         } else {
-            stayDurationStr = pings + (pings == 1 ? " Fix" : " Fixes");
+            stayDurationStr = pings + (pings == 1 ? " Ping" : " Pings");
         }
         
+        // Exact Session Title matching image styling with high-fidelity telemetry
         if (durationMs >= 60000L && !fromTimeStr.equals(toTimeStr)) {
-            tvLabel.setText("📍 " + fromDateStr + " • " + fromTimeStr + " - " + toTimeStr + " (" + stayDurationStr + ")");
+            tvLabel.setText("⏱️ SESSION (" + pings + " PINGS) • " + fromDateStr + " | " + fromTimeStr + " TO " + toTimeStr);
         } else {
-            tvLabel.setText("📍 " + fromDateStr + " • " + fromTimeStr + " (" + stayDurationStr + ")");
+            tvLabel.setText("⏱️ SESSION (" + pings + " PINGS) • " + fromDateStr + " | " + fromTimeStr);
         }
         tvLabel.setTextColor(getGradientStart());
         tvLabel.setTypeface(null, Typeface.BOLD);
@@ -1057,14 +1081,26 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
         
         Object speedObj = session.get("speed");
         float spdVal = (speedObj instanceof Number) ? ((Number) speedObj).floatValue() : 0f;
-        String speedStr = (spdVal > 0) ? String.format(java.util.Locale.US, "%.1f km/h", spdVal * 3.6f) : "Resting";
+        String speedStr;
+        if (spdVal >= 1.0f) {
+            speedStr = String.format(java.util.Locale.US, "%.1f km/h", spdVal * 3.6f);
+        } else {
+            speedStr = durationMs >= 60000L ? ("Stationary (" + stayDurationStr + ")") : "0.0 km/h (Resting)";
+        }
         
         Object batObj = session.get("battery");
         int batVal = (batObj instanceof Number) ? ((Number) batObj).intValue() : -1;
+        if (batVal < 0 && currentTargetUid != null) {
+            try {
+                com.jdroidx.jfindme.data.repository.DeviceRepository db = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
+                int liveBat = db.getLatestBatteryLevel(currentTargetUid);
+                if (liveBat >= 0) batVal = liveBat;
+            } catch (Exception ignored) {}
+        }
         String battery = (batVal >= 0) ? (batVal + "%") : "--";
         
-        rowStats.addView(createMiniStat("📍", pings + " Fixes"));
-        rowStats.addView(createMiniStat("🚗", speedStr));
+        rowStats.addView(createMiniStat("📍", pings + " Pings"));
+        rowStats.addView(createMiniStat(spdVal >= 1.0f ? "🚙" : "🛑", speedStr));
         rowStats.addView(createMiniStat("🔋", battery));
         
         outer.addView(rowStats);

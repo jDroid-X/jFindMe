@@ -11,6 +11,14 @@ import java.util.Map;
  * Manages all depth-based shadows and corner radius hierarchies.
  * Follows the 10-property "Enterprise Matrix" and 5-stage Universal Design rules.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "SystemGeometryTable"
+ * [Dependencies]       : Context, Color, View
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class SystemGeometryTable {
 
     public static class GeometryRecord {

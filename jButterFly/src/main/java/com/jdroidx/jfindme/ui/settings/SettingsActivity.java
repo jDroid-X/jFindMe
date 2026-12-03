@@ -1,5 +1,6 @@
 package com.jdroidx.jfindme.ui.settings;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -19,6 +20,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.ViewFlipper;
 import com.jdroidx.jfindme.BuildConfig;
 import com.jdroidx.jfindme.data.repository.DeviceRepository;
 import com.jdroidx.jfindme.ui.auth.AuthActivity;
@@ -50,38 +52,44 @@ import com.jdroidx.jfindme.data.remote.FirebaseComm;
 import com.google.firebase.auth.FirebaseAuth;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * 🛠️ SettingsActivity: Master Control Hub & Dual-Tab Architectural Console
+ * ============================================================================
+ * [Variables]          : settingsController, settingsViewModel, activeDialogs
+ * [Constants]          : TAG, PREF_SETTINGS_ACTIVE_TAB
+ * [Dependencies]       : BaseActivityJava, SettingsDialogManager, ValuebaseRegistry, RegistryManager
+ * [Integration Points] : MapActivity, NetworkGatewayActivity, FamilyFriendsActivity
+ * ============================================================================
+ * 🛠️ SettingsActivity: Android OS Settings 4-Level Hierarchical Control Hub (V5.0 Enterprise OOPS MVC)
  *
- * RESTORATION & DUAL-TAB REDESIGN (Enterprise OOPS MVC / MVVM Closed-Loop Standard):
- * - Tab 1: UNIVERSAL SETTINGS (Cross-screen SSOT global configurations, high-to-low priority encapsulation, parent/child reactive bindings)
- * - Tab 2: SCREEN MODULES (Screen-wise direct launch cards, live dynamic badges, interactive instant search filter)
+ * HIERARCHY:
+ * - Level 0: Root Dashboard (Global Instant Search + 11 Master Categories w/ Live Dynamic Summaries)
+ * - Level 1: Category Sub-Heading Page (Grouped Sections w/ Breadcrumb Navigation & Quick Actions)
+ * - Level 2: Feature & Parameter Detail Page (Interactive Switches, Nested Options, Sliders & Tiles)
+ * - Level 3: Terminal Edit / HITL Verification Modal (Bounds validation, Guardian PIN gates, Circular Sync)
  *
- * Human-in-the-Loop Resilience:
- * 1. Zero screen flickers: Live value mutation updates card subtitles in-place without jarring delayedSafeRecreate().
- * 2. Active tab persistence: User remains on their chosen tab across configuration changes and device rotations.
- * 3. Searchable screen matrix: Instant multi-keyword search across all 28 screen modules.
- * 4. Asynchronous live telemetry badges: Dynamic device counts, safe zone counts, battery % and version tags.
- * 5. Crash-proof activity resolution: Safe-launch boundary with user-facing diagnostic alert.
+ * Circular Sync (Start -> End -> Start in Sync):
+ * - PreferenceBindingBridge + SettingsPageNavigator propagate every mutation in-place across
+ *   Level 3 -> Level 2 -> Level 1 -> Level 0 without activity recreation or screen flicker.
  */
 public class SettingsActivity extends BaseActivityJava {
 
     private final String TAG = "SettingsActivity";
     private static final String PREF_SETTINGS_ACTIVE_TAB = "settings_active_tab";
 
-    // Tab Switcher Elements
-    private LinearLayout tabUniversalBtn;
-    private LinearLayout tabScreensBtn;
-    private TextView tvTabUniversal;
-    private TextView tvTabScreens;
-    private ScrollView scrollUniversal;
-    private ScrollView scrollScreens;
-    private int activeTab = 0; // 0: Universal Settings, 1: Screen Modules
+    // Hierarchical Navigation & Reactive Binding Engines
+    private ViewFlipper pageFlipper;
+    private SettingsPageNavigator navigator;
+    private final PreferenceBindingBridge bindingBridge = new PreferenceBindingBridge();
+    private TextView tvHeaderTitle;
+    private TextView tvHeaderSubtitle;
+    private ImageView headerBackBtn;
+    private androidx.activity.OnBackPressedCallback settingsBackCallback = null;
 
-    // In-Place Dynamic Subtitle Mutators (Tab 1 Universal Settings)
+    // In-Place Dynamic Subtitle Mutators (Preserved for dialog compatibility & routed via PreferenceBindingBridge)
     private TextView tvPingIntervalVal;
     private TextView tvStealthCadenceVal;
     private TextView tvMotionDutyVal;
@@ -121,10 +129,6 @@ public class SettingsActivity extends BaseActivityJava {
     private TextView tvFailoverSmsVal;
     private TextView tvGoogleMapsApiKeyVal;
 
-    // [Variables]: settingsController, settingsModel, tvSparkPlanQuotaVal, tvDeadReckoningVal, tvPresencePulseVal, tvDeviceGroupVal, tvStorageRetentionVal, tvGeocodeCacheVal, tvDatabaseEngineTtlVal
-    // [Constants]: None
-    // [Dependencies]: SettingsController, SettingsModel, TextView
-    // [Integration Points]: Dynamic OOPS MVC Two-Way Data Binding for Cards 7, 7B, 7C
     private SettingsController settingsController;
     private SettingsModel settingsModel;
     private TextView tvSparkPlanQuotaVal;
@@ -149,15 +153,17 @@ public class SettingsActivity extends BaseActivityJava {
     private TextView tvButterflyApproachWindowVal;
     private TextView tvButterflyTacticalRadiusVal;
 
-    // Live Badges (Tab 2 Screen Modules)
+    // Live Async Metrics Cache (for Screen Modules & Root Dashboard)
+    private volatile int cachedRosterCount = -1;
+    private volatile int cachedSafeZoneCount = -1;
+    private volatile int cachedHistoryCount = -1;
     private TextView badgeRosterTv;
     private TextView badgeZonesTv;
     private TextView badgeHistoryTv;
     private TextView badgeHealthTv;
     private TextView badgeProfileTv;
 
-    // [Variables] permissionsHubHeaderView, tvPermissionsSummaryVal, badgePermissionsTv, permissionToggleBindings, isRefreshingPermissionToggles
-    // [Constants] None | [Dependencies] ProfilePermissionsManager, SwitchCompat | [Integration Points] Card 1B Device Permissions & ACL Hub
+    // Permissions Hub Live Bindings
     private View permissionsHubHeaderView;
     private TextView tvPermissionsSummaryVal;
     private TextView badgePermissionsTv;
@@ -177,31 +183,49 @@ public class SettingsActivity extends BaseActivityJava {
         }
     }
     private final List<PermissionToggleBinding> permissionToggleBindings = new ArrayList<>();
+    private androidx.appcompat.widget.SwitchCompat masterDefaultPermSwitch = null;
+    private TextView masterDefaultPermStatusTv = null;
+    private TextView[] permissionFilterPills = null;
+    private LinearLayout sec1CardRef = null;
+    private LinearLayout sec2CardRef = null;
+    private LinearLayout sec3CardRef = null;
+    private LinearLayout sec4CardRef = null;
 
-    // Search Matrix for Screen Cards
-    private static class ScreenCardHolder {
-        final View cardView;
-        final String searchTag;
-        ScreenCardHolder(View cardView, String searchTag) {
-            this.cardView = cardView;
-            this.searchTag = searchTag.toLowerCase(Locale.US);
+    public void selectPermissionFilter(int filterIdx) {
+        if (permissionFilterPills == null || permissionFilterPills.length < 5) return;
+        for (int j = 0; j < 5; j++) {
+            boolean sel = (j == filterIdx);
+            if (permissionFilterPills[j] != null) {
+                permissionFilterPills[j].setTextColor(sel ? Color.WHITE : getTextColor());
+                permissionFilterPills[j].setBackground(getSolidDrawable(sel ? getGradientStart() : getCardColor(), scaleRadius(16)));
+            }
         }
+        if (sec1CardRef != null) sec1CardRef.setVisibility(filterIdx == 0 || filterIdx == 1 ? View.VISIBLE : View.GONE);
+        if (sec2CardRef != null) sec2CardRef.setVisibility(filterIdx == 0 || filterIdx == 2 ? View.VISIBLE : View.GONE);
+        if (sec3CardRef != null) sec3CardRef.setVisibility(filterIdx == 0 || filterIdx == 3 ? View.VISIBLE : View.GONE);
+        if (sec4CardRef != null) sec4CardRef.setVisibility(filterIdx == 0 || filterIdx == 4 ? View.VISIBLE : View.GONE);
     }
-    private final List<ScreenCardHolder> screenCardHolders = new ArrayList<>();
+
+    // Root Search Matrix Holders
+    private LinearLayout rootCategoriesContainer;
+    private LinearLayout rootSearchResultsContainer;
+    private EditText rootSearchEt;
+    private View rootClearSearchBtn;
+    private boolean dialogLostFocus = false;
 
     @Override
     protected View createLayout() {
-        // [Variables]: settingsController, settingsModel | [Constants]: None | [Dependencies]: SettingsController, SettingsModel | [Integration Points]: OOPS MVC Initialization
         if (settingsController == null) {
             settingsController = new SettingsController(this);
             settingsModel = settingsController.loadSettings();
         }
+        bindingBridge.clear();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(getPrimaryColor());
 
-        // ─── 1. MASTER HEADER MATRIX ──────────────────────────────────────────
+        // ─── 1. MASTER HEADER MATRIX (Breadcrumb-Aware) ───────────────────────
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         applyGlobalHeaderGeometry(header);
@@ -210,107 +234,95 @@ public class SettingsActivity extends BaseActivityJava {
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        ImageView backBtn = new ImageView(this);
-        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
-        backBtn.setColorFilter(getGradientOverlayText());
-        int bSize = scale(60);
+        headerBackBtn = new ImageView(this);
+        headerBackBtn.setImageResource(android.R.drawable.ic_menu_revert);
+        headerBackBtn.setColorFilter(getGradientOverlayText());
+        int bSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int hdrIconPad = Math.max(4, bSize / 6);
+        headerBackBtn.setPadding(hdrIconPad, hdrIconPad, hdrIconPad, hdrIconPad);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(bSize, bSize);
         bLp.setMargins(0, 0, scale(20), 0);
-        backBtn.setLayoutParams(bLp);
-        backBtn.setOnClickListener(v -> getOnBackPressedDispatcher().onBackPressed());
-        titleRow.addView(backBtn);
+        headerBackBtn.setLayoutParams(bLp);
+        headerBackBtn.setOnClickListener(v -> getOnBackPressedDispatcher().onBackPressed());
+        titleRow.addView(headerBackBtn);
 
-        TextView title = new TextView(this);
-        title.setText("CONTROL HUB");
-        title.setTextColor(getGradientOverlayText());
-        title.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_HEADER"));
-        title.setTypeface(null, Typeface.BOLD);
-        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        titleRow.addView(title);
+        tvHeaderTitle = new TextView(this);
+        tvHeaderTitle.setText("SETTINGS & CONTROL HUB");
+        tvHeaderTitle.setTextColor(getGradientOverlayText());
+        tvHeaderTitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_HEADER"));
+        tvHeaderTitle.setTypeface(null, Typeface.BOLD);
+        tvHeaderTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        titleRow.addView(tvHeaderTitle);
 
-        // Master Reset Defaults Button
         ImageView resetDefaultsBtn = new ImageView(this);
         resetDefaultsBtn.setImageResource(android.R.drawable.ic_menu_rotate);
         resetDefaultsBtn.setColorFilter(getGradientOverlayText());
-        int rPad = scale(15);
-        resetDefaultsBtn.setPadding(rPad, rPad, rPad, rPad);
+        resetDefaultsBtn.setPadding(hdrIconPad, hdrIconPad, hdrIconPad, hdrIconPad);
         resetDefaultsBtn.setContentDescription("Restore Recommended Defaults");
         resetDefaultsBtn.setOnClickListener(v -> promptRestoreDefaults());
-        titleRow.addView(resetDefaultsBtn, new LinearLayout.LayoutParams(scale(80), scale(80)));
+        titleRow.addView(resetDefaultsBtn, new LinearLayout.LayoutParams(bSize, bSize));
 
-        // Master Theme Switcher
         ImageView themeToggle = new ImageView(this);
-        themeToggle.setImageResource(getResolvedThemeId() == 1 ? android.R.drawable.ic_menu_day : android.R.drawable.ic_menu_recent_history);
+        themeToggle.setImageResource(isDarkTheme() ? android.R.drawable.ic_menu_day : android.R.drawable.ic_menu_recent_history);
         themeToggle.setColorFilter(getGradientOverlayText());
-        int tPad = scale(15);
-        themeToggle.setPadding(tPad, tPad, tPad, tPad);
+        themeToggle.setPadding(hdrIconPad, hdrIconPad, hdrIconPad, hdrIconPad);
         themeToggle.setContentDescription("Toggle Theme");
         themeToggle.setOnClickListener(v -> {
-            int current = prefs.getInt("theme_id", 0);
-            int totalThemes = ThemeManager.THEMES.length;
-            RegistryManager.setThemeId(this, (current + 1) % totalThemes);
+            ThemeManager.cycleNextAestheticTheme(this);
+            onPreferenceUpdated(RegistryManager.KEY_SYSTEM_DEFAULT_THEME);
+            onPreferenceUpdated(RegistryManager.KEY_THEME_ID);
             safeRecreate();
         });
-        titleRow.addView(themeToggle, new LinearLayout.LayoutParams(scale(80), scale(80)));
+        titleRow.addView(themeToggle, new LinearLayout.LayoutParams(bSize, bSize));
 
         header.addView(titleRow);
 
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Enterprise Engine Architecture & Configuration Matrix");
-        subtitle.setTextColor(getGradientOverlayText());
-        subtitle.setAlpha(0.85f);
-        subtitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
-        header.addView(subtitle);
+        tvHeaderSubtitle = new TextView(this);
+        tvHeaderSubtitle.setText("Android OS Hierarchical Settings · jFindMe Control Matrix");
+        tvHeaderSubtitle.setTextColor(getGradientOverlayText());
+        tvHeaderSubtitle.setAlpha(0.85f);
+        tvHeaderSubtitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
+        header.addView(tvHeaderSubtitle);
 
         root.addView(header);
 
-        // ─── 2. DUAL-TAB SEGMENTED CONTROLLER ─────────────────────────────────
-        root.addView(buildSegmentedTabBar());
+        // ─── 2. HIERARCHICAL VIEW FLIPPER & NAVIGATOR ─────────────────────────
+        pageFlipper = new android.widget.ViewFlipper(this);
+        LinearLayout.LayoutParams flipperLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f);
+        root.addView(pageFlipper, flipperLp);
 
-        // ─── 3. TAB 1: UNIVERSAL SETTINGS CONTAINER ───────────────────────────
-        scrollUniversal = new ScrollView(this);
-        scrollUniversal.setVerticalScrollBarEnabled(false);
-        scrollUniversal.addView(buildUniversalSettingsContent());
-
-        // ─── 4. TAB 2: SCREEN MODULES CONTAINER ───────────────────────────────
-        scrollScreens = new ScrollView(this);
-        scrollScreens.setVerticalScrollBarEnabled(false);
-        scrollScreens.addView(buildScreensNavigationContent());
-
-        // Attach scroll containers to root
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f);
-        root.addView(scrollUniversal, scrollLp);
-        root.addView(scrollScreens, scrollLp);
-
-        // Restore previously selected tab or intent override (supports ACTIVE_TAB, EXTRA_ACTIVE_TAB, ACTIVE_TAB_INDEX)
-        int savedTab = prefs.getInt(PREF_SETTINGS_ACTIVE_TAB, 0);
-        String startTab = null;
-        if (getIntent() != null) {
-            startTab = getIntent().getStringExtra("ACTIVE_TAB");
-            if (startTab == null) startTab = getIntent().getStringExtra("EXTRA_ACTIVE_TAB");
-            if (startTab == null) {
-                int idx = getIntent().getIntExtra("ACTIVE_TAB_INDEX", -1);
-                if (idx == 1) startTab = "SCREENS";
-                else if (idx == 0) startTab = "UNIVERSAL";
+        navigator = new SettingsPageNavigator(pageFlipper, tvHeaderTitle, tvHeaderSubtitle);
+        navigator.setRootPage(
+            "ROOT",
+            "SETTINGS & CONTROL HUB",
+            "Android OS Hierarchical Settings · 11 Master Categories",
+            buildRootDashboardPage(),
+            new SettingsPageNavigator.SettingsPageLifecycle() {
+                @Override public void onPageResume() { refreshAllBindings(); }
+                @Override public void onPermissionResult() { refreshPermissionToggleStates(); refreshAllBindings(); }
+                @Override public void onRefreshSummaries() { refreshAllBindings(); }
             }
-        }
-        if ("SCREENS".equalsIgnoreCase(startTab)) {
-            savedTab = 1;
-        } else if ("UNIVERSAL".equalsIgnoreCase(startTab)) {
-            savedTab = 0;
-        }
-        switchTab(savedTab);
+        );
 
-        if (getIntent() != null && getIntent().getBooleanExtra("SCROLL_TO_PERMISSIONS", false)) {
-            switchTab(0);
-            if (scrollUniversal != null) {
-                scrollUniversal.post(() -> {
-                    if (permissionsHubHeaderView != null) {
-                        scrollUniversal.smoothScrollTo(0, permissionsHubHeaderView.getTop());
+        // Register Back Dispatcher for clean Level 3 -> 2 -> 1 -> 0 -> Exit popping
+        if (settingsBackCallback == null) {
+            settingsBackCallback = new androidx.activity.OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    if (navigator != null && navigator.popPage()) {
+                        return;
                     }
-                });
-            }
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                }
+            };
+            getOnBackPressedDispatcher().addCallback(this, settingsBackCallback);
+        } else {
+            settingsBackCallback.setEnabled(true);
         }
+
+        // Resolve initial deep-link route (SCROLL_TO_PERMISSIONS, CATEGORY_ID, ACTIVE_TAB)
+        resolveInitialRoute(getIntent());
 
         // Asynchronously load real-time database badges for Screen Modules
         loadLiveMetricsForScreens();
@@ -319,1060 +331,2313 @@ public class SettingsActivity extends BaseActivityJava {
     }
 
     @Override
+    public void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        resolveInitialRoute(intent);
+    }
+
+    private final BroadcastReceiver syncBroadcastReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (com.jdroidx.jfindme.engine.alert.NotificationPolicyController.ACTION_NOTIFICATION_POLICY_CHANGED.equals(action) ||
+                "ACTION_ROSTER_REFRESH".equals(action)) {
+                if (navigator != null) {
+                    navigator.notifyRefreshAll();
+                }
+                refreshPermissionToggleStates();
+                refreshAllBindings();
+            }
+        }
+    };
+
+    @Override
     protected void onResume() {
         super.onResume();
+        if (navigator != null) {
+            navigator.dispatchOnResume();
+        }
         refreshPermissionToggleStates();
+        try {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(com.jdroidx.jfindme.engine.alert.NotificationPolicyController.ACTION_NOTIFICATION_POLICY_CHANGED);
+            filter.addAction("ACTION_ROSTER_REFRESH");
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(this, syncBroadcastReceiver, filter, false);
+            androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(this)
+                .registerReceiver(syncBroadcastReceiver, new IntentFilter("ACTION_ROSTER_REFRESH"));
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        try {
+            unregisterReceiver(syncBroadcastReceiver);
+        } catch (Exception ignored) {}
+        try {
+            androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(this)
+                .unregisterReceiver(syncBroadcastReceiver);
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus) {
+            dialogLostFocus = true;
+        } else if (dialogLostFocus) {
+            dialogLostFocus = false;
+            onPreferenceUpdated(null);
+            refreshPermissionToggleStates();
+        }
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, @androidx.annotation.NonNull String[] permissions, @androidx.annotation.NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (navigator != null) {
+            navigator.dispatchOnPermissionResult();
+        }
         refreshPermissionToggleStates();
     }
 
-    /**
-     * Builds the interactive 2-Tab Segmented Selector.
-     */
-    private View buildSegmentedTabBar() {
-        LinearLayout tabRow = new LinearLayout(this);
-        tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        tabRow.setGravity(Gravity.CENTER_VERTICAL);
-        int pad = getResponsivePaddingQuota();
-        tabRow.setPadding(pad * 2, pad, pad * 2, pad);
+    // ========================================================================
+    // 🏛️ OOPS MVC STATE RETENTION (Configuration Change & Screen Orientation Sync)
+    // ========================================================================
 
-        LinearLayout tabHolder = new LinearLayout(this);
-        tabHolder.setOrientation(LinearLayout.HORIZONTAL);
-        tabHolder.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, scale(90)));
-        tabHolder.setBackground(getSolidDrawable(getCardColor(), scaleRadius(45)));
-        tabHolder.setPadding(scale(8), scale(8), scale(8), scale(8));
+    private static final String KEY_SETTINGS_CATEGORY_ID = "settings_saved_category_id";
+    private static final String KEY_SETTINGS_SUB_HEADING_ID = "settings_saved_sub_heading_id";
+    private static final String KEY_SETTINGS_SEARCH_QUERY = "settings_saved_search_query";
+    private static final String KEY_SETTINGS_SCROLL_Y = "settings_saved_scroll_y";
 
-        // Tab 1: Universal Settings
-        tabUniversalBtn = new LinearLayout(this);
-        tabUniversalBtn.setOrientation(LinearLayout.HORIZONTAL);
-        tabUniversalBtn.setGravity(Gravity.CENTER);
-        tabUniversalBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f));
-        tabUniversalBtn.setClickable(true);
-        tabUniversalBtn.setFocusable(true);
-        tabUniversalBtn.setOnClickListener(v -> switchTab(0));
+    @Override
+    protected void onSaveCurrentState(Bundle outState) {
+        if (outState == null) return;
+        if (navigator != null) {
+            String cat = navigator.getActiveCategoryId();
+            String sub = navigator.getActiveSubHeadingId();
+            int scroll = navigator.getTopScrollY();
+            if (cat != null) outState.putString(KEY_SETTINGS_CATEGORY_ID, cat);
+            if (sub != null) outState.putString(KEY_SETTINGS_SUB_HEADING_ID, sub);
+            if (scroll > 0) outState.putInt(KEY_SETTINGS_SCROLL_Y, scroll);
+        }
+        if (rootSearchEt != null && rootSearchEt.getText() != null) {
+            String q = rootSearchEt.getText().toString();
+            if (!q.trim().isEmpty()) {
+                outState.putString(KEY_SETTINGS_SEARCH_QUERY, q);
+            }
+        }
+    }
 
-        tvTabUniversal = new TextView(this);
-        tvTabUniversal.setText("🌐 UNIVERSAL SETTINGS");
-        tvTabUniversal.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
-        tvTabUniversal.setGravity(Gravity.CENTER);
-        tabUniversalBtn.addView(tvTabUniversal);
+    @Override
+    protected void onUiRebuilt(Bundle savedState) {
+        if (savedState == null) return;
 
-        // Tab 2: Screen Modules
-        tabScreensBtn = new LinearLayout(this);
-        tabScreensBtn.setOrientation(LinearLayout.HORIZONTAL);
-        tabScreensBtn.setGravity(Gravity.CENTER);
-        tabScreensBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f));
-        tabScreensBtn.setClickable(true);
-        tabScreensBtn.setFocusable(true);
-        tabScreensBtn.setOnClickListener(v -> switchTab(1));
+        // 1. Restore search query
+        String query = savedState.getString(KEY_SETTINGS_SEARCH_QUERY, null);
+        if (query != null && !query.trim().isEmpty() && rootSearchEt != null) {
+            rootSearchEt.setText(query);
+            applyGlobalSearchFilter(query);
+        }
 
-        tvTabScreens = new TextView(this);
-        tvTabScreens.setText("📱 SCREEN MODULES");
-        tvTabScreens.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
-        tvTabScreens.setGravity(Gravity.CENTER);
-        tabScreensBtn.addView(tvTabScreens);
+        // 2. Restore hierarchical navigation state (Category & Sub-Heading)
+        String catId = savedState.getString(KEY_SETTINGS_CATEGORY_ID, null);
+        String subId = savedState.getString(KEY_SETTINGS_SUB_HEADING_ID, null);
+        final int scrollY = savedState.getInt(KEY_SETTINGS_SCROLL_Y, 0);
 
-        tabHolder.addView(tabUniversalBtn);
-        tabHolder.addView(tabScreensBtn);
-        tabRow.addView(tabHolder);
-
-        return tabRow;
+        if (catId != null && !catId.isEmpty() && !"ROOT".equals(catId)) {
+            navigator.popToRoot();
+            openCategoryPage(catId, subId, false);
+            if (scrollY > 0 && navigator != null) {
+                navigator.restoreTopScrollY(scrollY);
+            }
+        } else if (scrollY > 0 && navigator != null) {
+            navigator.restoreTopScrollY(scrollY);
+        }
     }
 
     /**
-     * Switches between Universal Settings (Tab 0) and Screen Modules (Tab 1) with state persistence.
+     * Deep-Link Router preserving 100% backward compatibility for PrivacyActivity, NotifActivity, and MapActivity.
      */
-    private void switchTab(int index) {
-        activeTab = index;
-        prefs.edit().putInt(PREF_SETTINGS_ACTIVE_TAB, index).apply();
+    private void resolveInitialRoute(Intent intent) {
+        if (intent == null || navigator == null) return;
+        String categoryId = intent.getStringExtra("CATEGORY_ID");
+        String subHeadingId = intent.getStringExtra("SUB_HEADING_ID");
 
-        if (index == 0) {
-            scrollUniversal.setVisibility(View.VISIBLE);
-            scrollScreens.setVisibility(View.GONE);
+        if (intent.getBooleanExtra("SCROLL_TO_PERMISSIONS", false)) {
+            categoryId = SettingsHierarchyRegistry.CATEGORY_PERMISSIONS;
+            intent.removeExtra("SCROLL_TO_PERMISSIONS");
+        } else if (categoryId == null) {
+            String startTab = intent.getStringExtra("ACTIVE_TAB");
+            if (startTab == null) startTab = intent.getStringExtra("EXTRA_ACTIVE_TAB");
+            if (startTab == null && intent.getIntExtra("ACTIVE_TAB_INDEX", -1) == 1) {
+                startTab = "SCREENS";
+            }
+            if ("SCREENS".equalsIgnoreCase(startTab)) {
+                categoryId = SettingsHierarchyRegistry.CATEGORY_SCREEN_MODULES;
+            }
+        }
 
-            tabUniversalBtn.setBackground(getSolidDrawable(getGradientStart(), scaleRadius(40)));
-            tvTabUniversal.setTextColor(getGradientOverlayText());
-            tvTabUniversal.setTypeface(null, Typeface.BOLD);
+        if (categoryId != null && !categoryId.isEmpty()) {
+            intent.removeExtra("CATEGORY_ID");
+            intent.removeExtra("SUB_HEADING_ID");
+            intent.removeExtra("ACTIVE_TAB");
+            intent.removeExtra("EXTRA_ACTIVE_TAB");
+            navigator.popToRoot();
+            openCategoryPage(categoryId, subHeadingId);
+        }
+    }
 
-            tabScreensBtn.setBackgroundColor(Color.TRANSPARENT);
-            tvTabScreens.setTextColor(getTextColor());
-            tvTabScreens.setTypeface(null, Typeface.NORMAL);
+    private void refreshAllBindings() {
+        if (settingsController != null) {
+            settingsModel = settingsController.loadSettings();
+        }
+        bindingBridge.refreshAll();
+    }
+
+    private void onPreferenceUpdated(String prefKey) {
+        if (settingsController != null) {
+            settingsModel = settingsController.loadSettings();
+        }
+        if (prefKey != null) {
+            bindingBridge.notifyKeyChanged(prefKey);
         } else {
-            scrollUniversal.setVisibility(View.GONE);
-            scrollScreens.setVisibility(View.VISIBLE);
-
-            tabScreensBtn.setBackground(getSolidDrawable(getGradientStart(), scaleRadius(40)));
-            tvTabScreens.setTextColor(getGradientOverlayText());
-            tvTabScreens.setTypeface(null, Typeface.BOLD);
-
-            tabUniversalBtn.setBackgroundColor(Color.TRANSPARENT);
-            tvTabUniversal.setTextColor(getTextColor());
-            tvTabUniversal.setTypeface(null, Typeface.NORMAL);
+            bindingBridge.refreshAll();
         }
     }
 
     // ──────────────────────────────────────────────────────────────────────────
-    // 🌐 TAB 1: UNIVERSAL SETTINGS (High-to-Low Priority Context Encapsulation)
+    // 🏠 LEVEL 0: MASTER SETTINGS DASHBOARD (Android OS Heading Items + Search)
     // ──────────────────────────────────────────────────────────────────────────
 
-    private View buildUniversalSettingsContent() {
+    private View buildRootDashboardPage() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         int setPad = getResponsivePaddingQuota();
-        content.setPadding(setPad * 2, setPad / 2, setPad * 2, setPad * 4);
+        content.setPadding(setPad * 2, setPad, setPad * 2, setPad * 4);
 
-        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        btnLp.setMargins(0, scale(10), 0, scale(10));
-
-        // ══════════════════════════════════════════════════════════════════════
-        // CARD 1: 🛡️ CHILD PROTECTION & MASTER SECURITY (Priority 1)
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_child_protection_master_security_priority));
-        LinearLayout secCard = new LinearLayout(this);
-        secCard.setOrientation(LinearLayout.VERTICAL);
-
-        boolean isChildWard = RegistryManager.isChildWardMode(this);
-        final boolean[] isProgrammaticChildSwitch = {false};
-        final androidx.appcompat.widget.SwitchCompat[] childSwitchRef = new androidx.appcompat.widget.SwitchCompat[1];
-
-        View childModeSwitch = UiArchitect.createSwitch(this, "Master Child / Ward Protection (Tamper-Proof)", isChildWard, (v, isChecked) -> {
-            if (isProgrammaticChildSwitch[0]) return;
-            if (!isChecked) {
-                String storedPin = RegistryManager.getGuardianPin(this);
-                if (storedPin != null && !storedPin.trim().isEmpty()) {
-                    showPinPromptForChildMode(childSwitchRef[0], isProgrammaticChildSwitch, storedPin);
-                    return;
-                }
-            }
-            RegistryManager.setChildWardMode(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Child Safety Mode", isChecked ? "Child protection locked. Location shut-off restricted." : "Child mode deactivated.", false, 2500, null, null);
-        });
-
-        // Resolve direct SwitchCompat reference for zero-flicker in-place reversion
-        if (childModeSwitch instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) childModeSwitch;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                if (vg.getChildAt(i) instanceof androidx.appcompat.widget.SwitchCompat) {
-                    childSwitchRef[0] = (androidx.appcompat.widget.SwitchCompat) vg.getChildAt(i);
-                    break;
-                }
-            }
-        }
-        secCard.addView(childModeSwitch, btnLp);
-
-        String currentPin = RegistryManager.getGuardianPin(this);
-        String pinStatus = (currentPin != null && !currentPin.trim().isEmpty()) ? "●●●● (PIN Configured & Active)" : "Not Set (Click to Establish Master PIN)";
-        secCard.addView(createSettingTile("GUARDIAN MASTER SECURITY PIN", pinStatus, com.jdroidx.jfindme.R.drawable.ic_privacy_lock, v -> showGuardianMasterPinDialog(), tv -> tvGuardianPinVal = tv), btnLp);
-
-        String primeTarget = RegistryManager.getPrimeTargetDeviceId(this);
-        secCard.addView(createSettingTile("PRIMARY CHILD / WARD TARGET DEVICE", "Target ID: " + primeTarget + " (Priority 0 Monitored Ward)", com.jdroidx.jfindme.R.drawable.ic_family_friends, v -> showPrimeTargetDeviceDialog(), tv -> tvPrimeTargetVal = tv), btnLp);
-
-        String primeName = RegistryManager.getPrimeTargetName(this);
-        secCard.addView(createSettingTile("PRIMARY CHILD / WARD TARGET NAME", "Target Name: " + primeName + " (Priority 0 Monitored Ward Name)", com.jdroidx.jfindme.R.drawable.ic_user_profile, v -> showPrimeTargetNameDialog(), tv -> tvPrimeTargetNameVal = tv), btnLp);
-
-        String hostId = RegistryManager.getCircleHostDeviceId(this);
-        secCard.addView(createSettingTile("ROOT CIRCLE HOST DEVICE ID", "Host ID: " + hostId + " (Master Guardian Silicon Anchor)", com.jdroidx.jfindme.R.drawable.ic_privacy_lock, v -> showCircleHostIdDialog(), tv -> tvCircleHostIdVal = tv), btnLp);
-
-        String hostName = RegistryManager.getCircleHostName(this);
-        secCard.addView(createSettingTile("ROOT CIRCLE HOST NAME", "Host Name: " + hostName + " (Circle Authority Anchor)", com.jdroidx.jfindme.R.drawable.ic_user_profile, v -> showCircleHostNameDialog(), tv -> tvCircleHostNameVal = tv), btnLp);
-
-        String activeCircle = RegistryManager.getActiveGroup(this);
-        if (activeCircle == null || activeCircle.isEmpty() || activeCircle.equals("DEFAULT_GROUP")) activeCircle = RegistryManager.getEffectiveActiveGroup(this);
-        secCard.addView(createSettingTile("PRIMARY CIRCLE GROUP PARTITION", "Active Circle: " + activeCircle + " (Shared SSOT Group)", com.jdroidx.jfindme.R.drawable.ic_family_friends, v -> showActiveCircleGroupDialog(), tv -> tvActiveCircleGroupVal = tv), btnLp);
-
-        String localRole = RegistryManager.getRoleFamily(this, "Master Guardian");
-        secCard.addView(createSettingTile("LOCAL DEVICE ROLE IN CIRCLE", "Assigned Role: " + localRole + " (Social Authority Tier)", com.jdroidx.jfindme.R.drawable.ic_user_profile, v -> showLocalDeviceRoleDialog(), tv -> tvLocalDeviceRoleVal = tv), btnLp);
-
-        int pauseMins = RegistryManager.getLocationPauseDurationMin(this);
-        secCard.addView(createSettingTile("LOCATION PAUSE APPROVAL WINDOW", "Window: " + pauseMins + " Min (Standby pause duration before auto-resume)", android.R.drawable.ic_menu_recent_history, v -> showLocationPauseDurationDialog(), tv -> tvPauseDurationVal = tv), btnLp);
-
-        int pinTtl = prefs.getInt("pairing_pin_ttl_minutes", 5);
-        secCard.addView(createSettingTile("PAIRING PIN EXPIRY TTL", "TTL: " + pinTtl + " Min (NIST SP 800-63B pairing countdown)", com.jdroidx.jfindme.R.drawable.ic_location_history, v -> showPinTtlSelectionDialog(), tv -> tvPinTtlVal = tv), btnLp);
-
-        String purgePhrase = RegistryManager.getPurgeSafetyPhrase(this);
-        String displayPhrase = purgePhrase.startsWith("SHA256:") ? "●●●●●●●● (Encrypted)" : purgePhrase;
-        secCard.addView(createSettingTile("MASTER PURGE SAFETY PASSWORD", "Passphrase: " + displayPhrase + " (Required for factory wipe)", com.jdroidx.jfindme.R.drawable.ic_privacy_lock, v -> showPurgeSafetyPhraseDialog(), tv -> tvPurgePhraseVal = tv), btnLp);
-
-        content.addView(secCard, getCardParams());
-
-        // ══════════════════════════════════════════════════════════════════════
-        // CARD 1B: 🔐 DEVICE PERMISSIONS & ACCESS CONTROL HUB (Unified Priority 1B)
-        // ══════════════════════════════════════════════════════════════════════
-        buildPermissionsHubCard(content, btnLp);
-
-        // ══════════════════════════════════════════════════════════════════════
-        // CARD 2: 🛰️ GPS SAMPLING CADENCE & BATTERY DEFENSE (Priority 2)
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_gps_cadence_battery_defense_priority));
-        LinearLayout gpsCard = new LinearLayout(this);
-        gpsCard.setOrientation(LinearLayout.VERTICAL);
-
-        long currInterval = RegistryManager.getTrackingInterval(this) / 1000;
-        String drainWarning = currInterval < 30 ? " ⚠️ HIGH BATTERY DRAIN" : "";
-        String pingSub = "Active Cadence: " + currInterval + "s" + drainWarning + " | Preset/Stepper Mode";
-        gpsCard.addView(createSettingTile("BATTERY OPTIMIZER & PING HUB", pingSub, com.jdroidx.jfindme.R.drawable.ic_device_health, v -> showBatteryOptimizerDialog(), tv -> tvPingIntervalVal = tv), btnLp);
-
-        gpsCard.addView(createSettingTile("OEM AUTOSTART & BATTERY SHIELD", "Punch through MIUI, OneUI, ColorOS, OriginOS background process killing across 15+ OEMs", com.jdroidx.jfindme.R.drawable.ic_device_health, v -> {
-            com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.showOemGuidanceDialog(this);
-        }, null), btnLp);
-
-        // Hardware Motion Co-Processor (Parent Switch)
-        boolean actRecogEnabled = RegistryManager.isActivityRecognitionEnabled(this);
-        final View[] dutyCycleContainer = new View[1];
-        View actRecogSwitch = UiArchitect.createSwitch(this, "Hardware Motion Co-Processor (Zero Still GPS)", actRecogEnabled, (v, isChecked) -> {
-            RegistryManager.setActivityRecognitionEnabled(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Motion Sentinel", isChecked ? "Hardware co-processor active (GPS sleeps when still)." : "Continuous background tracking preference active.", false, 2500, null, null);
-            if (dutyCycleContainer[0] != null) {
-                dutyCycleContainer[0].setAlpha(isChecked ? 1.0f : 0.45f);
-            }
-        });
-        gpsCard.addView(actRecogSwitch, btnLp);
-
-        // Child Duty Cycles
-        long stillInt = RegistryManager.getMotionStillIntervalMs(this) / 1000;
-        long vehInt = RegistryManager.getMotionVehicleIntervalMs(this) / 1000;
-        long walkInt = RegistryManager.getMotionWalkingIntervalMs(this) / 1000;
-        String motionSub = "Still: " + stillInt + "s | Car: " + vehInt + "s | Walk: " + walkInt + "s";
-        dutyCycleContainer[0] = createSettingTile("MOTION DUTY CYCLES CONFIGURATION", motionSub, com.jdroidx.jfindme.R.drawable.ic_settings_gears, v -> {
-            if (!RegistryManager.isActivityRecognitionEnabled(this)) {
-                UiArchitect.showSlideNotificationBanner(this, "Co-Processor Disabled", "Enable Hardware Motion Co-Processor above to engage duty cycles.", true, 2500, null, null);
-            }
-            showMotionDutyCyclesDialog();
-        }, tv -> tvMotionDutyVal = tv);
-        dutyCycleContainer[0].setAlpha(actRecogEnabled ? 1.0f : 0.45f);
-        gpsCard.addView(dutyCycleContainer[0], btnLp);
-
-        float currentDisp = RegistryManager.getMinDisplacementMeters(this);
-        String dispSub = "Displacement: " + (int) currentDisp + "m (Suppresses stationary GPS jitter)";
-        gpsCard.addView(createSettingTile("MINIMUM DISPLACEMENT FILTER", dispSub, android.R.drawable.ic_menu_compass, v -> showDisplacementDialog(), tv -> tvDisplacementVal = tv), btnLp);
-
-        boolean strictWait = RegistryManager.isStrictAccuracyWait(this);
-        View strictWaitSwitch = UiArchitect.createSwitch(this, "Wait for High-Accuracy GNSS Fix (< 10m)", strictWait, (v, isChecked) -> {
-            RegistryManager.setStrictAccuracyWait(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "GNSS Accuracy", isChecked ? "Waits for high-accuracy fix before publish." : "Fast fix mode enabled (lower latency).", false, 2500, null, null);
-        });
-        gpsCard.addView(strictWaitSwitch, btnLp);
-
-                // ⏰ STEALTH DORMANT CADENCE (APP CLOSED / BACKGROUND)
-        long stealthMins = RegistryManager.getStealthIntervalMins(this);
-        String stealthSub = "Cadence: " + stealthMins + " mins | Autonomous SIM & Alarm Sentinel";
-        gpsCard.addView(createSettingTile("STEALTH DORMANT CADENCE (APP CLOSED)", stealthSub, com.jdroidx.jfindme.R.drawable.ic_settings_gears, v -> showStealthCadenceDialog(), tv -> tvStealthCadenceVal = tv), btnLp);
-
-        content.addView(gpsCard, getCardParams());
-
-        // ══════════════════════════════════════════════════════════════════════
-        // CARD 3: 🛣️ ROAD ALIGNMENT & 2D KALMAN FILTERING (Priority 3)
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_road_alignment_motion_smoothing_priority));
-        LinearLayout roadCard = new LinearLayout(this);
-        roadCard.setOrientation(LinearLayout.VERTICAL);
-
-        boolean roadSmoothingEnabled = RegistryManager.isRoadSmoothingEnabled(this);
-        final View[] roadSensContainer = new View[1];
-        View roadSmoothingSwitch = UiArchitect.createSwitch(this, "Road Alignment & 2D Kalman Filter", roadSmoothingEnabled, (v, isChecked) -> {
-            RegistryManager.setRoadSmoothingEnabled(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Road Smoothing", isChecked ? "Kalman filtering and road-aligned azimuth active." : "Raw GNSS coordinates rendered without filter.", false, 2500, null, null);
-            if (roadSensContainer[0] != null) {
-                roadSensContainer[0].setAlpha(isChecked ? 1.0f : 0.45f);
-            }
-        });
-        roadCard.addView(roadSmoothingSwitch, btnLp);
-
-        float emaFactor = RegistryManager.getHeadingEmaFactor(this);
-        float kalNoise = RegistryManager.getKalmanMeasurementNoise(this);
-        String roadSub = "Heading EMA: " + emaFactor + " | Measurement Noise R: " + (int) kalNoise;
-        roadSensContainer[0] = createSettingTile("KALMAN SENSITIVITY & HEADING EMA", roadSub, com.jdroidx.jfindme.R.drawable.ic_nav_map, v -> {
-            if (!RegistryManager.isRoadSmoothingEnabled(this)) {
-                UiArchitect.showSlideNotificationBanner(this, "Kalman Disabled", "Enable Road Alignment & 2D Kalman Filter above to apply sensitivity.", true, 2500, null, null);
-            }
-            showRoadSmoothingSensitivityDialog();
-        }, tv -> tvRoadSmoothingVal = tv);
-        roadSensContainer[0].setAlpha(roadSmoothingEnabled ? 1.0f : 0.45f);
-        roadCard.addView(roadSensContainer[0], btnLp);
-
-        content.addView(roadCard, getCardParams());
-
-        // ══════════════════════════════════════════════════════════════════════
-        // CARD 4: 🌐 GEOFENCING SENTINEL & PERIMETER BOUNDARIES (Priority 4)
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_geofencing_sentinel_perimeter_boundaries_priority));
-        LinearLayout geoCard = new LinearLayout(this);
-        geoCard.setOrientation(LinearLayout.VERTICAL);
-
-        long currentJitterMs = RegistryManager.getGeofenceJitterDebounceMs(this);
-        String jitterSub = "Debounce: " + (currentJitterMs / 1000) + "s (Temporal boundary anti-flutter)";
-        geoCard.addView(createSettingTile("PERIMETER JITTER FILTER", jitterSub, android.R.drawable.ic_menu_recent_history, v -> showGeofenceJitterDialog(), tv -> tvJitterVal = tv), btnLp);
-
-        boolean latchEnabled = RegistryManager.isGeofenceLatchEnabled(this);
-        View latchSwitch = UiArchitect.createSwitch(this, "Dormancy State Latch (Anti-Duplicate)", latchEnabled, (v, isChecked) -> {
-            RegistryManager.setGeofenceLatchEnabled(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Perimeter Latch", isChecked ? "Dormant until opposite transition occurs." : "All perimeter events will trigger.", false, 2500, null, null);
-        });
-        geoCard.addView(latchSwitch, btnLp);
-
-        boolean snapEnabled = RegistryManager.isGeofenceSnapCenterEnabled(this);
-        View snapSwitch = UiArchitect.createSwitch(this, "Snap GPS to Safe Zone Centroid on Entry", snapEnabled, (v, isChecked) -> {
-            RegistryManager.setGeofenceSnapCenterEnabled(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Centroid Snapping", isChecked ? "GPS snaps to centroid inside perimeter." : "Raw GNSS coordinates preserved.", false, 2500, null, null);
-        });
-        geoCard.addView(snapSwitch, btnLp);
-
-        boolean localNotifEnabled = RegistryManager.isGeofenceLocalNotifEnabled(this);
-        View localNotifSwitch = UiArchitect.createSwitch(this, "Local Device Geofence Sound & Banner", localNotifEnabled, (v, isChecked) -> {
-            RegistryManager.setGeofenceLocalNotifEnabled(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Local Notifications", isChecked ? "OS alert pops when entering/exiting zones." : "Local alerts muted on this hardware.", false, 2500, null, null);
-        });
-        geoCard.addView(localNotifSwitch, btnLp);
-
-        boolean fcmEnabled = RegistryManager.isGeofenceFcmRelayEnabled(this);
-        View fcmSwitch = UiArchitect.createSwitch(this, "Cloud FCM Guardian Push Broadcast", fcmEnabled, (v, isChecked) -> {
-            RegistryManager.setGeofenceFcmRelayEnabled(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Cloud Push Relay", isChecked ? "Events broadcasted to remote guardian devices." : "Cloud push relay suspended.", false, 2500, null, null);
-        });
-        geoCard.addView(fcmSwitch, btnLp);
-
-        int defaultRadius = RegistryManager.getDefaultSafeZoneRadiusMeters(this);
-        String radiusSub = "Default Radius: " + defaultRadius + "m (Base safe zone perimeter)";
-        geoCard.addView(createSettingTile("DEFAULT SAFE ZONE RADIUS", radiusSub, com.jdroidx.jfindme.R.drawable.ic_safe_zone, v -> showDefaultRadiusDialog(), tv -> tvRadiusVal = tv), btnLp);
-
-        content.addView(geoCard, getCardParams());
-
-        // ══════════════════════════════════════════════════════════════════════
-        // CARD 5: 🚦 RAG TELEMETRY & ALERT THRESHOLDS (Priority 5)
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_rag_telemetry_alert_thresholds_priority));
-        LinearLayout ragCard = new LinearLayout(this);
-        ragCard.setOrientation(LinearLayout.VERTICAL);
-
-        int lowBat = RegistryManager.getLowBatteryThreshold(this);
-        String batSub = "Threshold: " + lowBat + "% (Triggers amber distress telemetry)";
-        ragCard.addView(createSettingTile("LOW BATTERY ALERT THRESHOLD", batSub, com.jdroidx.jfindme.R.drawable.ic_device_health, v -> showLowBatteryDialog(), tv -> tvLowBatteryVal = tv), btnLp);
-
-        int staleMins = RegistryManager.getStaleInactiveMinutes(this);
-        String staleSub = "Stale Window: " + staleMins + " Min (Marks node amber inactive)";
-        ragCard.addView(createSettingTile("INACTIVE STALE THRESHOLD (AMBER)", staleSub, android.R.drawable.ic_menu_recent_history, v -> showStaleInactiveDialog(), tv -> tvStaleVal = tv), btnLp);
-
-        int critHours = RegistryManager.getCriticalOfflineHours(this);
-        String critSub = "Offline Window: " + critHours + " Hours (Marks node red offline)";
-        ragCard.addView(createSettingTile("CRITICAL OFFLINE THRESHOLD (RED)", critSub, android.R.drawable.ic_dialog_alert, v -> showCriticalOfflineDialog(), tv -> tvCriticalOfflineVal = tv), btnLp);
-
-        int distThreshold = RegistryManager.getDistantDeviceThresholdMeters(this);
-        String distSub = "Panel Threshold: " + distThreshold + "m (Distance to float HUD panel)";
-        ragCard.addView(createSettingTile("DISTANT DEVICE PANEL THRESHOLD", distSub, android.R.drawable.ic_menu_compass, v -> showDistantDeviceThresholdDialog(), tv -> tvDistantVal = tv), btnLp);
-
-        int radarRadius = RegistryManager.getRadarProximityRadiusMeters(this);
-        String radarSub = "Radar Proximity Radius: " + radarRadius + "m (Sky blue highlight threshold)";
-        ragCard.addView(createSettingTile("RADAR PROXIMITY RADIUS", radarSub, android.R.drawable.ic_menu_compass, v -> showRadarProximityRadiusDialog(), tv -> tvRadarRadiusVal = tv), btnLp);
-
-        long locateTimeout = RegistryManager.getRemoteLocateTimeoutMs(this) / 1000;
-        String locateSub = "Remote Locate Timeout: " + locateTimeout + "s (Maximum GNSS response window)";
-        ragCard.addView(createSettingTile("REMOTE LOCATE TIMEOUT", locateSub, android.R.drawable.ic_menu_mylocation, v -> showRemoteLocateTimeoutDialog(), tv -> tvRemoteLocateTimeoutVal = tv), btnLp);
-
-        content.addView(ragCard, getCardParams());
-
-        // ══════════════════════════════════════════════════════════════════════
-        // CARD 5.5: 🔔 NOTIFICATION SETTINGS & VISIBILITY POLICIES (Priority 5.5)
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader("🔔 NOTIFICATION SETTINGS & VISIBILITY POLICIES"));
-        LinearLayout notifCard = new LinearLayout(this);
-        notifCard.setOrientation(LinearLayout.VERTICAL);
-
-        com.jdroidx.jfindme.engine.alert.NotificationPolicyController notifController =
-            com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(this);
-
-        // 1. Mandatory Security & Authentication (Always On / Mandatory)
-        View authNotifSwitch = UiArchitect.createSwitch(this, "Authentication & Security Alerts (Mandatory)", notifController.isAuthSecurityAllowed(), (v, isChecked) -> {
-            if (!isChecked) {
-                UiArchitect.showSlideNotificationBanner(this, "Authentication Mandatory", "Security & authentication notifications are required and remain active.", true, 3000, null, null);
-                // Revert
-                if (v instanceof androidx.appcompat.widget.SwitchCompat) {
-                    ((androidx.appcompat.widget.SwitchCompat) v).setChecked(true);
-                }
-                notifController.setSetting(com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_AUTH_SECURITY, true);
-                return;
-            }
-            notifController.setSetting(com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_AUTH_SECURITY, true);
-        });
-        notifCard.addView(authNotifSwitch, btnLp);
-
-        // 2. Device Sharing & Mesh Sync (Default: OFF / Silent)
-        View shareNotifSwitch = UiArchitect.createSwitch(this, "Device Sharing & Peer Sync Notifications", notifController.isDeviceSharingAllowed(), (v, isChecked) -> {
-            notifController.setSetting(com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_DEVICE_SHARING, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Device Sharing Alerts", isChecked ? "Device sharing & sync notifications enabled." : "Device sharing notifications silenced.", false, 2500, null, null);
-        });
-        notifCard.addView(shareNotifSwitch, btnLp);
-
-        // 3. Geofence Perimeter Transition Alerts (Default: OFF / Silent)
-        View geoNotifSwitch = UiArchitect.createSwitch(this, "Geofence Perimeter Breaches", notifController.isGeofenceAllowed(), (v, isChecked) -> {
-            notifController.setSetting(com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_GEOFENCE, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Geofence Alerts", isChecked ? "Perimeter breach notifications enabled." : "Perimeter alerts silenced.", false, 2500, null, null);
-        });
-        notifCard.addView(geoNotifSwitch, btnLp);
-
-        // 4. Butterfly Point Rendezvous (Default: OFF / Silent)
-        View butterflyNotifSwitch = UiArchitect.createSwitch(this, "Butterfly Rendezvous & Quorum Alerts", notifController.isButterflyAllowed(), (v, isChecked) -> {
-            notifController.setSetting(com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_BUTTERFLY, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Butterfly Rendezvous Alerts", isChecked ? "Rendezvous notifications enabled." : "Rendezvous notifications silenced.", false, 2500, null, null);
-        });
-        notifCard.addView(butterflyNotifSwitch, btnLp);
-
-        // 5. Low Battery Warning (Default: OFF / Silent)
-        View batteryNotifSwitch = UiArchitect.createSwitch(this, "Low Battery Warnings (<20%)", notifController.isBatteryAllowed(), (v, isChecked) -> {
-            notifController.setSetting(com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_BATTERY, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Battery Alerts", isChecked ? "Battery distress alerts enabled." : "Battery alerts silenced.", false, 2500, null, null);
-        });
-        notifCard.addView(batteryNotifSwitch, btnLp);
-
-        // 6. System Package Update Notifications (Default: OFF / Silent)
-        View updateNotifSwitch = UiArchitect.createSwitch(this, "System Update Progress & Ready Alerts", notifController.isSystemUpdateAllowed(), (v, isChecked) -> {
-            notifController.setSetting(com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_SYSTEM_UPDATES, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Update Alerts", isChecked ? "System update notifications enabled." : "System update notifications silenced.", false, 2500, null, null);
-        });
-        notifCard.addView(updateNotifSwitch, btnLp);
-
-        // 7. Silent Background Sentinel Channel (Default: ON / Silent MIN Priority)
-        View silentServiceSwitch = UiArchitect.createSwitch(this, "Silent Sentinel Status (Min Importance / No Pulsing)", notifController.isSilentForeground(), (v, isChecked) -> {
-            notifController.setSetting(com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_SILENT_FOREGROUND, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Sentinel Notification", isChecked ? "Foreground status clamped to silent minimum priority." : "Foreground status uses default priority.", false, 2500, null, null);
-        });
-        notifCard.addView(silentServiceSwitch, btnLp);
-
-        content.addView(notifCard, getCardParams());
-
-        // ══════════════════════════════════════════════════════════════════════
-        // CARD 6: 🔊 EMERGENCY ACOUSTIC BEACON & SOS SENTINEL (Priority 6)
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_emergency_acoustic_beacon_sos_sentinel));
-        LinearLayout sosCard = new LinearLayout(this);
-        sosCard.setOrientation(LinearLayout.VERTICAL);
-
-        int sirenSec = RegistryManager.getSirenDurationSec(this);
-        String sirenSub = "Duration: " + sirenSec + "s (Acoustic horn auto-silence timer)";
-        sosCard.addView(createSettingTile("SIREN AUTO-SILENCE DURATION", sirenSub, android.R.drawable.ic_lock_idle_alarm, v -> showSirenDurationDialog(), tv -> tvSirenDurationVal = tv), btnLp);
-
-        boolean vibeEnabled = RegistryManager.isSirenVibrationEnabled(this);
-        View vibeSwitch = UiArchitect.createSwitch(this, "Continuous Haptic Vibration with Siren", vibeEnabled, (v, isChecked) -> {
-            RegistryManager.setSirenVibrationEnabled(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Emergency Vibration", isChecked ? "Haptic motor pulses during acoustic siren." : "Vibration muted during siren.", false, 2500, null, null);
-        });
-        sosCard.addView(vibeSwitch, btnLp);
-
-        boolean dndEnabled = RegistryManager.isSirenDndBypassEnabled(this);
-        View dndSwitch = UiArchitect.createSwitch(this, "Do-Not-Disturb (DND) Audio Override", dndEnabled, (v, isChecked) -> {
-            RegistryManager.setSirenDndBypassEnabled(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "DND Override", isChecked ? "Siren plays at 100% volume even in Silent mode." : "Respects device volume and silent profile.", false, 2500, null, null);
-        });
-        sosCard.addView(dndSwitch, btnLp);
-
-        boolean confirmRequired = RegistryManager.isSosConfirmationRequired(this);
-        final View[] countdownContainer = new View[1];
-        View confirmSwitch = UiArchitect.createSwitch(this, "Require Explicit Confirmation Before Broadcast", confirmRequired, (v, isChecked) -> {
-            RegistryManager.setSosConfirmationRequired(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "SOS Confirmation", isChecked ? "User must confirm before emergency broadcast." : "Broadcast triggers immediately on activation.", false, 2500, null, null);
-            if (countdownContainer[0] != null) {
-                countdownContainer[0].setAlpha(isChecked ? 1.0f : 0.45f);
-            }
-        });
-        sosCard.addView(confirmSwitch, btnLp);
-
-        int countdownSec = RegistryManager.getSosCountdownSec(this);
-        String countdownSub = "Countdown: " + countdownSec + "s (Emergency abort cancellation window)";
-        countdownContainer[0] = createSettingTile("SOS CONFIRMATION COUNTDOWN", countdownSub, android.R.drawable.ic_menu_manage, v -> {
-            if (!RegistryManager.isSosConfirmationRequired(this)) {
-                UiArchitect.showSlideNotificationBanner(this, "Instant Mode Active", "Countdown timer bypassed when explicit confirmation is disabled.", false, 2500, null, null);
-            }
-            showSosCountdownDialog();
-        }, tv -> tvSosCountdownVal = tv);
-        countdownContainer[0].setAlpha(confirmRequired ? 1.0f : 0.45f);
-        sosCard.addView(countdownContainer[0], btnLp);
-
-        int cooldownSec = RegistryManager.getSosCooldownSec(this);
-        String cooldownSub = "Cooldown: " + cooldownSec + "s (Anti-duplicate trigger lockout)";
-        sosCard.addView(createSettingTile("SOS COOLDOWN LOCKOUT WINDOW", cooldownSub, android.R.drawable.ic_lock_idle_lock, v -> showSosCooldownDialog(), tv -> tvSosCooldownVal = tv), btnLp);
-
-        int ackTimeoutSec = RegistryManager.getSosAckTimeoutSec(this);
-        String ackSub = "Timeout: " + (ackTimeoutSec / 60) + " Min (Guardian acknowledgment reminder)";
-        sosCard.addView(createSettingTile("SOS ACKNOWLEDGMENT TIMEOUT", ackSub, android.R.drawable.ic_dialog_email, v -> showSosAckTimeoutDialog(), tv -> tvSosAckVal = tv), btnLp);
-
-        String fanoutScope = RegistryManager.getSosFanoutScope(this);
-        String fanoutSub = "Scope: " + fanoutScope.toUpperCase() + " (Contact distribution filter)";
-        sosCard.addView(createSettingTile("SOS FAN-OUT BROADCAST SCOPE", fanoutSub, android.R.drawable.ic_menu_share, v -> showSosFanoutScopeDialog(), tv -> tvSosFanoutVal = tv), btnLp);
-
-        boolean cancelPin = RegistryManager.isSosCancelRequiresPin(this);
-        View cancelPinSwitch = UiArchitect.createSwitch(this, "Require Master PIN to Cancel Active SOS", cancelPin, (v, isChecked) -> {
-            RegistryManager.setSosCancelRequiresPin(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "SOS Cancel Security", isChecked ? "PIN required to cancel active SOS." : "Cancellation immediate without authentication.", false, 2500, null, null);
-        });
-        sosCard.addView(cancelPinSwitch, btnLp);
-
-        content.addView(sosCard, getCardParams());
-
-        // ══════════════════════════════════════════════════════════════════════
-        // CARD 7: 📦 OFFLINE VAULT & ENGINE SENTINELS (Priority 7)
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_offline_vault_engine_sentinels_priority));
-        LinearLayout vaultCard = new LinearLayout(this);
-        vaultCard.setOrientation(LinearLayout.VERTICAL);
-
-        int maxQueue = RegistryManager.getOfflineQueueMaxPoints(this);
-        String queueSub = "Buffer Capacity: " + maxQueue + " Points (Circular offline queue)";
-        vaultCard.addView(createSettingTile("OFFLINE GPS VAULT CAPACITY", queueSub, com.jdroidx.jfindme.R.drawable.ic_location_history, v -> showOfflineQueueCapacityDialog(), tv -> tvOfflineQueueVal = tv), btnLp);
-
-        boolean wifiOnly = RegistryManager.isSyncWifiOnly(this);
-        View wifiSwitch = UiArchitect.createSwitch(this, "Deferred Offline Sync on Wi-Fi Only", wifiOnly, (v, isChecked) -> {
-            RegistryManager.setSyncWifiOnly(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Network Sync Policy", isChecked ? "Queued telemetry flushes only over unmetered Wi-Fi." : "Flushes over Cellular & Wi-Fi automatically.", false, 2500, null, null);
-        });
-        vaultCard.addView(wifiSwitch, btnLp);
-
-        // [Variables]: currentCacheCap, cacheSub, ttlSub, bgJobsLauncher
-        // [Constants]: Icon drawables
-        // [Dependencies]: RegistryManager, BackgroundJobsConfigDialog
-        // [Integration Points]: Card 7 Offline Vault & Sentinels, Database Vacuum & TTLs
-        View bgJobsLauncher = createIconButton("⚙️ 14 BACKGROUND JOBS & ENGINE SENTINELS", com.jdroidx.jfindme.R.drawable.ic_settings_gears, true, v -> BackgroundJobsConfigDialog.show(this));
-        vaultCard.addView(createSettingTile("DATABASE VACUUM & STORAGE RETENTION", "Rolling Retention: " + RegistryManager.getStorageRetentionDays(this) + " Days • WAL Compaction", android.R.drawable.ic_menu_manage, v -> showStorageRetentionDialog(), tv -> tvStorageRetentionVal = tv), btnLp);
-        int currentCacheCap = RegistryManager.getMaxGeocodeCacheSize(this);
-        String cacheSub = "Max Cap: " + currentCacheCap + " Entries (L7 Reverse Geocode Cache)";
-        vaultCard.addView(createSettingTile("REVERSE GEOCODE CACHE CAPACITY", cacheSub, android.R.drawable.ic_menu_mapmode, v -> showGeocodeCacheCapDialog(), tv -> tvGeocodeCacheVal = tv), btnLp);
-        String ttlSub = "Sync Queue: " + RegistryManager.getSyncQueueTtlHours(this) + "h • Logs: " + RegistryManager.getSysLogTtlHours(this) + "h • Page Limit: " + RegistryManager.getDefaultPageLimit(this);
-        vaultCard.addView(createSettingTile("DATABASE ENGINE TTL & QUERY LIMITS", ttlSub, android.R.drawable.ic_menu_preferences, v -> showDatabaseEngineTtlDialog(), tv -> tvDatabaseEngineTtlVal = tv), btnLp);
-        vaultCard.addView(bgJobsLauncher, btnLp);
-
-        content.addView(vaultCard, getCardParams());
-
-        // ══════════════════════════════════════════════════════════════════════
-        // CARD 7B: ☁️ FIREBASE SPARK PLAN & BANDWIDTH QUOTA SENTINEL
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_firebase_spark_plan_quota_sentinel));
-        LinearLayout sparkCard = new LinearLayout(this);
-        sparkCard.setOrientation(LinearLayout.VERTICAL);
-
-        String currentTier = RegistryManager.getFirebasePlanTier(this);
-        int dailyMb = RegistryManager.getSparkDailyDownloadMb(this);
-        int monthlyGb = RegistryManager.getSparkMonthlyDownloadGb(this);
-        String resetIst = RegistryManager.getSparkDailyResetTimeIst(this);
-        String planSub = "Plan: " + currentTier + " • Daily Cap: " + dailyMb + " MB (Resets ~" + resetIst + ") • Monthly Cap: " + monthlyGb + " GB";
-        
-        sparkCard.addView(createSettingTile(
-            "FIREBASE QUOTA & RESET RULES", 
-            planSub, 
-            android.R.drawable.ic_dialog_info, 
-            v -> showSparkPlanQuotaDialog(), 
-            tv -> tvSparkPlanQuotaVal = tv
-        ), btnLp);
-
-        boolean bwSaver = RegistryManager.isSparkBandwidthSaverEnabled(this);
-        View bwSaverSwitch = UiArchitect.createSwitch(
-            this, 
-            "Bandwidth Sentinel Guard (Save Quota)", 
-            bwSaver, 
-            (v, isChecked) -> {
-                RegistryManager.setSparkBandwidthSaverEnabled(this, isChecked);
-                UiArchitect.showSlideNotificationBanner(
-                    this, 
-                    "Bandwidth Guard Policy", 
-                    isChecked ? "Active: Deduplicates stationary GPS and enforces lean payload." : "Standard bandwidth mode active.", 
-                    false, 
-                    2500, 
-                    null, 
-                    null
-                );
-            }
-        );
-        sparkCard.addView(bwSaverSwitch, btnLp);
-
-        // [Variables]: deadReckoningRadius, deadReckoningSub, pulseIntervalMs, pulseSub, currentGroup, groupSub
-        // [Constants]: Icon drawables
-        // [Dependencies]: RegistryManager
-        // [Integration Points]: Card 7B Dynamic Telemetry, Dead-Reckoning, Presence Pulse & Group-By SSOT
-        float deadReckoningRadius = RegistryManager.getDeadReckoningRadiusMeters(this);
-        String deadReckoningSub = "Noise Gate: " + (int)deadReckoningRadius + "m • Suppresses Stationary GPS (97% Data Saving)";
-        sparkCard.addView(createSettingTile(
-            "SPATIAL DEAD-RECKONING NOISE GATE",
-            deadReckoningSub,
-            android.R.drawable.ic_menu_compass,
-            v -> showDeadReckoningRadiusDialog(),
-            tv -> tvDeadReckoningVal = tv
-        ), btnLp);
-
-        long pulseIntervalMs = RegistryManager.getPresencePulseIntervalMs(this);
-        String pulseSub = "Cadence: " + (pulseIntervalMs / 1000) + "s • 28-Byte Presence Pulse (Keeps Server Online)";
-        sparkCard.addView(createSettingTile(
-            "PRESENCE PULSE HEARTBEAT INTERVAL",
-            pulseSub,
-            android.R.drawable.ic_menu_recent_history,
-            v -> showPresencePulseIntervalDialog(),
-            tv -> tvPresencePulseVal = tv
-        ), btnLp);
-
-        String currentGroup = RegistryManager.getDeviceCorrespondingGroup(this);
-        String groupSub = "Hierarchy Group: " + currentGroup + " • Relative Group-By Partition";
-        sparkCard.addView(createSettingTile(
-            "DEVICE CORRESPONDING GROUP (GROUP-BY)",
-            groupSub,
-            android.R.drawable.ic_menu_myplaces,
-            v -> showDeviceGroupDialog(),
-            tv -> tvDeviceGroupVal = tv
-        ), btnLp);
-
-        String fleetMap = RegistryManager.getString(this, RegistryManager.KEY_FLEET_HARDWARE_MAP, RegistryManager.DEFAULT_FLEET_HARDWARE_MAP);
-        String fleetSub = "Dynamic Silicon Fleet: " + fleetMap;
-        sparkCard.addView(createSettingTile(
-            "DYNAMIC FLEET HARDWARE MAP",
-            fleetSub,
-            android.R.drawable.ic_menu_agenda,
-            v -> showFleetHardwareMapDialog(),
-            tv -> tvFleetHardwareMapVal = tv
-        ), btnLp);
-
-        String decomIds = RegistryManager.getString(this, RegistryManager.KEY_DECOMMISSIONED_AGENT_IDS, RegistryManager.DEFAULT_DECOMMISSIONED_AGENT_IDS);
-        String decomSub = "Excluded Ghost Nodes: " + decomIds;
-        sparkCard.addView(createSettingTile(
-            "DECOMMISSIONED GHOST NODES (BLACKLIST)",
-            decomSub,
-            android.R.drawable.ic_menu_delete,
-            v -> showDecommissionedAgentIdsDialog(),
-            tv -> tvDecommissionedAgentIdsVal = tv
-        ), btnLp);
-
-        String relMap = RegistryManager.getRelativeRolesMap(this);
-        String relSub = "Relative Roles Matrix: " + relMap;
-        sparkCard.addView(createSettingTile(
-            "DYNAMIC RELATIONAL ROLE MATRIX",
-            relSub,
-            android.R.drawable.ic_menu_share,
-            v -> showRelativeRolesMapDialog(),
-            tv -> tvRelativeRolesMapVal = tv
-        ), btnLp);
-
-        content.addView(sparkCard, getCardParams());
-
-        // ══════════════════════════════════════════════════════════════════════
-        // CARD 7C: 🔀 TELEMETRY FAILOVER & CLOSED-LOOP SENTINEL (PRIORITY 7C)
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_telemetry_failover_closed_loop_priority));
-        LinearLayout failoverCard = new LinearLayout(this);
-        failoverCard.setOrientation(LinearLayout.VERTICAL);
-
-        long ackTimeout = RegistryManager.getClosedLoopAckTimeoutMs(this);
-        String closedLoopAckSub = "Timeout: " + ackTimeout + "ms (Server ACK round-trip deadline before failover)";
-        failoverCard.addView(createSettingTile(
-            "CLOSED-LOOP SERVER ACK TIMEOUT",
-            closedLoopAckSub,
-            android.R.drawable.ic_dialog_info,
-            v -> showClosedLoopAckTimeoutDialog(),
-            tv -> tvClosedLoopTimeoutVal = tv
-        ), btnLp);
-
-        long shareTimeout = RegistryManager.getDeviceSharingTimeoutMs(this);
-        String shareTimeoutSub = "Deadline: " + (shareTimeout / 1000) + "s (Angel Butterfly progress & sync watchdog)";
-        failoverCard.addView(createSettingTile(
-            "DEVICE SHARING SYNC TIMEOUT",
-            shareTimeoutSub,
-            com.jdroidx.jfindme.R.drawable.ic_family_friends,
-            v -> showDeviceSharingTimeoutDialog(),
-            tv -> tvDeviceSharingTimeoutVal = tv
-        ), btnLp);
-
-        long pairingTimeout = RegistryManager.getPairingTimeoutMs(this);
-        String pairingTimeoutSub = "Validity: " + (pairingTimeout / 60000) + " Mins (Invite code & multi-device session TTL)";
-        failoverCard.addView(createSettingTile(
-            "PAIRING CODE EXPIRATION TIMEOUT",
-            pairingTimeoutSub,
-            com.jdroidx.jfindme.R.drawable.ic_settings_gears,
-            v -> showPairingTimeoutDialog(),
-            tv -> tvPairingTimeoutVal = tv
-        ), btnLp);
-
-        int maxFailures = RegistryManager.getMaxAckFailures(this);
-        String maxFailuresSub = "Threshold: " + maxFailures + " Timeouts (Circuit breaker threshold before route switch)";
-        failoverCard.addView(createSettingTile(
-            "CIRCUIT BREAKER FAILURE THRESHOLD",
-            maxFailuresSub,
-            android.R.drawable.ic_lock_idle_lock,
-            v -> showMaxAckFailuresDialog(),
-            tv -> tvMaxAckFailuresVal = tv
-        ), btnLp);
-
-        String smsTarget = RegistryManager.getFailoverSmsTarget(this);
-        String smsTargetSub = (smsTarget != null && !smsTarget.trim().isEmpty())
-            ? "Recipient: " + smsTarget + " (Level N3 zero-data beacon)"
-            : "Not Configured (Tap to set Emergency SOS SMS Number)";
-        failoverCard.addView(createSettingTile(
-            "BASEBAND SOS SMS BEACON TARGET",
-            smsTargetSub,
-            android.R.drawable.ic_dialog_email,
-            v -> showFailoverSmsDialog(),
-            tv -> tvFailoverSmsVal = tv
-        ), btnLp);
-
-        boolean smsFailoverEnabled = RegistryManager.isFailoverSmsEnabled(this);
-        View smsFailoverSwitch = UiArchitect.createSwitch(this, "Baseband SMS Failover (Zero-Data Beacon)", smsFailoverEnabled, (v, isChecked) -> {
-            RegistryManager.setFailoverSmsEnabled(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "SMS Failover", isChecked ? "SMS Beacon failover active when offline." : "SMS Failover deactivated.", false, 2500, null, null);
-        });
-        failoverCard.addView(smsFailoverSwitch, btnLp);
-
-        boolean isUnifiedSync = RegistryManager.isUnifiedDeviceIdSyncEnabled(this);
-        String unifiedSyncSub = isUnifiedSync
-            ? "Status: ACTIVE (Canonical single-path egress, zero HW_ duplication)"
-            : "Status: DUAL-PATH (Legacy mirror enabled: writes to both canonical & HW_)";
-        failoverCard.addView(createSettingTile(
-            "UNIFIED DEVICE ID RTDB SYNC",
-            unifiedSyncSub,
-            com.jdroidx.jfindme.R.drawable.ic_settings_gears,
-            v -> toggleUnifiedDeviceIdSync(),
-            tv -> tvUnifiedDeviceIdSyncVal = tv
-        ), btnLp);
-
-        content.addView(failoverCard, getCardParams());
-
-        // ══════════════════════════════════════════════════════════════════════
-        // CARD 8: 🗺️ MAP DISPLAY & GLOBAL AESTHETICS (Priority 8)
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_map_display_global_aesthetics_priority));
-        LinearLayout mapPrefsCard = new LinearLayout(this);
-        mapPrefsCard.setOrientation(LinearLayout.VERTICAL);
-
-        boolean isMetric = RegistryManager.isUnitMetric(this);
-        View unitToggle = UiArchitect.createSegmentedToggle(this, "METRIC (KM/H)", "IMPERIAL (MPH)", isMetric, isLeft -> {
-            RegistryManager.setUnitMetric(this, isLeft);
-            UiArchitect.showSlideNotificationBanner(this, "Units Preference", isLeft ? "Distance Units: Metric (km/h)" : "Distance Units: Imperial (mph)", false, 2500, null, null);
-        });
-        mapPrefsCard.addView(unitToggle, btnLp);
-
-        boolean currentCluster = RegistryManager.isSmartAvatarClusteringEnabled(this);
-        View clusterSwitch = UiArchitect.createSwitch(this, "Smart Avatar Clustering (10m grouping)", currentCluster, (v, isChecked) -> {
-            RegistryManager.setSmartAvatarClusteringEnabled(this, isChecked);
-            UiArchitect.showSlideNotificationBanner(this, "Clustering Updated", isChecked ? "Avatars within 10m will be grouped." : "Individual avatar pins active.", false, 2500, null, null);
-        });
-        mapPrefsCard.addView(clusterSwitch, btnLp);
-
-        // [Variables] mapThrottle, mapThrottleSub | [Constants] DEFAULT_RENDER_THROTTLE_MS = 350 | [Dependencies] RegistryManager, UiArchitect | [Integration Points] MapActivity Throttled Marker Rendering, CARD 8 Map Preferences
-        long mapThrottle = RegistryManager.getMapRenderThrottleMs(this);
-        String mapThrottleSub = "Render Throttle: " + mapThrottle + "ms (Sliding window prevents marker jitter)";
-        mapPrefsCard.addView(createSettingTile(
-            "MAP RENDER THROTTLE WINDOW",
-            mapThrottleSub,
-            android.R.drawable.ic_menu_agenda,
-            v -> showMapRenderThrottleDialog(),
-            tv -> tvMapThrottleVal = tv
-        ), btnLp);
-
-        // [Variables] clusterSpacing, clusterSpacingSub | [Constants] DEFAULT_CLUSTER_SPACING_DP = 64 | [Dependencies] RegistryManager, UiArchitect | [Integration Points] MultiMarkerEngine Anti-Overlap Offset, CARD 8 Map Preferences
-        int clusterSpacing = (int) Math.round(RegistryManager.getClusterSpacingDp(this));
-        String clusterSpacingSub = "Cluster Spacing: " + clusterSpacing + "dp (Minimum avatar separation distance)";
-        mapPrefsCard.addView(createSettingTile(
-            "ANTI-OVERLAP CLUSTER SPACING",
-            clusterSpacingSub,
-            android.R.drawable.ic_menu_sort_by_size,
-            v -> showClusterSpacingDialog(),
-            tv -> tvClusterSpacingVal = tv
-        ), btnLp);
-
-        // [Variables] distThreshold, distSub | [Constants] DEFAULT_DISTANT_METERS = 50 | [Dependencies] RegistryManager, UiArchitect | [Integration Points] MapActivity Floating Avatar HUD, CARD 8 Map Preferences
-        distThreshold = RegistryManager.getDistantDeviceThresholdMeters(this);
-        distSub = "Panel Threshold: " + distThreshold + "m (Distance to float HUD panel)";
-        mapPrefsCard.addView(createSettingTile(
-            "DISTANT DEVICE PANEL THRESHOLD",
-            distSub,
-            android.R.drawable.ic_menu_compass,
-            v -> showDistantDeviceThresholdDialog(),
-            tv -> tvDistantVal = tv
-        ), btnLp);
-
-        String mapApiKey = RegistryManager.getGoogleMapsApiKey(this);
-        String maskedKey = (mapApiKey != null && mapApiKey.length() > 10)
-            ? mapApiKey.substring(0, 8) + "..." + mapApiKey.substring(mapApiKey.length() - 4)
-            : "Default Key";
-        String mapKeySub = "Credentials: " + maskedKey + " (Tap to edit Google Cloud Maps API Key)";
-        mapPrefsCard.addView(createSettingTile(
-            "GOOGLE MAPS API CREDENTIALS",
-            mapKeySub,
-            com.jdroidx.jfindme.R.drawable.ic_nav_map,
-            v -> showGoogleMapsApiKeyDialog(),
-            tv -> tvGoogleMapsApiKeyVal = tv
-        ), btnLp);
-
-        mapPrefsCard.addView(createIconButton("GLOBAL UI & ICON ARCHITECT", com.jdroidx.jfindme.R.drawable.ic_edit, v -> safeLaunch(UiConfigActivity.class)), btnLp);
-        mapPrefsCard.addView(createIconButton("VISUAL THEME & COMPONENT GALLERY", com.jdroidx.jfindme.R.drawable.ic_nav_map, v -> safeLaunch(UiGalleryActivity.class)), btnLp);
-
-        content.addView(mapPrefsCard, getCardParams());
-
-        // ══════════════════════════════════════════════════════════════════════
-        // CARD 9: 🦋 BUTTERFLY POINT & RENDEZVOUS HUB (PRIORITY 9)
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_butterfly_point_rendezvous_hub_priority));
-        LinearLayout butterflyCard = new LinearLayout(this);
-        butterflyCard.setOrientation(LinearLayout.VERTICAL);
-
-        float arrivalRad = RegistryManager.getButterflyArrivalRadius(this);
-        String arrivalSub = "Perimeter: " + ((int) arrivalRad) + "m (Dynamic geofence arrival detection)";
-        butterflyCard.addView(createSettingTile(
-            "ARRIVAL DETECTION PERIMETER",
-            arrivalSub,
-            com.jdroidx.jfindme.R.drawable.ic_butterfly_point,
-            v -> showButterflyArrivalRadiusDialog(),
-            tv -> tvButterflyArrivalRadiusVal = tv
-        ), btnLp);
-
-        int expiryHrs = RegistryManager.getButterflyExpiryHours(this);
-        String expirySub = "Lifespan: " + expiryHrs + " Hours (Default auto-archive TTL window)";
-        butterflyCard.addView(createSettingTile(
-            "RENDEZVOUS EXPIRATION WINDOW",
-            expirySub,
-            android.R.drawable.ic_menu_recent_history,
-            v -> showButterflyExpiryDialog(),
-            tv -> tvButterflyExpiryVal = tv
-        ), btnLp);
-
-        float hystMeters = RegistryManager.getButterflyHysteresisMeters(this);
-        String hystSub = "Deadband: " + ((int) hystMeters) + "m (Anti-flutter arrival latch threshold)";
-        butterflyCard.addView(createSettingTile(
-            "ARRIVAL HYSTERESIS DEADBAND",
-            hystSub,
-            android.R.drawable.ic_menu_compass,
-            v -> showButterflyHysteresisDialog(),
-            tv -> tvButterflyHysteresisVal = tv
-        ), btnLp);
-
-        float maxDistKm = RegistryManager.getButterflyMaxDistanceKm(this);
-        String maxDistSub = "Safeguard: " + ((int) maxDistKm) + " km (Human-in-the-loop warning confirmation)";
-        butterflyCard.addView(createSettingTile(
-            "DISTANCE SAFEGUARD THRESHOLD",
-            maxDistSub,
-            android.R.drawable.ic_dialog_alert,
-            v -> showButterflyMaxDistanceDialog(),
-            tv -> tvButterflyMaxDistanceVal = tv
-        ), btnLp);
-
-        int timeoutHrs = RegistryManager.getButterflyInvitationTimeoutHours(this);
-        String timeoutSub = "Timeout: " + timeoutHrs + " Hours (Auto-revoke stale pending invitations)";
-        butterflyCard.addView(createSettingTile(
-            "INVITATION TIMEOUT (DEFAULT 24H)",
-            timeoutSub,
-            android.R.drawable.ic_menu_recent_history,
-            v -> showButterflyInvitationTimeoutDialog(),
-            tv -> tvButterflyInvitationTimeoutVal = tv
-        ), btnLp);
-
-        int graceMins = RegistryManager.getButterflyOverdueGraceMinutes(this);
-        String graceSub = "Grace Window: " + graceMins + " Minutes (Arrival window before auto-archive)";
-        butterflyCard.addView(createSettingTile(
-            "OVERDUE GRACE PERIOD (DEFAULT 2H)",
-            graceSub,
-            android.R.drawable.ic_menu_agenda,
-            v -> showButterflyOverdueGraceDialog(),
-            tv -> tvButterflyOverdueGraceVal = tv
-        ), btnLp);
-
-        int syncSec = RegistryManager.getButterflyForegroundSyncIntervalSec(this);
-        String syncSub = "Interval: " + syncSec + "s (Active rendezvous GPS motion cadence)";
-        butterflyCard.addView(createSettingTile(
-            "FOREGROUND TELEMETRY INTERVAL",
-            syncSub,
-            android.R.drawable.ic_menu_mylocation,
-            v -> showButterflyForegroundSyncDialog(),
-            tv -> tvButterflyForegroundSyncVal = tv
-        ), btnLp);
-
-        int maxDays = RegistryManager.getButterflyMaxAvailabilityDays(this);
-        String maxDaysSub = "Availability: " + maxDays + " Days (Rendezvous point retention before archival purge)";
-        butterflyCard.addView(createSettingTile(
-            "MAX AVAILABILITY WINDOW (DEFAULT 7 DAYS)",
-            maxDaysSub,
-            android.R.drawable.ic_menu_recent_history,
-            v -> showButterflyMaxAvailabilityDialog(),
-            tv -> tvButterflyMaxAvailabilityVal = tv
-        ), btnLp);
-
-        float nominalSpeed = RegistryManager.getButterflyNominalSpeedKmh(this);
-        String nominalSub = "Nominal Speed: " + ((int) nominalSpeed) + " km/h (Fallback speed for travel ETA estimation)";
-        butterflyCard.addView(createSettingTile(
-            "NOMINAL TRAVEL SPEED (KM/H)",
-            nominalSub,
-            android.R.drawable.ic_menu_directions,
-            v -> showButterflyNominalSpeedDialog(),
-            tv -> tvButterflyNominalSpeedVal = tv
-        ), btnLp);
-
-        int approachMins = RegistryManager.getButterflyApproachWindowMinutes(this);
-        String approachSub = "TTR Horizon: " + approachMins + " Minutes (Time window to trigger active approach tracking)";
-        butterflyCard.addView(createSettingTile(
-            "APPROACH MONITORING WINDOW",
-            approachSub,
-            android.R.drawable.ic_menu_recent_history,
-            v -> showButterflyApproachWindowDialog(),
-            tv -> tvButterflyApproachWindowVal = tv
-        ), btnLp);
-
-        float tacticalKm = RegistryManager.getButterflyTacticalRadiusKm(this);
-        String tacticalSub = "Proximity Radius: " + ((int) tacticalKm) + " km (Threshold for high-velocity tactical vectors)";
-        butterflyCard.addView(createSettingTile(
-            "TACTICAL QUORUM RADIUS",
-            tacticalSub,
-            android.R.drawable.ic_menu_compass,
-            v -> showButterflyTacticalRadiusDialog(),
-            tv -> tvButterflyTacticalRadiusVal = tv
-        ), btnLp);
-
-        content.addView(butterflyCard, getCardParams());
-
-        return content;
-    }
-
-    // ──────────────────────────────────────────────────────────────────────────
-    // 📱 TAB 2: SCREEN MODULES (Encapsulated Grouped Navigation & Control Cards)
-    // ──────────────────────────────────────────────────────────────────────────
-
-    private View buildScreensNavigationContent() {
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        int setPad = getResponsivePaddingQuota();
-        content.setPadding(setPad * 2, setPad / 2, setPad * 2, setPad * 4);
-
-        screenCardHolders.clear();
-
-        // 🔍 Interactive Screen Search Box
+        // 🔍 Global Multi-Keyword Search Box
         LinearLayout searchBox = new LinearLayout(this);
         searchBox.setOrientation(LinearLayout.HORIZONTAL);
         searchBox.setGravity(Gravity.CENTER_VERTICAL);
-        searchBox.setBackground(getSolidDrawable(getCardColor(), scaleRadius(25)));
-        searchBox.setPadding(scale(25), scale(10), scale(25), scale(10));
+        searchBox.setBackground(getSolidDrawable(getCardColor(), scaleRadius(24)));
+        searchBox.setPadding(scale(22), scale(8), scale(18), scale(8));
         LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        searchLp.setMargins(0, 0, 0, scale(25));
+        searchLp.setMargins(0, 0, 0, scale(18));
         searchBox.setLayoutParams(searchLp);
 
         ImageView searchIcon = new ImageView(this);
         searchIcon.setImageResource(android.R.drawable.ic_menu_search);
         searchIcon.setColorFilter(getSecondaryTextColor());
-        int sIconSize = scale(45);
-        searchBox.addView(searchIcon, new LinearLayout.LayoutParams(sIconSize, sIconSize));
+        searchBox.addView(searchIcon, new LinearLayout.LayoutParams(scale(44), scale(44)));
 
-        EditText searchEt = new EditText(this);
-        searchEt.setHint("🔍 Search screens, tools or settings...");
-        searchEt.setTextColor(getTextColor());
-        searchEt.setHintTextColor(getSecondaryTextColor());
-        searchEt.setBackgroundColor(Color.TRANSPARENT);
-        searchEt.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
-        searchEt.setPadding(scale(20), 0, scale(20), 0);
-        searchEt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        searchEt.addTextChangedListener(new TextWatcher() {
+        rootSearchEt = new EditText(this);
+        rootSearchEt.setHint("Search settings, permissions, notifications, jobs...");
+        rootSearchEt.setTextColor(getTextColor());
+        rootSearchEt.setHintTextColor(getSecondaryTextColor());
+        rootSearchEt.setBackgroundColor(Color.TRANSPARENT);
+        rootSearchEt.setSingleLine(true);
+        rootSearchEt.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
+        rootSearchEt.setPadding(scale(16), 0, scale(12), 0);
+        rootSearchEt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        searchBox.addView(rootSearchEt);
+
+        ImageView clearBtn = new ImageView(this);
+        clearBtn.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
+        clearBtn.setColorFilter(getSecondaryTextColor());
+        clearBtn.setVisibility(View.GONE);
+        clearBtn.setOnClickListener(v -> rootSearchEt.setText(""));
+        rootClearSearchBtn = clearBtn;
+        searchBox.addView(clearBtn, new LinearLayout.LayoutParams(scale(42), scale(42)));
+
+        content.addView(searchBox);
+
+        rootCategoriesContainer = new LinearLayout(this);
+        rootCategoriesContainer.setOrientation(LinearLayout.VERTICAL);
+
+        for (SettingsHierarchyRegistry.CategorySpec cat : SettingsHierarchyRegistry.getCategories()) {
+            View card = PreferenceViewFactory.createCategoryCard(
+                this,
+                bindingBridge,
+                cat.getId(),
+                cat.getTitle(),
+                cat.getIconRes(),
+                () -> cat.getSummaryEvaluator().invoke(this),
+                () -> cat.getBadgeEvaluator().invoke(this),
+                v -> openCategoryPage(cat.getId(), null)
+            );
+            rootCategoriesContainer.addView(card);
+        }
+        content.addView(rootCategoriesContainer);
+
+        rootSearchResultsContainer = new LinearLayout(this);
+        rootSearchResultsContainer.setOrientation(LinearLayout.VERTICAL);
+        rootSearchResultsContainer.setVisibility(View.GONE);
+        content.addView(rootSearchResultsContainer);
+
+        rootSearchEt.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                filterScreenCards(s != null ? s.toString() : "");
+                applyGlobalSearchFilter(s != null ? s.toString() : "");
             }
             @Override public void afterTextChanged(Editable s) {}
         });
-        searchBox.addView(searchEt);
-        content.addView(searchBox);
 
-        // ══════════════════════════════════════════════════════════════════════
-        // MODULE 1: 🗺️ TACTICAL LIVE MAPS & RADAR
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_tactical_live_maps_radar));
-        content.addView(registerScreenCard("PRIMARY LIVE MAP", "Vector Map with Marker Callouts, Direction Chevrons & SOS Trigger", "LIVE", null, com.jdroidx.jfindme.R.drawable.ic_nav_map, "map live tracking gps pins sos chevron", v -> safeLaunch(MapActivity.class)));
-        // [Variables]: intent | [Constants]: LAUNCH_PANEL, INITIAL_TAB | [Dependencies]: LiveMapDashboardActivity, GroupActivity | [Integration Points]: Deep-Linked Screen Card Ingress
-        content.addView(registerScreenCard("TACTICAL DASHBOARD HUD", "Dual-Pane Real-Time Radar & Multi-Node Coordinate Telemetry", "RADAR", null, com.jdroidx.jfindme.R.drawable.ic_radar, "radar dashboard telemetry coordinates dual pane", v -> safeLaunch(LiveMapDashboardActivity.class, intent -> intent.putExtra("LAUNCH_PANEL", "RADAR"))));
+        scroll.addView(content);
+        return scroll;
+    }
 
-        // ══════════════════════════════════════════════════════════════════════
-        // MODULE 2: 👥 CIRCLE MESH & PAIRING GATEWAYS
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_circle_mesh_pairing_gateways));
-        content.addView(registerScreenCard("NETWORK PAIRING GATEWAY", "Cloud PIN, QR Matrix Scanner & Nearby P2P Offline Discovery", "PAIRING", tv -> badgeRosterTv = tv, com.jdroidx.jfindme.R.drawable.ic_pairing_matrix, "pairing qr pin p2p wifi direct connect network gateway", v -> safeLaunch(NetworkGatewayActivity.class)));
-        content.addView(registerScreenCard("DEVICE SHARING & MESH DELEGATION", "Delegate Access & Connect Peer Nodes via Master Orchestrator", "SHARING", null, com.jdroidx.jfindme.R.drawable.ic_pairing_matrix, "device sharing peer delegate link b to c mesh", v -> safeLaunch(FamilyFriendsActivity.class, intent -> intent.putExtra("OPEN_DEVICE_SHARING", true))));
-        content.addView(registerScreenCard("FAMILY & FRIENDS ROSTER", "Multi-Tier Circle Management, Guardians & Social Circles", "CIRCLE", null, com.jdroidx.jfindme.R.drawable.ic_family_friends, "family friends guardians roster members contacts", v -> safeLaunch(FamilyFriendsActivity.class)));
-        content.addView(registerScreenCard("MEMBER DOSSIER & ACL", "Node Profile, Medical Notes & Granular Access Control List", "ACL", null, com.jdroidx.jfindme.R.drawable.ic_user_profile, "dossier acl permissions member medical notes person details", v -> safeLaunch(PersonDetailsActivity.class)));
+    private void applyGlobalSearchFilter(String rawQuery) {
+        String q = rawQuery != null ? rawQuery.trim().toLowerCase(Locale.US) : "";
+        if (rootClearSearchBtn != null) {
+            rootClearSearchBtn.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+        if (q.isEmpty()) {
+            rootCategoriesContainer.setVisibility(View.VISIBLE);
+            rootSearchResultsContainer.setVisibility(View.GONE);
+            rootSearchResultsContainer.removeAllViews();
+            return;
+        }
 
-        // ══════════════════════════════════════════════════════════════════════
-        // MODULE 3: 👤 USER IDENTITY, 3D AVATAR & GOVERNANCE
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_user_identity_3d_avatar_governance));
-        content.addView(registerScreenCard("PUPIL IDENTITY PROFILE", "Hardware Silicon Anchor, Demographics & Medical Ledger", getNicknameBadgeText(), tv -> badgeProfileTv = tv, com.jdroidx.jfindme.R.drawable.ic_user_profile, "profile identity pupil nickname phone email address avatar", v -> safeLaunch(ProfileActivity.class)));
-        content.addView(registerScreenCard("3D VRM AVATAR EDITOR", "Interactive 3D Model Customization, Mesh Rotation & Shaders", "3D VRM", null, com.jdroidx.jfindme.R.drawable.ic_edit, "avatar 3d vrm model mesh rotation editor", v -> safeLaunch(AvatarEditorActivity.class)));
-        content.addView(registerScreenCard("BIOMETRIC AVATAR CROP", "Circular Photo Masking & Aspect-Ratio Biometric Generator", "CROP", null, com.jdroidx.jfindme.R.drawable.ic_crop, "crop avatar photo camera picture biometric", v -> safeLaunch(AvatarCropActivity.class)));
-        content.addView(registerScreenCard("ENTERPRISE ORGANIZATION", "Corporate Multi-Tenancy Domain & Department Hierarchy", "TENANT", null, com.jdroidx.jfindme.R.drawable.ic_about_app, "organization corporate enterprise tenant department domain", v -> safeLaunch(OrgActivity.class)));
+        rootCategoriesContainer.setVisibility(View.GONE);
+        rootSearchResultsContainer.setVisibility(View.VISIBLE);
+        rootSearchResultsContainer.removeAllViews();
 
-        // ══════════════════════════════════════════════════════════════════════
-        // MODULE 4: 🌐 GEOSPATIAL & SAFE ZONE CLUSTER
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_geospatial_safe_zone_cluster));
-        // [Variables] content, v | [Constants] "BUTTERFLY_POINT", "LAUNCH_PANEL" | [Dependencies] registerScreenCard, MapActivity, ButterflyPointDialog | [Integration Points] Settings Screen Directory ⟷ Butterfly Rendezvous Hub
-        content.addView(registerScreenCard("BUTTERFLY RENDEZVOUS HUB", "Dynamic Multi-Node Meeting Points, Vector Navigation & Fleet Quorum", "RENDEZVOUS", null, com.jdroidx.jfindme.R.drawable.ic_butterfly_point, "butterfly meeting point rendezvous rendezvous hub tracking fleet", v -> safeLaunch(MapActivity.class, intent -> intent.putExtra("LAUNCH_PANEL", "BUTTERFLY_POINT"))));
-        content.addView(registerScreenCard("SAFE ZONE MANAGER", "Circular & Polygon Perimeter Geofence Editor with Schedules", "GEOFENCE", tv -> badgeZonesTv = tv, com.jdroidx.jfindme.R.drawable.ic_safe_zone, "safe zones geofence polygon circle perimeter schedule", v -> safeLaunch(GeofenceActivity.class)));
-        content.addView(registerScreenCard("TRANSITION AUDIT LEDGER", "Perimeter Breach Ingress/Egress History, Filters & CSV Export", "LOGS", null, com.jdroidx.jfindme.R.drawable.ic_nav_notice, "geofence notification transitions audit ingress egress breach export", v -> safeLaunch(GeofenceNotificationActivity.class)));
-        content.addView(registerScreenCard("LOCATION LOGS & REPLAY", "Historical GPS Trajectory Playback with 1x/2x/5x Speeds", "REPLAY", tv -> badgeHistoryTv = tv, com.jdroidx.jfindme.R.drawable.ic_location_history, "history breadcrumbs replay trajectory route waypoints", v -> safeLaunch(HistoryActivity.class)));
-
-        // ══════════════════════════════════════════════════════════════════════
-        // MODULE 5: 🛡️ DEVICE PRIVACY, HEALTH & ALERTS
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_device_privacy_health_alerts));
-        content.addView(registerScreenCard("DEVICE PERMISSIONS & ACL HUB", "Grouped Mandatory, Background, OEM, Optional & ACL Toggles", "PERMS", tv -> badgePermissionsTv = tv, com.jdroidx.jfindme.R.drawable.ic_privacy_lock, "permissions mandatory optional background oem acl toggles location camera bluetooth", v -> {
-            switchTab(0);
-            if (scrollUniversal != null) {
-                scrollUniversal.post(() -> {
-                    if (permissionsHubHeaderView != null) {
-                        scrollUniversal.smoothScrollTo(0, permissionsHubHeaderView.getTop());
-                    }
-                });
+        int hits = 0;
+        for (SettingsHierarchyRegistry.SearchEntry entry : SettingsHierarchyRegistry.getGlobalSearchEntries()) {
+            String hay = (entry.getTitle() + " " + entry.getSubtitle() + " " + entry.getKeywords()).toLowerCase(Locale.US);
+            if (hay.contains(q)) {
+                hits++;
+                SettingsHierarchyRegistry.CategorySpec cat = SettingsHierarchyRegistry.getCategoryById(entry.getCategoryId());
+                int icon = cat != null ? cat.getIconRes() : com.jdroidx.jfindme.R.drawable.ic_settings_gears;
+                View hitCard = PreferenceViewFactory.createCategoryCard(
+                    this,
+                    null,
+                    "SEARCH_" + hits,
+                    entry.getTitle(),
+                    icon,
+                    entry::getSubtitle,
+                    () -> cat != null ? cat.getTitle().split(" ")[0].toUpperCase(Locale.US) : "MATCH",
+                    v -> openCategoryPage(entry.getCategoryId(), entry.getSubHeadingId())
+                );
+                rootSearchResultsContainer.addView(hitCard);
             }
-        }));
-        content.addView(registerScreenCard("IDENTITY SECURITY PROTOCOL", "Hardware Permissions, Root Kernel Audit & Ghost Mode Locks", "SECURITY", null, com.jdroidx.jfindme.R.drawable.ic_privacy_lock, "privacy security root jailbreak ghost permissions", v -> safeLaunch(PrivacyActivity.class)));
-        content.addView(registerScreenCard("DEVICE HEALTH & VITALS", "Battery Draw, Doze Mode State, RAM & Sensor Telemetry", getBatteryBadgeText(), tv -> badgeHealthTv = tv, com.jdroidx.jfindme.R.drawable.ic_device_health, "health battery doze ram vitals sensors diagnostics", v -> safeLaunch(HealthActivity.class)));
-        content.addView(registerScreenCard("SYSTEM NOTIFICATIONS ROUTING", "Alert Triggers, DND Bypass & Hardware Notification Pokes", "ALERTS", null, com.jdroidx.jfindme.R.drawable.ic_nav_notice, "notifications alerts sound vibration triggers dnd poke", v -> safeLaunch(NotifActivity.class)));
-        content.addView(registerScreenCard("ACOUSTIC EMERGENCY SIREN", "Emergency Horn & 5Hz Torch Flashlight Beacon Test", "SIREN", null, android.R.drawable.ic_lock_idle_alarm, "siren horn alarm flashlight emergency beacon", v -> safeLaunch(AcousticSirenActivity.class)));
+        }
 
-        // ══════════════════════════════════════════════════════════════════════
-        // MODULE 6: 🔍 FORENSIC VAULT, AUDIT & DIAGNOSTICS
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_forensic_vault_audit_diagnostics));
-        content.addView(registerScreenCard("FORENSIC VAULT EXPLORER", "Encrypted Offline Telemetry Ledger & Direct Raw SQLite View", "VAULT", null, com.jdroidx.jfindme.R.drawable.ic_system_audit, "vault forensic raw sqlite database encrypted explorer", v -> safeLaunch(ForensicVaultExplorerActivity.class)));
-        content.addView(registerScreenCard("WATCHDOG SENTINEL AUDIT", "Process Liveness, AlarmManager Heartbeat & Recovery Logs", "WATCHDOG", null, com.jdroidx.jfindme.R.drawable.ic_watchdog, "watchdog audit heartbeat liveness recovery sentinel", v -> {
-            Intent wd = new Intent(this, WatchDogAuditActivity.class);
-            wd.putExtra("VIEW_MODE", "STATE");
-            startActivity(wd);
-        }));
-        content.addView(registerScreenCard("DATABASE MANAGEMENT", "17 SQLite Tables Vacuum, Index Rebuild & Schema Optimization", "SQLITE", null, com.jdroidx.jfindme.R.drawable.ic_system_audit, "database sqlite vacuum index schema tables purge", v -> safeLaunch(DatabaseManagementActivity.class)));
-        content.addView(registerScreenCard("FIREBASE CLOUD MATRIX", "Realtime Database Connection Health, Latency Pings & Sync Tree", "CLOUD", null, com.jdroidx.jfindme.R.drawable.ic_pairing_matrix, "firebase cloud matrix realtime latency connection sync tree", v -> safeLaunch(FirebaseCloudMatrixActivity.class)));
-        content.addView(registerScreenCard("SYSTEM AUDIT LOG MATRIX", "Rolling Runtime Traces, Memory Dumps & Filtered Event Log", "LOGS", null, com.jdroidx.jfindme.R.drawable.ic_settings_gears, "system logs audit memory dumps traces rolling", v -> safeLaunch(SystemLogActivity.class)));
+        if (hits == 0) {
+            View empty = UiArchitect.createEmptyStateCard(
+                this,
+                "No Matching Settings Found",
+                "Try searching for 'GPS', 'Butterfly', 'Haptic', 'PIN', 'OEM', or 'SQLite'.",
+                android.R.drawable.ic_menu_search,
+                "CLEAR SEARCH",
+                () -> { if (rootSearchEt != null) rootSearchEt.setText(""); }
+            );
+            rootSearchResultsContainer.addView(empty);
+        }
+    }
 
-        // ══════════════════════════════════════════════════════════════════════
-        // MODULE 7: ⚡ SYSTEM UPDATE, PURGE & MAINTENANCE
-        // ══════════════════════════════════════════════════════════════════════
-        content.addView(createSectionHeader(com.jdroidx.jfindme.R.string.title_settings_system_update_purge_maintenance));
-        content.addView(registerScreenCard("SYSTEM SILENT UPDATE", "In-Place Package Synchronization, GitHub & Drive Channels", getVersionBadgeText(), null, android.R.drawable.ic_menu_upload, "update upgrade version apk github drive download", v -> safeLaunch(SystemUpdateActivity.class)));
-        content.addView(registerScreenCard("FACTORY RESET & PURGE CONSOLE", "Selective SQLite Wipe, Pre-Uninstall Teardown & Reset", "RESET", null, com.jdroidx.jfindme.R.drawable.ic_system_audit, "factory reset purge uninstall teardown wipe erase", v -> safeLaunch(FactoryResetActivity.class)));
-        content.addView(registerScreenCard("HELP & SUPPORT CENTER", "Documentation, FAQs, Diagnostics Export & Helpdesk", "SUPPORT", null, com.jdroidx.jfindme.R.drawable.ic_help_support, "help support faqs documentation manual helpdesk", v -> safeLaunch(HelpSupportActivity.class)));
-        content.addView(registerScreenCard("ABOUT JFINDME", "Licensing, EULA, Engine Manifest & Version Signatures", "ABOUT", null, android.R.drawable.ic_menu_info_details, "about licensing eula build manifest architecture", v -> safeLaunch(AboutActivity.class)));
+    // ──────────────────────────────────────────────────────────────────────────
+    // 📂 LEVEL 1 & LEVEL 2 CATEGORY ROUTER & BUILDERS
+    // ──────────────────────────────────────────────────────────────────────────
 
+    private void openCategoryPage(String categoryId, String subHeadingId) {
+        openCategoryPage(categoryId, subHeadingId, true);
+    }
+
+    private void openCategoryPage(String categoryId, String subHeadingId, boolean animate) {
+        SettingsHierarchyRegistry.CategorySpec cat = SettingsHierarchyRegistry.getCategoryById(categoryId);
+        if (cat == null) return;
+
+        View pageView;
+        SettingsPageNavigator.SettingsPageLifecycle lifecycle = null;
+
+        switch (categoryId) {
+            case SettingsHierarchyRegistry.CATEGORY_PERMISSIONS:
+                pageView = buildPermissionsCategoryPage();
+                lifecycle = new SettingsPageNavigator.SettingsPageLifecycle() {
+                    @Override public void onPageResume() { refreshPermissionToggleStates(); }
+                    @Override public void onPermissionResult() { refreshPermissionToggleStates(); }
+                    @Override public void onRefreshSummaries() { bindingBridge.refreshAll(); }
+                };
+                break;
+            case SettingsHierarchyRegistry.CATEGORY_NOTIFICATIONS:
+                pageView = buildNotificationsCategoryPage();
+                lifecycle = new SettingsPageNavigator.SettingsPageLifecycle() {
+                    @Override public void onPageResume() { bindingBridge.refreshAll(); }
+                    @Override public void onPermissionResult() { bindingBridge.refreshAll(); }
+                    @Override public void onRefreshSummaries() { bindingBridge.refreshAll(); }
+                };
+                break;
+            case SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY:
+                pageView = buildSecurityCategoryPage();
+                break;
+            case SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE:
+                pageView = buildLocationCategoryPage();
+                break;
+            case SettingsHierarchyRegistry.CATEGORY_GEOFENCING:
+                pageView = buildGeofencingPage();
+                break;
+            case SettingsHierarchyRegistry.CATEGORY_RAG_THRESHOLDS:
+                pageView = buildRagThresholdsPage();
+                break;
+            case SettingsHierarchyRegistry.CATEGORY_BUTTERFLY_POINT:
+                pageView = buildButterflyCategoryPage();
+                break;
+            case SettingsHierarchyRegistry.CATEGORY_EMERGENCY_SOS:
+                pageView = buildSosCategoryPage();
+                break;
+            case SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER:
+                pageView = buildVaultSparkCategoryPage();
+                break;
+            case SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS:
+                pageView = buildMapAestheticsPage();
+                break;
+            case SettingsHierarchyRegistry.CATEGORY_SCREEN_MODULES:
+                pageView = buildScreenModulesCategoryPage();
+                break;
+            default:
+                return;
+        }
+
+        navigator.pushPage(categoryId, categoryId, null, cat.getTitle().toUpperCase(Locale.US), "Settings > " + cat.getTitle(), pageView, lifecycle, animate);
+
+        if (subHeadingId != null && !subHeadingId.isEmpty()) {
+            openSubHeadingDirect(categoryId, subHeadingId, animate);
+        }
+    }
+
+    private void openSubHeadingDirect(String categoryId, String subHeadingId) {
+        openSubHeadingDirect(categoryId, subHeadingId, true);
+    }
+
+    private void openSubHeadingDirect(String categoryId, String subHeadingId, boolean animate) {
+        if (SettingsHierarchyRegistry.CATEGORY_PERMISSIONS.equals(categoryId)) {
+            openPermissionSubPage(subHeadingId, animate);
+            return;
+        } else if (SettingsHierarchyRegistry.CATEGORY_NOTIFICATIONS.equals(categoryId)) {
+            openNotificationSubPage(subHeadingId, animate);
+        } else if (SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY.equals(categoryId)) {
+            openSecuritySubPage(subHeadingId, animate);
+        } else if (SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE.equals(categoryId)) {
+            openLocationSubPage(subHeadingId, animate);
+        } else if (SettingsHierarchyRegistry.CATEGORY_GEOFENCING.equals(categoryId)) {
+            openGeofenceSubPage(subHeadingId, animate);
+        } else if (SettingsHierarchyRegistry.CATEGORY_RAG_THRESHOLDS.equals(categoryId)) {
+            openRagSubPage(subHeadingId, animate);
+        } else if (SettingsHierarchyRegistry.CATEGORY_BUTTERFLY_POINT.equals(categoryId)) {
+            openButterflySubPage(subHeadingId, animate);
+        } else if (SettingsHierarchyRegistry.CATEGORY_EMERGENCY_SOS.equals(categoryId)) {
+            openSosSubPage(subHeadingId, animate);
+        } else if (SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER.equals(categoryId)) {
+            if ("SUB_JOBS".equals(subHeadingId)) {
+                BackgroundJobsConfigDialog.show(this, this::refreshAllBindings);
+            } else {
+                openVaultSubPage(subHeadingId, animate);
+            }
+        } else if (SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS.equals(categoryId)) {
+            openMapAestheticsSubPage(subHeadingId, animate);
+        } else if (SettingsHierarchyRegistry.CATEGORY_SCREEN_MODULES.equals(categoryId)) {
+            openScreenModulesSubPage(subHeadingId, animate);
+        }
+    }
+
+    private LinearLayout wrapInScrollPage(ScrollView[] outScroll) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int setPad = getResponsivePaddingQuota();
+        content.setPadding(setPad * 2, setPad, setPad * 2, setPad * 4);
+        scroll.addView(content);
+        if (outScroll != null && outScroll.length > 0) outScroll[0] = scroll;
         return content;
     }
 
-    /**
-     * Registers and renders a Screen Navigation Card with search index.
-     */
-    private View registerScreenCard(String title, String subtitle, String initialBadge, ViewBinder binder, int iconRes, String searchKeywords, View.OnClickListener listener) {
-        View card = createScreenCard(title, subtitle, initialBadge, binder, iconRes, listener);
-        screenCardHolders.add(new ScreenCardHolder(card, title + " " + subtitle + " " + searchKeywords));
-        return card;
+    private LinearLayout.LayoutParams stdItemLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, scale(8), 0, scale(8));
+        return lp;
     }
 
-    /**
-     * Filters registered screen cards based on interactive search query.
-     */
-    private void filterScreenCards(String query) {
-        String q = query != null ? query.trim().toLowerCase(Locale.US) : "";
-        for (ScreenCardHolder holder : screenCardHolders) {
-            if (q.isEmpty() || holder.searchTag.contains(q)) {
-                holder.cardView.setVisibility(View.VISIBLE);
-            } else {
-                holder.cardView.setVisibility(View.GONE);
+    // ─── CAT 01: PERMISSIONS HUB (Heading -> Sub-Headings -> Gate Toggles) ────
+
+    private View buildPermissionsCategoryPage() {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+        LinearLayout.LayoutParams lp = stdItemLp();
+
+        content.addView(PreferenceViewFactory.createSubSectionHeader(this, "MASTER PERMISSION CONTROLS"));
+
+        // ⚙️ Master Switch: Set Default Permissions (Baseline Profile)
+        content.addView(PreferenceViewFactory.createBoundSwitchCard(
+            this, bindingBridge, "pref_default_permissions_profile",
+            "⚙️ Set Default Permissions",
+            "Enables curated Must-Have permissions (Location, Background, Phone Network, Safety Sharing) and clears custom overrides.",
+            Color.parseColor("#1565C0"),
+            () -> com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isDefaultPermissionsActive(this),
+            (sw, isChecked, g) -> {
+                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.applyDefaultPermissions(this);
+                refreshPermissionToggleStates();
+                bindingBridge.refreshAll();
+                UiArchitect.showSlideNotificationBanner(this, "Default Permissions Profile",
+                    isChecked ? "Recommended baseline permissions applied." : "Custom permissions profile active.", false, 2000, null, null);
             }
+        ));
+
+        // 🛡️ Live Status Hero Summary Card
+        LinearLayout heroCard = new LinearLayout(this);
+        heroCard.setOrientation(LinearLayout.VERTICAL);
+        UiArchitect.applyCard(this, heroCard, "CARD_STANDARD");
+        heroCard.setPadding(scale(16), scale(14), scale(16), scale(14));
+
+        TextView tvHeroTitle = new TextView(this);
+        tvHeroTitle.setText("🛡️ Live Gate Status");
+        tvHeroTitle.setTypeface(null, Typeface.BOLD);
+        tvHeroTitle.setTextColor(getTextColor());
+        tvHeroTitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
+        heroCard.addView(tvHeroTitle);
+
+        TextView tvHeroSummary = new TextView(this);
+        tvHeroSummary.setText(com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getDynamicSummary(this));
+        tvHeroSummary.setTextColor(getSecondaryTextColor());
+        tvHeroSummary.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
+        tvHeroSummary.setPadding(0, scale(4), 0, scale(8));
+        heroCard.addView(tvHeroSummary);
+
+        if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasMandatoryPermissions(this)) {
+            android.widget.Button btnGrant = new android.widget.Button(this);
+            btnGrant.setText("⚡ GRANT ALL MISSING MANDATORY GATES");
+            btnGrant.setBackgroundColor(Color.parseColor("#C62828"));
+            btnGrant.setTextColor(Color.WHITE);
+            btnGrant.setTypeface(null, Typeface.BOLD);
+            btnGrant.setOnClickListener(v -> com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestMandatoryBatch(this, 999));
+            heroCard.addView(btnGrant);
         }
+        content.addView(heroCard, lp);
+
+        content.addView(PreferenceViewFactory.createSubSectionHeader(this, "PERMISSION CATEGORIES (HEADING -> SUB-HEADING -> EDIT)"));
+
+        // Sub 01A: Essential Requirements
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_PERMISSIONS,
+            "Essential App Requirements",
+            com.jdroidx.jfindme.R.drawable.ic_privacy_lock,
+            () -> "Approximate Location & Phone Network (2 Gates - Must Stay ON)",
+            () -> {
+                boolean active = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasMandatoryPermissions(this);
+                return active ? "2/2 ACTIVE" : "ACTION REQ";
+            },
+            v -> openPermissionSubPage("SUB_MANDATORY")
+        ));
+
+        // Sub 01B: 24/7 Background Protection
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_PERMISSIONS,
+            "24/7 Background Protection",
+            com.jdroidx.jfindme.R.drawable.ic_device_health,
+            () -> "Always-on location, Battery saver bypass & Clean-up protection (5 Gates)",
+            () -> "5 GATES",
+            v -> openPermissionSubPage("SUB_OEM")
+        ));
+
+        // Sub 01C: Recommended Safety Sharing
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_PERMISSIONS,
+            "Recommended Safety Sharing",
+            com.jdroidx.jfindme.R.drawable.ic_nav_map,
+            () -> "Live sharing, Travel history, Safe zones & Cloud backup (6 Gates)",
+            () -> "6 GATES",
+            v -> openPermissionSubPage("SUB_ACL")
+        ));
+
+        // Sub 01D: Extra Features & Sensors
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_PERMISSIONS,
+            "Extra Features & Sensors",
+            android.R.drawable.ic_menu_camera,
+            () -> "Driving GPS, Camera, Photos, Bluetooth, Emergency Siren (9 Gates)",
+            () -> "9 GATES",
+            v -> openPermissionSubPage("SUB_OPTIONAL")
+        ));
+
+        return holder[0];
+    }
+
+    private void openPermissionSubPage(String subId) {
+        openPermissionSubPage(subId, true);
+    }
+
+    private void openPermissionSubPage(String subId, boolean animate) {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+        LinearLayout.LayoutParams lp = stdItemLp();
+        String subTitle;
+        String desc;
+        com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.UserFacingTier tier;
+
+        if ("SUB_MANDATORY".equals(subId)) {
+            subTitle = "Essential App Requirements";
+            desc = "These basic permissions are required for jFindMe to locate this device. They must stay active.";
+            tier = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.UserFacingTier.ESSENTIAL_MANDATORY;
+        } else if ("SUB_OEM".equals(subId)) {
+            subTitle = "24/7 Background Protection";
+            desc = "Keeps location tracking alive when your phone screen locks or turns off, protecting against phone battery cleaners.";
+            tier = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.UserFacingTier.BACKGROUND_PROTECTION;
+        } else if ("SUB_ACL".equals(subId)) {
+            subTitle = "Recommended Safety Sharing";
+            desc = "Turned ON by default to keep you and your family safe, connected, and alerted with live sharing & safe zones.";
+            tier = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.UserFacingTier.SAFETY_RECOMMENDED;
+        } else {
+            subTitle = "Extra Features & Sensors";
+            desc = "Optional sensors and features you can turn on whenever you need them for driving, camera, audio, or bluetooth.";
+            tier = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.UserFacingTier.EXTRA_FEATURES;
+        }
+
+        content.addView(PreferenceViewFactory.createSubSectionHeader(this, subTitle.toUpperCase()));
+        TextView tvSub = new TextView(this);
+        tvSub.setText(desc);
+        tvSub.setTextColor(getSecondaryTextColor());
+        tvSub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
+        tvSub.setPadding(scale(10), 0, scale(10), scale(12));
+        content.addView(tvSub);
+
+        appendUserFacingSectionGroup(content, tier, lp);
+
+        navigator.pushPage(subId, SettingsHierarchyRegistry.CATEGORY_PERMISSIONS, subId, subTitle, "Permissions > " + subTitle, holder[0], new SettingsPageNavigator.SettingsPageLifecycle() {
+            @Override public void onPageResume() { refreshPermissionToggleStates(); }
+            @Override public void onPermissionResult() { refreshPermissionToggleStates(); }
+            @Override public void onRefreshSummaries() { bindingBridge.refreshAll(); }
+        }, animate);
+    }
+
+    private void openPermissionTierPage(String subTitle, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier tier) {
+        java.util.List<com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionGateSpec> specs =
+            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getSpecsByTier(tier);
+        if (tier == com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.MANDATORY) {
+            openPermissionSubPage("SUB_MANDATORY");
+        } else if (tier == com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.BACKGROUND_OEM) {
+            openPermissionSubPage("SUB_OEM");
+        } else if (tier == com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.IN_APP_ACL) {
+            openPermissionSubPage("SUB_ACL");
+        } else {
+            openPermissionSubPage("SUB_OPTIONAL");
+        }
+    }
+
+    // ─── CAT 02: NOTIFICATIONS HUB (Heading -> Sub-Headings -> Policy Switches)
+
+    private View buildNotificationsCategoryPage() {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+        LinearLayout.LayoutParams lp = stdItemLp();
+        com.jdroidx.jfindme.engine.alert.NotificationPolicyController ctrl =
+            com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(this);
+
+        content.addView(PreferenceViewFactory.createSubSectionHeader(this, "MASTER NOTIFICATION CONTROLS"));
+        
+        // 🔕 Master Switch 1: All Notification OFF (Global Hard Kill-Switch)
+        content.addView(PreferenceViewFactory.createBoundSwitchCard(
+            this, bindingBridge, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_ALL_NOTIFICATIONS_OFF,
+            "🔕 All Notification OFF",
+            "Global Hard Kill-Switch. Silences 100% of app notifications immediately. Zero alerts will be dispatched.",
+            Color.parseColor("#C62828"),
+            ctrl::isAllNotificationsOff,
+            (sw, isChecked, g) -> {
+                ctrl.setAllNotificationsOff(isChecked);
+                onPreferenceUpdated(null);
+                UiArchitect.showSlideNotificationBanner(this, "Global Notification Shield",
+                    isChecked ? "ALL NOTIFICATIONS MUTED (Zero alerts will fire)." : "Notification system re-armed.", false, 2500, null, null);
+            }
+        ));
+
+        // ⚙️ Master Switch 2: Set Default Notification (Curated Baseline)
+        content.addView(PreferenceViewFactory.createBoundSwitchCard(
+            this, bindingBridge, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_DEFAULT_NOTIFICATIONS_ENABLED,
+            "⚙️ Set Default Notification",
+            "Enables curated Must-Have notifications (Auth, SOS, Geofence, Battery, Remote Ring, Anti-Tamper) and silences optional alerts.",
+            Color.parseColor("#1565C0"),
+            ctrl::isDefaultNotificationsEnabled,
+            (sw, isChecked, g) -> {
+                ctrl.setDefaultNotifications(isChecked);
+                onPreferenceUpdated(null);
+                UiArchitect.showSlideNotificationBanner(this, "Default Notification Profile",
+                    isChecked ? "Curated Must-Have defaults applied." : "Custom notification profile active.", false, 2000, null, null);
+            }
+        ));
+
+        content.addView(PreferenceViewFactory.createSubSectionHeader(this, "NOTIFICATION CATEGORIES (HEADING -> SUB-HEADING -> EDIT)"));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_NOTIFICATIONS,
+            "Critical Security & Emergency Alerts",
+            android.R.drawable.ic_lock_idle_alarm,
+            () -> {
+                com.jdroidx.jfindme.engine.alert.NotificationPolicyController c = com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(this);
+                if (c.isAllNotificationsOff()) return "🔕 All Notifications Silenced";
+                return "Auth Mandatory · SOS " + (c.isSosOverrideAllowed() ? "ON" : "OFF") + " · GPS & Permission Alerts";
+            },
+            () -> "PRIORITY 1",
+            v -> openNotificationSubPage("SUB_CRITICAL")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_NOTIFICATIONS,
+            "Tactical Tracking, Geofence & Battery",
+            com.jdroidx.jfindme.R.drawable.ic_safe_zone,
+            () -> {
+                com.jdroidx.jfindme.engine.alert.NotificationPolicyController c = com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(this);
+                if (c.isAllNotificationsOff()) return "🔕 All Notifications Silenced";
+                return "Geofence: " + (c.isGeofenceAllowed() ? "ON" : "Silent") + " · Battery: " + (c.isBatteryAllowed() ? "ON" : "OFF") + " · Driving: " + (c.isDrivingSafetyAllowed() ? "ON" : "OFF");
+            },
+            null,
+            v -> openNotificationSubPage("SUB_TACTICAL")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_NOTIFICATIONS,
+            "Circle, Mesh, Rendezvous & Remote Ring",
+            com.jdroidx.jfindme.R.drawable.ic_butterfly_point,
+            () -> {
+                com.jdroidx.jfindme.engine.alert.NotificationPolicyController c = com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(this);
+                if (c.isAllNotificationsOff()) return "🔕 All Notifications Silenced";
+                return "Remote Ring: " + (c.isRemoteRingAllowed() ? "ON" : "OFF") + " · Device Sync: " + (c.isDeviceSharingAllowed() ? "ON" : "OFF") + " · Butterfly: " + (c.isButterflyAllowed() ? "ON" : "OFF");
+            },
+            null,
+            v -> openNotificationSubPage("SUB_MESH")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_NOTIFICATIONS,
+            "Connectivity, Integrity & Performance",
+            com.jdroidx.jfindme.R.drawable.ic_device_health,
+            () -> {
+                com.jdroidx.jfindme.engine.alert.NotificationPolicyController c = com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(this);
+                if (c.isAllNotificationsOff()) return "🔕 All Notifications Silenced";
+                return "Tamper/Root, SIM Swap, Network Drop, Ghost Reminder, OTA Updates & Diagnostics";
+            },
+            null,
+            v -> openNotificationSubPage("SUB_DIAGNOSTIC")
+        ));
+
+        content.addView(PreferenceViewFactory.createSubSectionHeader(this, "LIVE INBOX & SAFEZONE SYNC REQUESTS"));
+        content.addView(createIconButton("📬 OPEN LIVE SYNC INBOX & ALERTS (NotifActivity)", com.jdroidx.jfindme.R.drawable.ic_nav_notice, true, v -> safeLaunch(NotifActivity.class)), lp);
+
+        return holder[0];
+    }
+
+    private void openNotificationSubPage(String subId) {
+        openNotificationSubPage(subId, true);
+    }
+
+    private void openNotificationSubPage(String subId, boolean animate) {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+        com.jdroidx.jfindme.engine.alert.NotificationPolicyController ctrl =
+            com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(this);
+
+        String subTitle = "Notification Policies";
+        if ("SUB_CRITICAL".equals(subId)) {
+            subTitle = "Critical Security & Emergency Alerts";
+            content.addView(PreferenceViewFactory.createSubSectionHeader(this, "MANDATORY & EMERGENCY DND OVERRIDE CHANNELS"));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_AUTH_SECURITY,
+                "Authentication & Security Intercept (Must-Have Default)",
+                "Session handshakes, biometric intercepts, and root defense. Active by default.",
+                Color.parseColor("#2E7D32"), true, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_ALERT_SOS,
+                "Panic SOS Override (Bypasses DND · Must-Have Default)",
+                "Highest Priority. Bypasses Android Do-Not-Disturb volume constraints natively.",
+                Color.parseColor("#C62828"), true, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_ALERT_GPS_OFF,
+                "GPS Services Disabled Alert (Must-Have Default)",
+                "Critical security failure if Location provider is manually turned off.",
+                Color.parseColor("#C62828"), true, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_ALERT_PERMS,
+                "App Permission Revoked Alert (Must-Have Default)",
+                "Detects if tracking Background rights are removed in OS Settings.",
+                Color.parseColor("#C62828"), true, false));
+        } else if ("SUB_TACTICAL".equals(subId)) {
+            subTitle = "Tactical Tracking, Geofence & Battery";
+            content.addView(PreferenceViewFactory.createSubSectionHeader(this, "PERIMETER, HAPTIC, BATTERY & DRIVING SENTINELS"));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_GEOFENCE,
+                "Geofence Perimeter Breach (Must-Have Default)",
+                "Triggers autonomously when a target exits or enters a Safe Zone.",
+                Color.parseColor("#7B1FA2"), true, false));
+            content.addView(PreferenceViewFactory.createNestedCheckboxOption(
+                this, bindingBridge,
+                com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_GEOFENCE_PERSISTENT_HAPTIC,
+                com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_GEOFENCE,
+                "📳 10-Sec Persistent Haptic Alert",
+                "[Checked]: Vibrate 10 seconds continuous | [Unchecked]: 1-time short pulse",
+                () -> ctrl.getSetting(com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_GEOFENCE_PERSISTENT_HAPTIC, false),
+                ctrl::isGeofenceAllowed,
+                isChecked -> {
+                    ctrl.setSetting(com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_GEOFENCE_PERSISTENT_HAPTIC, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_NOTIFICATIONS);
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_geofence_local_notif_enabled",
+                "Local Device Geofence Sound & Banner (Must-Have Default)",
+                "OS alert pops locally on this device when entering/exiting zones.",
+                Color.parseColor("#7B1FA2"),
+                () -> RegistryManager.isGeofenceLocalNotifEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setGeofenceLocalNotifEnabled(this, isChecked);
+                    ctrl.setSetting(com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_GEOFENCE_LOCAL_NOTIF, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_NOTIFICATIONS);
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_geofence_fcm_relay_enabled",
+                "Cloud FCM Guardian Push Broadcast (Must-Have Default)",
+                "Relays boundary crossing events to remote guardian devices.",
+                Color.parseColor("#1565C0"),
+                () -> RegistryManager.isGeofenceFcmRelayEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setGeofenceFcmRelayEnabled(this, isChecked);
+                    ctrl.setSetting(com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_GEOFENCE_FCM_RELAY, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_NOTIFICATIONS);
+                }
+            ));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_BATTERY,
+                "Battery Critical Warning (Must-Have Default)",
+                "Warns Host prior to child device hardware shutdown (<15% / <20%).",
+                Color.parseColor("#E65100"), true, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_SILENT_FOREGROUND,
+                "Silent Sentinel Status (Min Importance · Must-Have Default)",
+                "Clamps persistent foreground tracking notification to silent minimum priority.",
+                Color.parseColor("#455A64"), true, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_DRIVING_SAFETY,
+                "Driving, Overspeed & Sudden Stop Alert",
+                "Alerts when device enters vehicle motion above speed threshold (5.5m/s) or detects rapid deceleration.",
+                Color.parseColor("#F57C00"), false, false));
+        } else if ("SUB_MESH".equals(subId)) {
+            subTitle = "Circle, Mesh, Rendezvous & Remote Ring";
+            content.addView(PreferenceViewFactory.createSubSectionHeader(this, "SOCIAL MESH, QUORUM & LOST DEVICE FINDER"));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_REMOTE_RING,
+                "Remote Ring / Find My Device (Must-Have Default)",
+                "Plays audible acoustic siren when triggered remotely by guardian to locate misplaced phone.",
+                Color.parseColor("#0288D1"), true, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_DEVICE_SHARING,
+                "Device Sharing & Mesh Sync",
+                "Peer pairing, Co-Guardian handshakes and roster synchronization invitations.",
+                Color.parseColor("#00838F"), false, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_BUTTERFLY,
+                "Butterfly Rendezvous & Quorum",
+                "Rendezvous points, quorum arrival signals and time extension nudges.",
+                Color.parseColor("#AD1457"), false, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_CHECKIN_NOSHOW,
+                "SafeZone / Butterfly Check-In & No-Show Alert",
+                "Notifies when expected circle members fail to check in within the scheduled rendezvous window.",
+                Color.parseColor("#8E24AA"), false, false));
+        } else {
+            subTitle = "Connectivity, Integrity & Performance";
+            content.addView(PreferenceViewFactory.createSubSectionHeader(this, "CONNECTIVITY, TAMPER, GHOST & PERFORMANCE TELEMETRY"));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_ALERT_ROOT,
+                "Root / Mock GPS / Tamper Detected (Must-Have Default)",
+                "Severe Security Compromise alert. Blocks malicious Mock GPS systems.",
+                Color.parseColor("#C62828"), true, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_SIM_AIRPLANE_TAMPER,
+                "SIM Swap & Airplane Mode Tamper (Must-Have Default)",
+                "Detects SIM removal or intentional airplane mode disconnection on monitored child devices.",
+                Color.parseColor("#D32F2F"), true, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_ALERT_NETWORK,
+                "Network Timeout / Dropped (>10m)",
+                "Absolute loss of signal for more than 10 consecutive minutes.",
+                Color.parseColor("#546E7A"), false, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_ALERT_POWER,
+                "Device Powered Off Alert",
+                "Notifies heavily when Target shuts down hardware physically.",
+                Color.parseColor("#546E7A"), false, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_GHOST_MODE,
+                "Ghost Mode Expiry & Reminder Alert",
+                "Alerts user prior to scheduled Ghost Mode or location pause expiration.",
+                Color.parseColor("#607D8B"), false, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_SYNC_QUOTA,
+                "Offline Queue & Cloud Sync Quota Alert",
+                "Warns when offline telemetry queue exceeds safe retention bounds or Firebase quotas.",
+                Color.parseColor("#455A64"), false, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_SYSTEM_UPDATES,
+                "System Updates & APK Download",
+                "In-progress and completed silent APK update downloads.",
+                Color.parseColor("#1565C0"), false, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_NOTIF_FORENSIC,
+                "Forensic Diagnostics Channel",
+                "Audit trail and watchdog anomaly notifications.",
+                Color.parseColor("#546E7A"), false, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_PERF_DB_BLOAT,
+                "Database Bloat Warning",
+                "Alerts when forensic logs exceed threshold for optimal speed.",
+                Color.parseColor("#2E7D32"), false, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_PERF_NET_LAG,
+                "Network Latency Monitor",
+                "Provides visibility into telemetry transmission delays.",
+                Color.parseColor("#2E7D32"), false, false));
+            content.addView(createPolicySwitch(ctrl, com.jdroidx.jfindme.engine.alert.NotificationPolicyController.PREF_PERF_THERMAL,
+                "Thermal Tracking Guard",
+                "Warns if continuous GPS causes hardware overheating.",
+                Color.parseColor("#2E7D32"), false, false));
+        }
+
+        SettingsPageNavigator.SettingsPageLifecycle subLifecycle = new SettingsPageNavigator.SettingsPageLifecycle() {
+            @Override public void onPageResume() { bindingBridge.refreshAll(); }
+            @Override public void onPermissionResult() { bindingBridge.refreshAll(); }
+            @Override public void onRefreshSummaries() { bindingBridge.refreshAll(); }
+        };
+        navigator.pushPage("NOTIF_" + subId, SettingsHierarchyRegistry.CATEGORY_NOTIFICATIONS, subId, subTitle.toUpperCase(Locale.US), "Settings > Notifications > " + subTitle, holder[0], subLifecycle, animate);
+    }
+
+    private View createPolicySwitch(
+            com.jdroidx.jfindme.engine.alert.NotificationPolicyController ctrl,
+            String prefKey,
+            String title,
+            String desc,
+            int accentColor,
+            boolean defaultVal,
+            boolean isMandatory) {
+        return PreferenceViewFactory.createBoundSwitchCard(
+            this, bindingBridge, prefKey, title, desc, accentColor,
+            () -> ctrl.getSetting(prefKey, defaultVal),
+            (sw, isChecked, guard) -> {
+                if (isMandatory && !isChecked) {
+                    UiArchitect.showSlideNotificationBanner(this, "Mandatory Policy", title + " is required and remains active.", true, 2800, null, null);
+                    guard[0] = true;
+                    sw.setChecked(true);
+                    guard[0] = false;
+                    ctrl.setSetting(prefKey, true);
+                    return;
+                }
+                ctrl.setSetting(prefKey, isChecked);
+                onPreferenceUpdated(null);
+                UiArchitect.showSlideNotificationBanner(this, title, isChecked ? "Channel ENABLED." : "Channel SILENCED.", false, 2000, null, null);
+            }
+        );
+    }
+
+    // ─── CAT 03: CHILD PROTECTION, CIRCLE IDENTITY & PRIVACY ──────────────────
+
+    private View buildSecurityCategoryPage() {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY,
+            "Child Protection & Guardian PIN Locks",
+            com.jdroidx.jfindme.R.drawable.ic_privacy_lock,
+            () -> (RegistryManager.isChildWardMode(this) ? "Child Lock ON" : "Child Lock OFF") + " · PIN TTL: " + prefs.getInt("pairing_pin_ttl_minutes", 5) + "m",
+            () -> RegistryManager.isChildWardMode(this) ? "LOCKED" : null,
+            v -> openSecuritySubPage("SUB_LOCK")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY,
+            "Circle Anchors, Target Ward & Role",
+            com.jdroidx.jfindme.R.drawable.ic_family_friends,
+            () -> "Target: " + RegistryManager.getPrimeTargetName(this) + " (" + RegistryManager.getPrimeTargetDeviceId(this) + ") · Host: " + RegistryManager.getCircleHostName(this),
+            null,
+            v -> openSecuritySubPage("SUB_CIRCLE")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY,
+            "Privacy, Ghost Mode & Redaction Matrix",
+            com.jdroidx.jfindme.R.drawable.ic_ghost_mode,
+            () -> "Ghost: " + (prefs.getBoolean("ghost_mode", false) ? "ON" : "OFF") + " · 2FA: " + (prefs.getBoolean("2fa_enabled", false) ? "ON" : "OFF") + " · Pause: " + RegistryManager.getLocationPauseDurationMin(this) + "m",
+            null,
+            v -> openSecuritySubPage("SUB_PRIVACY")
+        ));
+
+        return holder[0];
+    }
+
+    private void openSecuritySubPage(String subId) {
+        openSecuritySubPage(subId, true);
+    }
+
+    private void openSecuritySubPage(String subId, boolean animate) {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+        String subTitle;
+
+        if ("SUB_LOCK".equals(subId)) {
+            subTitle = "Child Protection & Guardian PIN";
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "child_ward_mode_active",
+                "Master Child / Ward Protection (Tamper-Proof)",
+                "Locks tracking service & OS location shut-off behind Guardian PIN.",
+                0,
+                () -> RegistryManager.isChildWardMode(this),
+                (sw, isChecked, guard) -> {
+                    if (!isChecked) {
+                        String storedPin = RegistryManager.getGuardianPin(this);
+                        if (storedPin != null && !storedPin.trim().isEmpty()) {
+                            showPinPromptForChildMode(sw, guard, storedPin);
+                            return;
+                        }
+                    }
+                    RegistryManager.setChildWardMode(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY);
+                    UiArchitect.showSlideNotificationBanner(this, "Child Safety Mode", isChecked ? "Child protection locked." : "Child mode deactivated.", false, 2500, null, null);
+                }
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_GUARDIAN_PIN,
+                "GUARDIAN MASTER SECURITY PIN",
+                com.jdroidx.jfindme.R.drawable.ic_privacy_lock,
+                () -> {
+                    String p = RegistryManager.getGuardianPin(this);
+                    return (p != null && !p.trim().isEmpty()) ? "●●●● (PIN Configured & Active)" : "Not Set (Click to Establish Master PIN)";
+                },
+                v -> showGuardianMasterPinDialog()
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "purge_safety_phrase",
+                "MASTER PURGE SAFETY PASSWORD",
+                com.jdroidx.jfindme.R.drawable.ic_privacy_lock,
+                () -> {
+                    String ph = RegistryManager.getPurgeSafetyPhrase(this);
+                    return (ph.startsWith("SHA256:") ? "●●●●●●●● (Encrypted)" : ph) + " (Required for factory wipe)";
+                },
+                v -> showPurgeSafetyPhraseDialog()
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pairing_pin_ttl_minutes",
+                "PAIRING PIN EXPIRY TTL",
+                com.jdroidx.jfindme.R.drawable.ic_location_history,
+                () -> "TTL: " + prefs.getInt("pairing_pin_ttl_minutes", 5) + " Min (NIST SP 800-63B pairing countdown)",
+                v -> showPinTtlSelectionDialog()
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, RegistryManager.KEY_UNLINK_GUARDIAN_PIN_REQUIRED,
+                "Enforce Guardian PIN on Unlink",
+                "Requires Master Guardian PIN verification before any device can be unlinked from network.",
+                0,
+                () -> RegistryManager.isUnlinkGuardianPinRequired(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setUnlinkGuardianPinRequired(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY);
+                }
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_GUARDIAN_ROLE_KEYWORDS,
+                "GUARDIAN & PARENT ROLE KEYWORDS",
+                com.jdroidx.jfindme.R.drawable.ic_privacy_lock,
+                () -> "Keywords: " + RegistryManager.getGuardianRoleKeywords(this),
+                v -> showGuardianRoleKeywordsDialog()
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_CHILD_ROLE_KEYWORDS,
+                "CHILD & WARD ROLE KEYWORDS",
+                com.jdroidx.jfindme.R.drawable.ic_family_friends,
+                () -> "Keywords: " + RegistryManager.getChildRoleKeywords(this),
+                v -> showChildRoleKeywordsDialog()
+            ));
+        } else if ("SUB_CIRCLE".equals(subId)) {
+            subTitle = "Circle Anchors & Identity";
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "prime_target_device_id",
+                "PRIMARY CHILD / WARD TARGET DEVICE",
+                com.jdroidx.jfindme.R.drawable.ic_family_friends,
+                () -> "Target ID: " + RegistryManager.getPrimeTargetDeviceId(this) + " (Priority 0 Monitored Ward)",
+                v -> showPrimeTargetDeviceDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "prime_target_name",
+                "PRIMARY CHILD / WARD TARGET NAME",
+                com.jdroidx.jfindme.R.drawable.ic_user_profile,
+                () -> "Target Name: " + RegistryManager.getPrimeTargetName(this) + " (Priority 0 Monitored Ward Name)",
+                v -> showPrimeTargetNameDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "circle_host_device_id",
+                "ROOT CIRCLE HOST DEVICE ID",
+                com.jdroidx.jfindme.R.drawable.ic_privacy_lock,
+                () -> "Host ID: " + RegistryManager.getCircleHostDeviceId(this) + " (Master Guardian Silicon Anchor)",
+                v -> showCircleHostIdDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "circle_host_name",
+                "ROOT CIRCLE HOST NAME",
+                com.jdroidx.jfindme.R.drawable.ic_user_profile,
+                () -> "Host Name: " + RegistryManager.getCircleHostName(this) + " (Circle Authority Anchor)",
+                v -> showCircleHostNameDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "active_group",
+                "PRIMARY CIRCLE GROUP PARTITION",
+                com.jdroidx.jfindme.R.drawable.ic_family_friends,
+                () -> "Active Circle: " + RegistryManager.getEffectiveActiveGroup(this) + " (Shared SSOT Group)",
+                v -> showActiveCircleGroupDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "role_family",
+                "LOCAL DEVICE ROLE IN CIRCLE",
+                com.jdroidx.jfindme.R.drawable.ic_user_profile,
+                () -> "Assigned Role: " + RegistryManager.getRoleFamily(this, "Master Guardian") + " (Social Authority Tier)",
+                v -> showLocalDeviceRoleDialog()
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, RegistryManager.KEY_DEFAULT_SHARING_GPS,
+                "Default GPS Telemetry on Peer Connect",
+                "Initial state for live location tracking during new device sharing wizard (Deny-by-default when OFF).",
+                0,
+                () -> RegistryManager.getDefaultSharingGps(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setDefaultSharingGps(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY);
+                }
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, RegistryManager.KEY_DEFAULT_SHARING_SOS,
+                "Default Emergency SOS on Peer Connect",
+                "Initial state for siren override & distress broadcasts during new device sharing wizard.",
+                0,
+                () -> RegistryManager.getDefaultSharingSos(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setDefaultSharingSos(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY);
+                }
+            ));
+        } else {
+            subTitle = "Privacy, Ghost Mode & Redaction";
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_location_pause_duration_min",
+                "LOCATION PAUSE APPROVAL WINDOW",
+                android.R.drawable.ic_menu_recent_history,
+                () -> "Window: " + RegistryManager.getLocationPauseDurationMin(this) + " Min (Standby pause before auto-resume)",
+                v -> showLocationPauseDurationDialog()
+            ));
+            content.addView(createSimplePrefSwitch("ghost_mode", "Persistent Ghost Mode", "Halts cloud location updates while keeping local vault logs.", false));
+            content.addView(createSimplePrefSwitch("2fa_enabled", "Two-Factor Authentication (2FA)", "Enforces additional OTP verification on sensitive security actions.", false));
+            content.addView(createSimplePrefSwitch("strict_track", "Strict GNSS Tracking Constraints", "Rejects imprecise cell/Wi-Fi fixes when enforcing strict mode.", true));
+            content.addView(createSimplePrefSwitch("allow_dependents", "Location History Tracking", "Maintains breadcrumb trail for circle historical replay.", true));
+            content.addView(createSimplePrefSwitch("telemetry_enabled", "Telemetry Feedback", "Transmits runtime health diagnostics to telemetry stream.", true));
+            content.addView(createSimplePrefSwitch("developer_logging_enabled", "Developer Forensic Logging", "Enables verbose diagnostic tracing in SystemLogger.", false));
+
+            content.addView(PreferenceViewFactory.createSubSectionHeader(this, "TELEMETRY REDACTION MATRIX"));
+            content.addView(createSimplePrefSwitch("filter_coarse_gps", "Coarse Coordinates (100m Sector)", "Snaps broadcasted position to 100m grid sector.", false));
+            content.addView(createSimplePrefSwitch("filter_hide_battery", "Redact Battery Level", "Hides battery % from peer circle cards.", false));
+            content.addView(createSimplePrefSwitch("filter_hide_azimuth", "Omit Heading Azimuth", "Suppresses directional chevron rotation from peer view.", false));
+            content.addView(createSimplePrefSwitch("filter_hide_address", "Suppress Reverse-Geocoded Addresses", "Omits street address resolution from peer telemetry.", false));
+
+            content.addView(createIconButton("🛡️ FULL SECURITY SWEEP & CRYPTO DOSSIER (PrivacyActivity)", com.jdroidx.jfindme.R.drawable.ic_privacy_lock, true, v -> safeLaunch(PrivacyActivity.class)), stdItemLp());
+        }
+
+        navigator.pushPage("SEC_" + subId, SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY, subId, subTitle.toUpperCase(Locale.US), "Settings > Security & Privacy > " + subTitle, holder[0], null, animate);
+    }
+
+    private View createSimplePrefSwitch(String key, String title, String subtitle, boolean defVal) {
+        return PreferenceViewFactory.createBoundSwitchCard(
+            this, bindingBridge, key, title, subtitle, 0,
+            () -> prefs.getBoolean(key, defVal),
+            (sw, isChecked, g) -> {
+                prefs.edit().putBoolean(key, isChecked).apply();
+                onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY);
+                UiArchitect.showSlideNotificationBanner(this, title, isChecked ? "Enabled." : "Disabled.", false, 2000, null, null);
+            }
+        );
+    }
+
+    // ─── CAT 04: LOCATION TRACKING, CADENCE & KALMAN ──────────────────────────
+
+    private View buildLocationCategoryPage() {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE,
+            "Sampling Cadence, Battery Defense & Stealth",
+            com.jdroidx.jfindme.R.drawable.ic_device_health,
+            () -> {
+                long sec = RegistryManager.getTrackingInterval(this) / 1000L;
+                return "Ping: " + sec + "s · Stealth: " + RegistryManager.getStealthIntervalMins(this) + "m · Disp: " + (int) RegistryManager.getMinDisplacementMeters(this) + "m";
+            },
+            null,
+            v -> openLocationSubPage("SUB_CADENCE")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE,
+            "Motion Co-Processor & Duty Cycles",
+            com.jdroidx.jfindme.R.drawable.ic_settings_gears,
+            () -> (RegistryManager.isActivityRecognitionEnabled(this) ? "Co-Processor ON" : "Co-Processor OFF") + " · Still: " + (RegistryManager.getMotionStillIntervalMs(this) / 1000L) + "s · Car: " + (RegistryManager.getMotionVehicleIntervalMs(this) / 1000L) + "s",
+            null,
+            v -> openLocationSubPage("SUB_MOTION")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE,
+            "Road Alignment & 2D Kalman Filtering",
+            com.jdroidx.jfindme.R.drawable.ic_nav_map,
+            () -> (RegistryManager.isRoadSmoothingEnabled(this) ? "Kalman Active" : "Raw GNSS") + " · EMA: " + RegistryManager.getHeadingEmaFactor(this) + " · Noise R: " + (int) RegistryManager.getKalmanMeasurementNoise(this),
+            null,
+            v -> openLocationSubPage("SUB_KALMAN")
+        ));
+
+        return holder[0];
+    }
+
+    private void openLocationSubPage(String subId) {
+        openLocationSubPage(subId, true);
+    }
+
+    private void openLocationSubPage(String subId, boolean animate) {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+        String subTitle;
+
+        if ("SUB_CADENCE".equals(subId)) {
+            subTitle = "Sampling Cadence & Battery Defense";
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_tracking_interval",
+                "BATTERY OPTIMIZER & PING HUB",
+                com.jdroidx.jfindme.R.drawable.ic_device_health,
+                () -> {
+                    long currInterval = RegistryManager.getTrackingInterval(this) / 1000;
+                    String drainWarning = currInterval < 30 ? " ⚠️ HIGH BATTERY DRAIN" : "";
+                    return "Active Cadence: " + currInterval + "s" + drainWarning + " | Preset/Stepper Mode";
+                },
+                v -> showBatteryOptimizerDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "oem_autostart_shield",
+                "OEM AUTOSTART & BATTERY SHIELD",
+                com.jdroidx.jfindme.R.drawable.ic_device_health,
+                () -> "Punch through MIUI, OneUI, ColorOS, OriginOS background killing across 15+ OEMs",
+                v -> com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.showOemGuidanceDialog(this)
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_stealth_dormant_interval_mins",
+                "STEALTH DORMANT CADENCE (APP CLOSED)",
+                com.jdroidx.jfindme.R.drawable.ic_settings_gears,
+                () -> "Cadence: " + RegistryManager.getStealthIntervalMins(this) + " mins | Autonomous SIM & Alarm Sentinel",
+                v -> showStealthCadenceDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_min_displacement_meters",
+                "MINIMUM DISPLACEMENT FILTER",
+                android.R.drawable.ic_menu_compass,
+                () -> "Displacement: " + (int) RegistryManager.getMinDisplacementMeters(this) + "m (Suppresses stationary GPS jitter)",
+                v -> showDisplacementDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_strict_accuracy_wait",
+                "Wait for High-Accuracy GNSS Fix (< 10m)",
+                "Delays publishing coarse fixes until satellite horizontal accuracy < 10m.",
+                0,
+                () -> RegistryManager.isStrictAccuracyWait(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setStrictAccuracyWait(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
+                    UiArchitect.showSlideNotificationBanner(this, "GNSS Accuracy", isChecked ? "Waits for high-accuracy fix." : "Fast fix mode enabled.", false, 2200, null, null);
+                }
+            ));
+        } else if ("SUB_MOTION".equals(subId)) {
+            subTitle = "Motion Co-Processor & Duty Cycles";
+            final View[] dutyRef = new View[1];
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_activity_recognition_enabled",
+                "Hardware Motion Co-Processor (Zero Still GPS)",
+                "Uses hardware accelerometer to sleep GPS when stationary.",
+                0,
+                () -> RegistryManager.isActivityRecognitionEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setActivityRecognitionEnabled(this, isChecked);
+                    if (dutyRef[0] != null) dutyRef[0].setAlpha(isChecked ? 1.0f : 0.45f);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
+                    UiArchitect.showSlideNotificationBanner(this, "Motion Sentinel", isChecked ? "Hardware co-processor active." : "Continuous tracking preference active.", false, 2200, null, null);
+                }
+            ));
+            dutyRef[0] = PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_motion_duty_cycles",
+                "MOTION DUTY CYCLES CONFIGURATION",
+                com.jdroidx.jfindme.R.drawable.ic_settings_gears,
+                () -> "Still: " + (RegistryManager.getMotionStillIntervalMs(this) / 1000) + "s | Car: " + (RegistryManager.getMotionVehicleIntervalMs(this) / 1000) + "s | Walk: " + (RegistryManager.getMotionWalkingIntervalMs(this) / 1000) + "s",
+                v -> {
+                    if (!RegistryManager.isActivityRecognitionEnabled(this)) {
+                        UiArchitect.showSlideNotificationBanner(this, "Co-Processor Disabled", "Enable Hardware Motion Co-Processor above to engage duty cycles.", true, 2500, null, null);
+                    }
+                    showMotionDutyCyclesDialog();
+                }
+            );
+            dutyRef[0].setAlpha(RegistryManager.isActivityRecognitionEnabled(this) ? 1.0f : 0.45f);
+            content.addView(dutyRef[0]);
+
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, RegistryManager.KEY_IN_VEHICLE_HIGH_FREQUENCY,
+                "High-Frequency Driving Mode (In-Vehicle)",
+                "Default OFF (follows 300s battery-saving cadence). When ON, streams 10s high-velocity GPS when vehicle motion is detected.",
+                0,
+                () -> RegistryManager.isInVehicleHighFrequencyEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setInVehicleHighFrequencyEnabled(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
+                    UiArchitect.showSlideNotificationBanner(this, "In-Vehicle Mode", isChecked ? "High-frequency 10s driving GPS active." : "Battery-optimized 300s cadence active.", false, 2500, null, null);
+                }
+            ));
+        } else {
+            subTitle = "Road Alignment & 2D Kalman Filtering";
+            final View[] kalmanRef = new View[1];
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_road_smoothing_enabled",
+                "Road Alignment & 2D Kalman Filter",
+                "Smooths trajectory drift and snaps heading azimuth onto roadways.",
+                0,
+                () -> RegistryManager.isRoadSmoothingEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setRoadSmoothingEnabled(this, isChecked);
+                    if (kalmanRef[0] != null) kalmanRef[0].setAlpha(isChecked ? 1.0f : 0.45f);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
+                    UiArchitect.showSlideNotificationBanner(this, "Road Smoothing", isChecked ? "Kalman filtering active." : "Raw GNSS coordinates active.", false, 2200, null, null);
+                }
+            ));
+            kalmanRef[0] = PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_kalman_sensitivity",
+                "KALMAN SENSITIVITY & HEADING EMA",
+                com.jdroidx.jfindme.R.drawable.ic_nav_map,
+                () -> "Heading EMA: " + RegistryManager.getHeadingEmaFactor(this) + " | Measurement Noise R: " + (int) RegistryManager.getKalmanMeasurementNoise(this),
+                v -> {
+                    if (!RegistryManager.isRoadSmoothingEnabled(this)) {
+                        UiArchitect.showSlideNotificationBanner(this, "Kalman Disabled", "Enable Road Alignment & 2D Kalman Filter above to apply sensitivity.", true, 2500, null, null);
+                    }
+                    showRoadSmoothingSensitivityDialog();
+                }
+            );
+            kalmanRef[0].setAlpha(RegistryManager.isRoadSmoothingEnabled(this) ? 1.0f : 0.45f);
+            content.addView(kalmanRef[0]);
+        }
+
+        navigator.pushPage("LOC_" + subId, SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE, subId, subTitle.toUpperCase(Locale.US), "Settings > Location & Cadence > " + subTitle, holder[0], null, animate);
+    }
+
+    // ─── CAT 05: SAFE ZONES & GEOFENCING SENTINEL ─────────────────────────────
+
+    private View buildGeofencingPage() {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_GEOFENCING,
+            "Perimeter Jitter & Temporal Debounce",
+            android.R.drawable.ic_menu_recent_history,
+            () -> "Debounce: " + (RegistryManager.getGeofenceJitterDebounceMs(this) / 1000) + "s (Boundary anti-flutter)",
+            null,
+            v -> openGeofenceSubPage("SUB_GEO_JITTER")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_GEOFENCING,
+            "Boundary Transitions & Dormancy Latch",
+            android.R.drawable.ic_lock_idle_lock,
+            () -> RegistryManager.isGeofenceLatchEnabled(this) ? "Dormancy Latch ACTIVE (Anti-duplicate)" : "Latch Inactive (All triggers fire)",
+            () -> RegistryManager.isGeofenceLatchEnabled(this) ? "LATCH ON" : null,
+            v -> openGeofenceSubPage("SUB_GEO_LATCH")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_GEOFENCING,
+            "Centroid Snapping & Drift Suppression",
+            com.jdroidx.jfindme.R.drawable.ic_safe_zone,
+            () -> RegistryManager.isGeofenceSnapCenterEnabled(this) ? "Snaps GPS to Centroid on Entry" : "Raw GNSS Fixes Preserved",
+            null,
+            v -> openGeofenceSubPage("SUB_GEO_CENTROID")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_GEOFENCING,
+            "Default Zone Geometry & Radius Standards",
+            android.R.drawable.ic_menu_compass,
+            () -> "Base Safe Zone Radius: " + RegistryManager.getDefaultSafeZoneRadiusMeters(this) + "m",
+            () -> RegistryManager.getDefaultSafeZoneRadiusMeters(this) + "M",
+            v -> openGeofenceSubPage("SUB_GEO_RADIUS")
+        ));
+
+        content.addView(PreferenceViewFactory.createSubSectionHeader(this, "TACTICAL GEOFENCE OPERATIONS"));
+        content.addView(createIconButton("🌐 OPEN SAFE ZONE MANAGER CONSOLE", com.jdroidx.jfindme.R.drawable.ic_safe_zone, true, v -> safeLaunch(GeofenceActivity.class)), stdItemLp());
+
+        return holder[0];
+    }
+
+    private void openGeofenceSubPage(String subId) {
+        openGeofenceSubPage(subId, true);
+    }
+
+    private void openGeofenceSubPage(String subId, boolean animate) {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+        String subTitle;
+
+        if ("SUB_GEO_JITTER".equals(subId)) {
+            subTitle = "Perimeter Jitter & Temporal Debounce";
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_geofence_jitter_debounce_ms",
+                "PERIMETER JITTER FILTER",
+                android.R.drawable.ic_menu_recent_history,
+                () -> "Debounce: " + (RegistryManager.getGeofenceJitterDebounceMs(this) / 1000) + "s (Temporal boundary anti-flutter)",
+                v -> showGeofenceJitterDialog()
+            ));
+        } else if ("SUB_GEO_LATCH".equals(subId)) {
+            subTitle = "Boundary Transitions & Dormancy Latch";
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_geofence_latch_enabled",
+                "Dormancy State Latch (Anti-Duplicate)",
+                "Prevents duplicate ENTER/EXIT triggers until opposite boundary transition occurs.",
+                0,
+                () -> RegistryManager.isGeofenceLatchEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setGeofenceLatchEnabled(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
+                    UiArchitect.showSlideNotificationBanner(this, "Perimeter Latch", isChecked ? "Dormancy latch active." : "All perimeter events trigger.", false, 2200, null, null);
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, RegistryManager.KEY_SAFE_ZONE_DWELL_RELAXATION,
+                "Safe-Zone Dwell Battery Relaxation",
+                "Relaxes GPS when deep inside safe zones (>150m from border). Tightens to high precision when approaching perimeter.",
+                0,
+                () -> RegistryManager.isSafeZoneDwellRelaxationEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setSafeZoneDwellRelaxationEnabled(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
+                    UiArchitect.showSlideNotificationBanner(this, "Dwell Relaxation", isChecked ? "Safe-zone dwell power saving active." : "Constant cadence active.", false, 2200, null, null);
+                }
+            ));
+        } else if ("SUB_GEO_CENTROID".equals(subId)) {
+            subTitle = "Centroid Snapping & Drift Suppression";
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_geofence_snap_center_enabled",
+                "Snap GPS to Safe Zone Centroid on Entry",
+                "Eliminates indoor building drift when inside monitored Safe Zones.",
+                0,
+                () -> RegistryManager.isGeofenceSnapCenterEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setGeofenceSnapCenterEnabled(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
+                    UiArchitect.showSlideNotificationBanner(this, "Centroid Snapping", isChecked ? "Snaps to centroid inside perimeter." : "Raw GNSS coordinates preserved.", false, 2200, null, null);
+                }
+            ));
+        } else {
+            subTitle = "Default Zone Geometry & Radius";
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_default_safe_zone_radius_meters",
+                "DEFAULT SAFE ZONE RADIUS",
+                com.jdroidx.jfindme.R.drawable.ic_safe_zone,
+                () -> "Default Radius: " + RegistryManager.getDefaultSafeZoneRadiusMeters(this) + "m (Base safe zone perimeter)",
+                v -> showDefaultRadiusDialog()
+            ));
+        }
+
+        navigator.pushPage("GEO_" + subId, SettingsHierarchyRegistry.CATEGORY_GEOFENCING, subId, subTitle.toUpperCase(Locale.US), "Settings > Geofencing > " + subTitle, holder[0], null, animate);
+    }
+
+    // ─── CAT 06: RAG TELEMETRY & PROXIMITY THRESHOLDS (SSOT — NO DUPLICATE!) ──
+
+    private View buildRagThresholdsPage() {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_RAG_THRESHOLDS,
+            "Battery & Heartbeat Distress Thresholds",
+            com.jdroidx.jfindme.R.drawable.ic_device_health,
+            () -> "Bat: <" + RegistryManager.getLowBatteryThreshold(this) + "% · Stale: " + RegistryManager.getStaleInactiveMinutes(this) + "m · Offline: " + RegistryManager.getCriticalOfflineHours(this) + "h",
+            () -> "<" + RegistryManager.getLowBatteryThreshold(this) + "%",
+            v -> openRagSubPage("SUB_RAG_BATTERY_HEARTBEAT")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_RAG_THRESHOLDS,
+            "Spatial Proximity, Radar & Floating HUD",
+            android.R.drawable.ic_menu_compass,
+            () -> "HUD: " + RegistryManager.getDistantDeviceThresholdMeters(this) + "m · Radar: " + RegistryManager.getRadarProximityRadiusMeters(this) + "m · Locate: " + (RegistryManager.getRemoteLocateTimeoutMs(this) / 1000) + "s",
+            null,
+            v -> openRagSubPage("SUB_RAG_SPATIAL_PROXIMITY")
+        ));
+
+        return holder[0];
+    }
+
+    private void openRagSubPage(String subId) {
+        openRagSubPage(subId, true);
+    }
+
+    private void openRagSubPage(String subId, boolean animate) {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+        String subTitle;
+
+        if ("SUB_RAG_BATTERY_HEARTBEAT".equals(subId)) {
+            subTitle = "Battery & Heartbeat Distress Thresholds";
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_low_battery_threshold",
+                "LOW BATTERY ALERT THRESHOLD",
+                com.jdroidx.jfindme.R.drawable.ic_device_health,
+                () -> "Threshold: " + RegistryManager.getLowBatteryThreshold(this) + "% (Triggers amber distress telemetry)",
+                v -> showLowBatteryDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_stale_inactive_minutes",
+                "INACTIVE STALE THRESHOLD (AMBER)",
+                android.R.drawable.ic_menu_recent_history,
+                () -> "Stale Window: " + RegistryManager.getStaleInactiveMinutes(this) + " Min (Marks node amber inactive)",
+                v -> showStaleInactiveDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_critical_offline_hours",
+                "CRITICAL OFFLINE THRESHOLD (RED)",
+                android.R.drawable.ic_dialog_alert,
+                () -> "Offline Window: " + RegistryManager.getCriticalOfflineHours(this) + " Hours (Marks node red offline)",
+                v -> showCriticalOfflineDialog()
+            ));
+        } else {
+            subTitle = "Spatial Proximity, Radar & Floating HUD";
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_distant_device_threshold_meters",
+                "DISTANT DEVICE PANEL THRESHOLD",
+                android.R.drawable.ic_menu_compass,
+                () -> "Panel Threshold: " + RegistryManager.getDistantDeviceThresholdMeters(this) + "m (Distance to float HUD panel)",
+                v -> showDistantDeviceThresholdDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_radar_proximity_radius_meters",
+                "RADAR PROXIMITY RADIUS",
+                android.R.drawable.ic_menu_compass,
+                () -> "Radar Proximity Radius: " + RegistryManager.getRadarProximityRadiusMeters(this) + "m (Sky blue highlight threshold)",
+                v -> showRadarProximityRadiusDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_remote_locate_timeout_ms",
+                "REMOTE LOCATE TIMEOUT",
+                android.R.drawable.ic_menu_mylocation,
+                () -> "Remote Locate Timeout: " + (RegistryManager.getRemoteLocateTimeoutMs(this) / 1000) + "s (Maximum GNSS response window)",
+                v -> showRemoteLocateTimeoutDialog()
+            ));
+        }
+
+        navigator.pushPage("RAG_" + subId, SettingsHierarchyRegistry.CATEGORY_RAG_THRESHOLDS, subId, subTitle.toUpperCase(Locale.US), "Settings > RAG Thresholds > " + subTitle, holder[0], null, animate);
+    }
+
+    // ─── CAT 07: BUTTERFLY POINT RENDEZVOUS HUB (All 11 Rules) ─────────────────
+
+    private View buildButterflyCategoryPage() {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_BUTTERFLY_POINT,
+            "Spatial Perimeter & Safeguards (4 Rules)",
+            com.jdroidx.jfindme.R.drawable.ic_butterfly_point,
+            () -> "Arrival: " + ((int) RegistryManager.getButterflyArrivalRadius(this)) + "m · Deadband: " + ((int) RegistryManager.getButterflyHysteresisMeters(this)) + "m · Quorum: " + ((int) RegistryManager.getButterflyTacticalRadiusKm(this)) + "km",
+            () -> "4 RULES",
+            v -> openButterflySubPage("SUB_BF_SPATIAL")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_BUTTERFLY_POINT,
+            "Temporal Windows & Lifecycle (5 Rules)",
+            android.R.drawable.ic_menu_recent_history,
+            () -> "Lifespan: " + RegistryManager.getButterflyExpiryHours(this) + "h · Invite: " + RegistryManager.getButterflyInvitationTimeoutHours(this) + "h · Window: " + RegistryManager.getButterflyMaxAvailabilityDays(this) + "d",
+            () -> "5 RULES",
+            v -> openButterflySubPage("SUB_BF_TEMPORAL")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_BUTTERFLY_POINT,
+            "Motion Dynamics & Sync Cadence (2 Rules)",
+            android.R.drawable.ic_menu_directions,
+            () -> "Sync: " + RegistryManager.getButterflyForegroundSyncIntervalSec(this) + "s · Nominal: " + ((int) RegistryManager.getButterflyNominalSpeedKmh(this)) + " km/h",
+            () -> "2 RULES",
+            v -> openButterflySubPage("SUB_BF_MOTION")
+        ));
+
+        content.addView(PreferenceViewFactory.createSubSectionHeader(this, "TACTICAL BUTTERFLY OPERATIONS"));
+        content.addView(createIconButton("🦋 LAUNCH BUTTERFLY RENDEZVOUS HUB", com.jdroidx.jfindme.R.drawable.ic_butterfly_point, true, v -> safeLaunch(MapActivity.class, intent -> intent.putExtra("LAUNCH_PANEL", "BUTTERFLY_POINT"))), stdItemLp());
+
+        return holder[0];
+    }
+
+    private void openButterflySubPage(String subId) {
+        openButterflySubPage(subId, true);
+    }
+
+    private void openButterflySubPage(String subId, boolean animate) {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+        String subTitle;
+
+        if ("SUB_BF_SPATIAL".equals(subId)) {
+            subTitle = "Spatial Perimeter & Safeguards";
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "butterfly_arrival_radius_meters",
+                "ARRIVAL DETECTION PERIMETER",
+                com.jdroidx.jfindme.R.drawable.ic_butterfly_point,
+                () -> "Perimeter: " + ((int) RegistryManager.getButterflyArrivalRadius(this)) + "m (Dynamic geofence arrival detection)",
+                v -> showButterflyArrivalRadiusDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "butterfly_hysteresis_meters",
+                "ARRIVAL HYSTERESIS DEADBAND",
+                android.R.drawable.ic_menu_compass,
+                () -> "Deadband: " + ((int) RegistryManager.getButterflyHysteresisMeters(this)) + "m (Anti-flutter arrival latch threshold)",
+                v -> showButterflyHysteresisDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "butterfly_max_distance_km",
+                "DISTANCE SAFEGUARD THRESHOLD",
+                android.R.drawable.ic_dialog_alert,
+                () -> "Safeguard: " + ((int) RegistryManager.getButterflyMaxDistanceKm(this)) + " km (Human-in-the-loop warning confirmation)",
+                v -> showButterflyMaxDistanceDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "butterfly_tactical_radius_km",
+                "TACTICAL QUORUM RADIUS",
+                android.R.drawable.ic_menu_compass,
+                () -> "Proximity Radius: " + ((int) RegistryManager.getButterflyTacticalRadiusKm(this)) + " km (High-velocity tactical vectors)",
+                v -> showButterflyTacticalRadiusDialog()
+            ));
+        } else if ("SUB_BF_TEMPORAL".equals(subId)) {
+            subTitle = "Temporal Windows & Lifecycle";
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "butterfly_expiry_hours",
+                "RENDEZVOUS EXPIRATION WINDOW",
+                android.R.drawable.ic_menu_recent_history,
+                () -> "Lifespan: " + RegistryManager.getButterflyExpiryHours(this) + " Hours (Default auto-archive TTL window)",
+                v -> showButterflyExpiryDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "butterfly_invitation_timeout_hours",
+                "INVITATION TIMEOUT (DEFAULT 24H)",
+                android.R.drawable.ic_menu_recent_history,
+                () -> "Timeout: " + RegistryManager.getButterflyInvitationTimeoutHours(this) + " Hours (Auto-revoke stale pending invitations)",
+                v -> showButterflyInvitationTimeoutDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "butterfly_overdue_grace_minutes",
+                "OVERDUE GRACE PERIOD (DEFAULT 2H)",
+                android.R.drawable.ic_menu_agenda,
+                () -> "Grace Window: " + RegistryManager.getButterflyOverdueGraceMinutes(this) + " Minutes (Arrival window before auto-archive)",
+                v -> showButterflyOverdueGraceDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "butterfly_max_availability_days",
+                "MAX AVAILABILITY WINDOW (DEFAULT 7 DAYS)",
+                android.R.drawable.ic_menu_recent_history,
+                () -> "Availability: " + RegistryManager.getButterflyMaxAvailabilityDays(this) + " Days (Retention before archival purge)",
+                v -> showButterflyMaxAvailabilityDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "butterfly_approach_window_mins",
+                "APPROACH MONITORING WINDOW",
+                android.R.drawable.ic_menu_recent_history,
+                () -> "TTR Horizon: " + RegistryManager.getButterflyApproachWindowMinutes(this) + " Minutes (Triggers active approach tracking)",
+                v -> showButterflyApproachWindowDialog()
+            ));
+        } else {
+            subTitle = "Motion Dynamics & Sync Cadence";
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "butterfly_foreground_sync_interval_sec",
+                "FOREGROUND TELEMETRY INTERVAL",
+                android.R.drawable.ic_menu_mylocation,
+                () -> "Interval: " + RegistryManager.getButterflyForegroundSyncIntervalSec(this) + "s (Active rendezvous GPS motion cadence)",
+                v -> showButterflyForegroundSyncDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "butterfly_nominal_speed_kmh",
+                "NOMINAL TRAVEL SPEED (KM/H)",
+                android.R.drawable.ic_menu_directions,
+                () -> "Nominal Speed: " + ((int) RegistryManager.getButterflyNominalSpeedKmh(this)) + " km/h (Fallback speed for ETA estimation)",
+                v -> showButterflyNominalSpeedDialog()
+            ));
+        }
+
+        navigator.pushPage("BF_" + subId, SettingsHierarchyRegistry.CATEGORY_BUTTERFLY_POINT, subId, subTitle.toUpperCase(Locale.US), "Settings > Butterfly Point > " + subTitle, holder[0], null, animate);
+    }
+
+    // ─── CAT 08: EMERGENCY ACOUSTIC BEACON & SOS SENTINEL ─────────────────────
+
+    private View buildSosCategoryPage() {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_EMERGENCY_SOS,
+            "Acoustic Siren & Hardware Flash Beacon",
+            android.R.drawable.ic_lock_idle_alarm,
+            () -> "Duration: " + RegistryManager.getSirenDurationSec(this) + "s · Haptic: " + (RegistryManager.isSirenVibrationEnabled(this) ? "ON" : "OFF") + " · DND Override: " + (RegistryManager.isSirenDndBypassEnabled(this) ? "100% Vol" : "OFF"),
+            () -> RegistryManager.isSirenDndBypassEnabled(this) ? "DND BYPASS" : null,
+            v -> openSosSubPage("SUB_SOS_BEACON")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_EMERGENCY_SOS,
+            "SOS Confirmation, Cooldown & Security Lock",
+            com.jdroidx.jfindme.R.drawable.ic_privacy_lock,
+            () -> "Countdown: " + RegistryManager.getSosCountdownSec(this) + "s · Cooldown: " + RegistryManager.getSosCooldownSec(this) + "s · Fanout: " + RegistryManager.getSosFanoutScope(this).toUpperCase(Locale.US) + " · PIN Disarm: " + (RegistryManager.isSosCancelRequiresPin(this) ? "ENFORCED" : "OFF"),
+            () -> RegistryManager.isSosConfirmationRequired(this) ? RegistryManager.getSosCountdownSec(this) + "S" : "IMMEDIATE",
+            v -> openSosSubPage("SUB_SOS_DISPATCH")
+        ));
+
+        content.addView(PreferenceViewFactory.createSubSectionHeader(this, "TACTICAL EMERGENCY TESTING"));
+        content.addView(createIconButton("🚨 TEST ACOUSTIC SIREN & FLASH BEACON", android.R.drawable.ic_lock_idle_alarm, true, v -> safeLaunch(AcousticSirenActivity.class)), stdItemLp());
+
+        return holder[0];
+    }
+
+    private void openSosSubPage(String subId) {
+        openSosSubPage(subId, true);
+    }
+
+    private void openSosSubPage(String subId, boolean animate) {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+        String subTitle;
+
+        if ("SUB_SOS_BEACON".equals(subId)) {
+            subTitle = "Acoustic Siren & Hardware Beacon";
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_siren_duration_sec",
+                "SIREN AUTO-SILENCE DURATION",
+                android.R.drawable.ic_lock_idle_alarm,
+                () -> "Duration: " + RegistryManager.getSirenDurationSec(this) + "s (Acoustic horn auto-silence timer)",
+                v -> showSirenDurationDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_siren_vibration_enabled",
+                "Continuous Haptic Vibration with Siren",
+                "Pulses hardware haptic motor during emergency siren playback.",
+                0,
+                () -> RegistryManager.isSirenVibrationEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setSirenVibrationEnabled(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_EMERGENCY_SOS);
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_siren_dnd_bypass_enabled",
+                "Do-Not-Disturb (DND) Audio Override",
+                "Forces STREAM_ALARM to 100% volume even when device is in Silent/DND.",
+                0,
+                () -> RegistryManager.isSirenDndBypassEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setSirenDndBypassEnabled(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_EMERGENCY_SOS);
+                }
+            ));
+        } else {
+            subTitle = "SOS Confirmation, Cooldown & Security";
+            final View[] countdownRef = new View[1];
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_sos_confirmation_required",
+                "Require Explicit Confirmation Before Broadcast",
+                "Displays abort countdown window before emergency dispatch.",
+                0,
+                () -> RegistryManager.isSosConfirmationRequired(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setSosConfirmationRequired(this, isChecked);
+                    if (countdownRef[0] != null) countdownRef[0].setAlpha(isChecked ? 1.0f : 0.45f);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_EMERGENCY_SOS);
+                }
+            ));
+            countdownRef[0] = PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_sos_countdown_sec",
+                "SOS CONFIRMATION COUNTDOWN",
+                android.R.drawable.ic_menu_manage,
+                () -> "Countdown: " + RegistryManager.getSosCountdownSec(this) + "s (Emergency abort cancellation window)",
+                v -> showSosCountdownDialog()
+            );
+            countdownRef[0].setAlpha(RegistryManager.isSosConfirmationRequired(this) ? 1.0f : 0.45f);
+            content.addView(countdownRef[0]);
+
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_sos_cooldown_sec",
+                "SOS COOLDOWN LOCKOUT WINDOW",
+                android.R.drawable.ic_lock_idle_lock,
+                () -> "Cooldown: " + RegistryManager.getSosCooldownSec(this) + "s (Anti-duplicate trigger lockout)",
+                v -> showSosCooldownDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_sos_ack_timeout_sec",
+                "SOS ACKNOWLEDGMENT TIMEOUT",
+                android.R.drawable.ic_dialog_email,
+                () -> "Timeout: " + (RegistryManager.getSosAckTimeoutSec(this) / 60) + " Min (Guardian acknowledgment reminder)",
+                v -> showSosAckTimeoutDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_sos_fanout_scope",
+                "SOS FAN-OUT BROADCAST SCOPE",
+                android.R.drawable.ic_menu_share,
+                () -> "Scope: " + RegistryManager.getSosFanoutScope(this).toUpperCase(Locale.US) + " (Contact distribution filter)",
+                v -> showSosFanoutScopeDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_sos_cancel_requires_pin",
+                "Require Master PIN to Cancel Active SOS",
+                "Enforces Guardian PIN authorization to disarm active panic alert.",
+                0,
+                () -> RegistryManager.isSosCancelRequiresPin(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setSosCancelRequiresPin(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_EMERGENCY_SOS);
+                }
+            ));
+        }
+
+        navigator.pushPage("SOS_" + subId, SettingsHierarchyRegistry.CATEGORY_EMERGENCY_SOS, subId, subTitle.toUpperCase(Locale.US), "Settings > SOS & Siren > " + subTitle, holder[0], null, animate);
+    }
+
+    // ─── CAT 09: OFFLINE VAULT, SPARK CLOUD, FAILOVER & 14 JOBS ───────────────
+
+    private View buildVaultSparkCategoryPage() {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER,
+            "Offline Vault, Storage Retention & 7 DB TTLs",
+            com.jdroidx.jfindme.R.drawable.ic_location_history,
+            () -> "Queue: " + RegistryManager.getOfflineQueueMaxPoints(this) + " pts · Retention: " + RegistryManager.getStorageRetentionDays(this) + "d · Geocode: " + RegistryManager.getMaxGeocodeCacheSize(this),
+            null,
+            v -> openVaultSubPage("SUB_VAULT")
+        ));
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER,
+            "Firebase Spark Quota & Fleet Partitioning",
+            android.R.drawable.ic_dialog_info,
+            () -> RegistryManager.getFirebasePlanTier(this) + " · " + RegistryManager.getSparkDailyDownloadMb(this) + "MB/d · Noise Gate: " + (int) RegistryManager.getDeadReckoningRadiusMeters(this) + "m",
+            null,
+            v -> openVaultSubPage("SUB_SPARK")
+        ));
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER,
+            "Telemetry Failover & Closed-Loop Sentinel",
+            android.R.drawable.ic_lock_idle_lock,
+            () -> "ACK: " + RegistryManager.getClosedLoopAckTimeoutMs(this) + "ms · Circuit: " + RegistryManager.getMaxAckFailures(this) + " fails · " + (RegistryManager.isUnifiedDeviceIdSyncEnabled(this) ? "Unified ID" : "Dual-Path"),
+            null,
+            v -> openVaultSubPage("SUB_FAILOVER")
+        ));
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER,
+            "14 Background Jobs & Engine Sentinels",
+            com.jdroidx.jfindme.R.drawable.ic_settings_gears,
+            () -> com.jdroidx.jfindme.service.BackgroundJobManager.INSTANCE.getAllJobs(this).size() + " Workers Configured (Tap to toggle, tune interval, or ⚡ RUN NOW)",
+            () -> "14 JOBS",
+            v -> openVaultSubPage("SUB_JOBS")
+        ));
+
+        return holder[0];
+    }
+
+    private void openVaultSubPage(String subId) {
+        openVaultSubPage(subId, true);
+    }
+
+    private void openVaultSubPage(String subId, boolean animate) {
+        if ("SUB_JOBS".equals(subId)) {
+            BackgroundJobsConfigDialog.show(this, this::refreshAllBindings);
+            return;
+        }
+
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+        String subTitle;
+
+        if ("SUB_VAULT".equals(subId)) {
+            subTitle = "Offline Vault, Retention & DB TTLs";
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_offline_queue_max_points",
+                "OFFLINE GPS VAULT CAPACITY",
+                com.jdroidx.jfindme.R.drawable.ic_location_history,
+                () -> "Buffer Capacity: " + RegistryManager.getOfflineQueueMaxPoints(this) + " Points (Circular offline queue)",
+                v -> showOfflineQueueCapacityDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_sync_wifi_only",
+                "Deferred Offline Sync on Wi-Fi Only",
+                "Restricts offline queue flush to unmetered Wi-Fi networks.",
+                0,
+                () -> RegistryManager.isSyncWifiOnly(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setSyncWifiOnly(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_storage_retention_days",
+                "DATABASE VACUUM & STORAGE RETENTION",
+                android.R.drawable.ic_menu_manage,
+                () -> "Rolling Retention: " + RegistryManager.getStorageRetentionDays(this) + " Days • WAL Compaction",
+                v -> showStorageRetentionDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_max_geocode_cache_size",
+                "REVERSE GEOCODE CACHE CAPACITY",
+                android.R.drawable.ic_menu_mapmode,
+                () -> "Max Cap: " + RegistryManager.getMaxGeocodeCacheSize(this) + " Entries (L7 Reverse Geocode Cache)",
+                v -> showGeocodeCacheCapDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_db_engine_ttls",
+                "DATABASE ENGINE TTL & QUERY LIMITS (7 SUB-RULES)",
+                android.R.drawable.ic_menu_preferences,
+                () -> "Sync Queue: " + RegistryManager.getSyncQueueTtlHours(this) + "h • Logs: " + RegistryManager.getSysLogTtlHours(this) + "h • Page Limit: " + RegistryManager.getDefaultPageLimit(this),
+                v -> showDatabaseEngineTtlDialog()
+            ));
+        } else if ("SUB_SPARK".equals(subId)) {
+            subTitle = "Firebase Spark Quota & Fleet";
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_firebase_plan_tier",
+                "FIREBASE QUOTA & RESET RULES",
+                android.R.drawable.ic_dialog_info,
+                () -> "Plan: " + RegistryManager.getFirebasePlanTier(this) + " • Daily: " + RegistryManager.getSparkDailyDownloadMb(this) + " MB (Resets ~" + RegistryManager.getSparkDailyResetTimeIst(this) + ") • Monthly: " + RegistryManager.getSparkMonthlyDownloadGb(this) + " GB",
+                v -> showSparkPlanQuotaDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_spark_bandwidth_saver",
+                "Bandwidth Sentinel Guard (Save Quota)",
+                "Deduplicates stationary GPS and enforces lean RTDB payloads.",
+                0,
+                () -> RegistryManager.isSparkBandwidthSaverEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setSparkBandwidthSaverEnabled(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_dead_reckoning_radius_meters",
+                "SPATIAL DEAD-RECKONING NOISE GATE",
+                android.R.drawable.ic_menu_compass,
+                () -> "Noise Gate: " + (int) RegistryManager.getDeadReckoningRadiusMeters(this) + "m • Suppresses Stationary GPS",
+                v -> showDeadReckoningRadiusDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "presence_pulse_interval_ms",
+                "PRESENCE PULSE HEARTBEAT INTERVAL",
+                android.R.drawable.ic_menu_recent_history,
+                () -> "Cadence: " + (RegistryManager.getPresencePulseIntervalMs(this) / 1000) + "s • 28-Byte Presence Pulse",
+                v -> showPresencePulseIntervalDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "device_corresponding_group",
+                "DEVICE CORRESPONDING GROUP (GROUP-BY)",
+                android.R.drawable.ic_menu_myplaces,
+                () -> "Hierarchy Group: " + RegistryManager.getDeviceCorrespondingGroup(this) + " • Relative Group-By Partition",
+                v -> showDeviceGroupDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_FLEET_HARDWARE_MAP,
+                "DYNAMIC FLEET HARDWARE MAP",
+                android.R.drawable.ic_menu_agenda,
+                () -> "Dynamic Silicon Fleet: " + RegistryManager.getString(this, RegistryManager.KEY_FLEET_HARDWARE_MAP, RegistryManager.DEFAULT_FLEET_HARDWARE_MAP),
+                v -> showFleetHardwareMapDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_DECOMMISSIONED_AGENT_IDS,
+                "DECOMMISSIONED GHOST NODES (BLACKLIST)",
+                android.R.drawable.ic_menu_delete,
+                () -> "Excluded Ghost Nodes: " + RegistryManager.getString(this, RegistryManager.KEY_DECOMMISSIONED_AGENT_IDS, RegistryManager.DEFAULT_DECOMMISSIONED_AGENT_IDS),
+                v -> showDecommissionedAgentIdsDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_RELATIVE_ROLES_MAP,
+                "DYNAMIC RELATIONAL ROLE MATRIX",
+                android.R.drawable.ic_menu_share,
+                () -> "Relative Roles Matrix: " + RegistryManager.getRelativeRolesMap(this),
+                v -> showRelativeRolesMapDialog()
+            ));
+        } else {
+            subTitle = "Telemetry Failover & Closed-Loop";
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_closed_loop_ack_timeout_ms",
+                "CLOSED-LOOP SERVER ACK TIMEOUT",
+                android.R.drawable.ic_dialog_info,
+                () -> "Timeout: " + RegistryManager.getClosedLoopAckTimeoutMs(this) + "ms (Server ACK deadline before failover)",
+                v -> showClosedLoopAckTimeoutDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_device_sharing_timeout_ms",
+                "DEVICE SHARING SYNC TIMEOUT",
+                com.jdroidx.jfindme.R.drawable.ic_family_friends,
+                () -> "Deadline: " + (RegistryManager.getDeviceSharingTimeoutMs(this) / 1000) + "s (Angel Butterfly progress watchdog)",
+                v -> showDeviceSharingTimeoutDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_pairing_timeout_ms",
+                "PAIRING CODE EXPIRATION TIMEOUT",
+                com.jdroidx.jfindme.R.drawable.ic_settings_gears,
+                () -> "Validity: " + (RegistryManager.getPairingTimeoutMs(this) / 60000) + " Mins (Invite code TTL)",
+                v -> showPairingTimeoutDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_circuit_breaker_max_failures",
+                "CIRCUIT BREAKER FAILURE THRESHOLD",
+                android.R.drawable.ic_lock_idle_lock,
+                () -> "Threshold: " + RegistryManager.getMaxAckFailures(this) + " Timeouts (Circuit breaker trip count)",
+                v -> showMaxAckFailuresDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_failover_sms_target",
+                "BASEBAND SOS SMS BEACON TARGET",
+                android.R.drawable.ic_dialog_email,
+                () -> {
+                    String sms = RegistryManager.getFailoverSmsTarget(this);
+                    return (sms != null && !sms.trim().isEmpty()) ? "Recipient: " + sms + " (Level N3 zero-data beacon)" : "Not Configured (Tap to set Emergency SOS SMS Number)";
+                },
+                v -> showFailoverSmsDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_failover_sms_enabled",
+                "Baseband SMS Failover (Zero-Data Beacon)",
+                "Dispatches emergency coordinates over cellular SMS when internet is blocked.",
+                0,
+                () -> RegistryManager.isFailoverSmsEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setFailoverSmsEnabled(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_unified_device_id_sync",
+                "UNIFIED DEVICE ID RTDB SYNC",
+                com.jdroidx.jfindme.R.drawable.ic_settings_gears,
+                () -> RegistryManager.isUnifiedDeviceIdSyncEnabled(this)
+                    ? "Status: ACTIVE (Canonical single-path egress, zero HW_ duplication)"
+                    : "Status: DUAL-PATH (Legacy mirror enabled)",
+                v -> toggleUnifiedDeviceIdSync()
+            ));
+        }
+
+        navigator.pushPage("VAULT_" + subId, SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER, subId, subTitle.toUpperCase(Locale.US), "Settings > Vault & Spark > " + subTitle, holder[0], null, animate);
+    }
+
+    // ─── CAT 10: MAP DISPLAY & GLOBAL AESTHETICS ──────────────────────────────
+
+    private View buildMapAestheticsPage() {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS,
+            "Map Rendering, Clustering & Anti-Overlap",
+            com.jdroidx.jfindme.R.drawable.ic_nav_map,
+            () -> "Clustering: " + (RegistryManager.isSmartAvatarClusteringEnabled(this) ? "ON (10m)" : "OFF") + " · Throttle: " + RegistryManager.getMapRenderThrottleMs(this) + "ms · Spacing: " + Math.round(RegistryManager.getClusterSpacingDp(this)) + "dp",
+            null,
+            v -> openMapAestheticsSubPage("SUB_MAP_RENDER")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS,
+            "Map Credentials & Measurement Units",
+            android.R.drawable.ic_menu_preferences,
+            () -> "Units: " + (RegistryManager.isUnitMetric(this) ? "Metric (km/h)" : "Imperial (mph)") + " · Google Maps API Key Configured",
+            () -> RegistryManager.isUnitMetric(this) ? "KM/H" : "MPH",
+            v -> openMapAestheticsSubPage("SUB_MAP_CREDS")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS,
+            "Visual Theme & UI Gallery Consoles",
+            com.jdroidx.jfindme.R.drawable.ic_edit,
+            () -> {
+                String mode = RegistryManager.isSystemDefaultThemeEnabled(this)
+                    ? "OS Default"
+                    : "Global Aesthetic (" + ThemeManager.THEME_NAMES[ThemeManager.getSelectedBaseThemeId(this)] + ")";
+                int st = RegistryManager.getStageOverride(this);
+                String stageLbl = st == -1 ? "AUTO" : (st >= 0 && st < UiArchitect.STAGES.length ? UiArchitect.STAGES[st].name() : "S" + st);
+                return mode + " · Stage: " + stageLbl + " · " + (RegistryManager.isBordersEnabled(this) ? "Borders" : "Shadows");
+            },
+            () -> RegistryManager.isSystemDefaultThemeEnabled(this) ? "OS" : "DESIGN",
+            v -> openMapAestheticsSubPage("SUB_MAP_THEME")
+        ));
+
+        return holder[0];
+    }
+
+    private void openMapAestheticsSubPage(String subId) {
+        openMapAestheticsSubPage(subId, true);
+    }
+
+    private void openMapAestheticsSubPage(String subId, boolean animate) {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+        String subTitle;
+
+        if ("SUB_MAP_RENDER".equals(subId)) {
+            subTitle = "Map Rendering & Clustering";
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_smart_avatar_clustering",
+                "Smart Avatar Clustering (10m grouping)",
+                "Groups closely co-located member pins into a cluster spiderweb.",
+                0,
+                () -> RegistryManager.isSmartAvatarClusteringEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setSmartAvatarClusteringEnabled(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS);
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_map_render_throttle_ms",
+                "MAP RENDER THROTTLE WINDOW",
+                android.R.drawable.ic_menu_agenda,
+                () -> "Render Throttle: " + RegistryManager.getMapRenderThrottleMs(this) + "ms (Prevents marker jitter)",
+                v -> showMapRenderThrottleDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_cluster_spacing_dp",
+                "ANTI-OVERLAP CLUSTER SPACING",
+                android.R.drawable.ic_menu_sort_by_size,
+                () -> "Cluster Spacing: " + Math.round(RegistryManager.getClusterSpacingDp(this)) + "dp (Minimum avatar separation)",
+                v -> showClusterSpacingDialog()
+            ));
+        } else if ("SUB_MAP_CREDS".equals(subId)) {
+            subTitle = "Credentials & Units";
+            LinearLayout.LayoutParams lp = stdItemLp();
+            View unitToggle = UiArchitect.createSegmentedToggle(this, "METRIC (KM/H)", "IMPERIAL (MPH)", RegistryManager.isUnitMetric(this), isLeft -> {
+                RegistryManager.setUnitMetric(this, isLeft);
+                onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS);
+                UiArchitect.showSlideNotificationBanner(this, "Units Preference", isLeft ? "Distance Units: Metric (km/h)" : "Distance Units: Imperial (mph)", false, 2200, null, null);
+            });
+            content.addView(unitToggle, lp);
+
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_google_maps_api_key",
+                "GOOGLE MAPS API CREDENTIALS",
+                com.jdroidx.jfindme.R.drawable.ic_nav_map,
+                () -> {
+                    String k = RegistryManager.getGoogleMapsApiKey(this);
+                    String masked = (k != null && k.length() > 10) ? k.substring(0, 8) + "..." + k.substring(k.length() - 4) : "Default Key";
+                    return "Credentials: " + masked + " (Tap to edit Google Cloud Maps API Key)";
+                },
+                v -> showGoogleMapsApiKeyDialog()
+            ));
+        } else {
+            subTitle = "Theme & Visual Gallery";
+            ThemeManager.syncOsDynamicPalette(this);
+            boolean isSystemMode = RegistryManager.isSystemDefaultThemeEnabled(this);
+            LinearLayout.LayoutParams modeLp = stdItemLp();
+            View themeModeToggle = UiArchitect.createSegmentedToggle(
+                this,
+                "SYSTEM DEFAULT (OS)",
+                "GLOBAL AESTHETIC",
+                isSystemMode,
+                useSystemDefault -> {
+                    if (useSystemDefault) {
+                        ThemeManager.setSystemDefaultMode(this);
+                    } else {
+                        ThemeManager.setGlobalAestheticMode(this, true);
+                    }
+                    onPreferenceUpdated(RegistryManager.KEY_SYSTEM_DEFAULT_THEME);
+                    onPreferenceUpdated(RegistryManager.KEY_AESTHETIC_OS_SHADE_SYNC);
+                    onPreferenceUpdated(RegistryManager.KEY_THEME_ID);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS);
+                    safeRecreate();
+                }
+            );
+            content.addView(themeModeToggle, modeLp);
+
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_SYSTEM_DEFAULT_THEME,
+                "THEME PALETTE & OS LIGHT/DARK MODE",
+                com.jdroidx.jfindme.R.drawable.ic_edit,
+                () -> {
+                    int osThemeId = isDarkTheme() ? ThemeManager.THEME_OS_DARK : ThemeManager.THEME_OS_LIGHT;
+                    String osPaletteInfo = ThemeManager.formatColorHex(ThemeManager.getGradientStart(osThemeId))
+                            + " → " + ThemeManager.formatColorHex(ThemeManager.getGradientEnd(osThemeId));
+                    String polarity = isDarkTheme() ? "OS Dark Active" : "OS Light Active";
+                    if (RegistryManager.isSystemDefaultThemeEnabled(this)) {
+                        return "Mode: Android OS Theme (" + polarity + " · " + osPaletteInfo + ") — Tap to switch swatch";
+                    }
+                    int baseIdx = ThemeManager.getSelectedBaseThemeId(this);
+                    String defSuffix = (baseIdx == ThemeManager.THEME_SILVER_SLATE) ? " (Default)" : "";
+                    return "Mode: Global Aesthetic (" + ThemeManager.THEME_NAMES[baseIdx] + defSuffix + " · " + polarity + ")";
+                },
+                v -> showGlobalAestheticThemeDialog()
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_STAGE_OVERRIDE,
+                "UNIVERSAL UI STAGE / DENSITY",
+                com.jdroidx.jfindme.R.drawable.ic_nav_map,
+                () -> {
+                    int st = RegistryManager.getStageOverride(this);
+                    String name = (st == -1) ? "AUTO (Responsive)" : (st >= 0 && st < UiArchitect.STAGES.length ? UiArchitect.STAGES[st].name() : "STAGE " + st);
+                    return "Density: " + name + " (Avatars 44dp invariant · Icons scale with stage)";
+                },
+                v -> showStageOverrideDialog()
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, RegistryManager.KEY_BORDERS_ENABLED,
+                "Card Borders vs Elevation Shadows",
+                "Enabled: 1.5dp crisp high-contrast borders. Disabled: smooth elevation shadows.",
+                0,
+                () -> RegistryManager.isBordersEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setBordersEnabled(this, isChecked);
+                    onPreferenceUpdated(RegistryManager.KEY_BORDERS_ENABLED);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS);
+                    safeRecreate();
+                }
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_RADIUS_MODE,
+                "SURFACE CORNER RADIUS",
+                android.R.drawable.ic_menu_crop,
+                () -> {
+                    int r = RegistryManager.getRadiusMode(this);
+                    return "Radius Mode: " + (r == 0 ? "Sharp (10dp)" : r == 2 ? "Max (60dp)" : "Modern (30dp - Default)");
+                },
+                v -> showRadiusModeDialog()
+            ));
+
+            LinearLayout.LayoutParams lp = stdItemLp();
+            content.addView(createIconButton("GLOBAL UI & ICON ARCHITECT", com.jdroidx.jfindme.R.drawable.ic_edit, v -> safeLaunch(UiConfigActivity.class)), lp);
+            content.addView(createIconButton("VISUAL THEME & COMPONENT GALLERY", com.jdroidx.jfindme.R.drawable.ic_nav_map, v -> safeLaunch(UiGalleryActivity.class)), lp);
+        }
+
+        navigator.pushPage("MAP_" + subId, SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS, subId, subTitle.toUpperCase(Locale.US), "Settings > Map Aesthetics > " + subTitle, holder[0], null, animate);
+    }
+
+    // ─── CAT 11: 28 SCREEN MODULES & FORENSIC CONSOLES ────────────────────────
+
+    private View buildScreenModulesCategoryPage() {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_SCREEN_MODULES,
+            "Module 1: 🗺️ Tactical Live Maps & Radar",
+            com.jdroidx.jfindme.R.drawable.ic_nav_map,
+            () -> "Primary Live Vector Map & Real-Time Dual-Pane Radar HUD",
+            () -> "2 SCREENS",
+            v -> openScreenModulesSubPage("SUB_MOD_MAPS")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_SCREEN_MODULES,
+            "Module 2: 👥 Circle Mesh & Pairing Gateways",
+            com.jdroidx.jfindme.R.drawable.ic_pairing_matrix,
+            () -> "Pairing Gateway, Mesh Delegation, Family Roster & Access Control",
+            () -> "4 SCREENS",
+            v -> openScreenModulesSubPage("SUB_MOD_MESH")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_SCREEN_MODULES,
+            "Module 3: 👤 Identity, 3D Avatar & Governance",
+            com.jdroidx.jfindme.R.drawable.ic_user_profile,
+            () -> "Pupil Identity, 3D VRM Editor, Biometric Crop & Enterprise Org",
+            () -> "4 SCREENS",
+            v -> openScreenModulesSubPage("SUB_MOD_IDENTITY")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_SCREEN_MODULES,
+            "Module 4: 🌐 Geospatial & Safe Zone Cluster",
+            com.jdroidx.jfindme.R.drawable.ic_safe_zone,
+            () -> "Butterfly Rendezvous, Safe Zones, Breach Logs & Location Replay",
+            () -> "4 SCREENS",
+            v -> openScreenModulesSubPage("SUB_MOD_GEOSPATIAL")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_SCREEN_MODULES,
+            "Module 5: 🛡️ Device Privacy, Health & Alerts",
+            com.jdroidx.jfindme.R.drawable.ic_privacy_lock,
+            () -> "Permissions Hub, Privacy Protocol, Health Vitals, Alerts & Siren",
+            () -> "5 SCREENS",
+            v -> openScreenModulesSubPage("SUB_MOD_PRIVACY")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_SCREEN_MODULES,
+            "Module 6: 🔍 Forensic Vault, Audit & Diagnostics",
+            com.jdroidx.jfindme.R.drawable.ic_system_audit,
+            () -> "Forensic Vault, Watchdog Sentinel, SQLite Mgmt, Cloud & Logs",
+            () -> "5 SCREENS",
+            v -> openScreenModulesSubPage("SUB_MOD_VAULT")
+        ));
+
+        content.addView(PreferenceViewFactory.createCategoryCard(
+            this, bindingBridge, SettingsHierarchyRegistry.CATEGORY_SCREEN_MODULES,
+            "Module 7: ⚡ System Update, Purge & Maintenance",
+            android.R.drawable.ic_menu_upload,
+            () -> "Silent Update, Factory Reset Purge, Helpdesk & About Manifest",
+            () -> "4 SCREENS",
+            v -> openScreenModulesSubPage("SUB_MOD_MAINTENANCE")
+        ));
+
+        return holder[0];
+    }
+
+    private void openScreenModulesSubPage(String subId) {
+        openScreenModulesSubPage(subId, true);
+    }
+
+    private void openScreenModulesSubPage(String subId, boolean animate) {
+        ScrollView[] holder = new ScrollView[1];
+        LinearLayout content = wrapInScrollPage(holder);
+        String subTitle;
+
+        if ("SUB_MOD_MAPS".equals(subId)) {
+            subTitle = "Tactical Live Maps & Radar";
+            content.addView(createScreenCard("PRIMARY LIVE MAP", "Vector Map with Marker Callouts, Direction Chevrons & SOS Trigger", "LIVE", null, com.jdroidx.jfindme.R.drawable.ic_nav_map, v -> safeLaunch(MapActivity.class)));
+            content.addView(createScreenCard("TACTICAL DASHBOARD HUD", "Dual-Pane Real-Time Radar & Multi-Node Coordinate Telemetry", "RADAR", null, com.jdroidx.jfindme.R.drawable.ic_radar, v -> safeLaunch(MapActivity.class, intent -> intent.putExtra("LAUNCH_PANEL", "RADAR"))));
+        } else if ("SUB_MOD_MESH".equals(subId)) {
+            subTitle = "Circle Mesh & Pairing";
+            content.addView(createScreenCard("NETWORK PAIRING GATEWAY", "Cloud PIN, QR Matrix Scanner & Nearby P2P Offline Discovery", "PAIRING", tv -> { badgeRosterTv = tv; if (cachedRosterCount >= 0) tv.setText(cachedRosterCount > 0 ? cachedRosterCount + " NODES" : "NO NODES"); }, com.jdroidx.jfindme.R.drawable.ic_pairing_matrix, v -> safeLaunch(NetworkGatewayActivity.class)));
+            content.addView(createScreenCard("DEVICE SHARING & MESH DELEGATION", "Delegate Access & Connect Peer Nodes via Master Orchestrator", "SHARING", null, com.jdroidx.jfindme.R.drawable.ic_pairing_matrix, v -> safeLaunch(FamilyFriendsActivity.class, intent -> intent.putExtra("OPEN_DEVICE_SHARING", true))));
+            content.addView(createScreenCard("FAMILY & FRIENDS ROSTER", "Multi-Tier Circle Management, Guardians & Social Circles", "CIRCLE", null, com.jdroidx.jfindme.R.drawable.ic_family_friends, v -> safeLaunch(FamilyFriendsActivity.class)));
+            content.addView(createScreenCard("MEMBER DOSSIER & ACL", "Node Profile, Medical Notes & Granular Access Control List", "ACL", null, com.jdroidx.jfindme.R.drawable.ic_user_profile, v -> safeLaunch(PersonDetailsActivity.class)));
+        } else if ("SUB_MOD_IDENTITY".equals(subId)) {
+            subTitle = "Identity, Avatar & Org";
+            content.addView(createScreenCard("PUPIL IDENTITY PROFILE", "Hardware Silicon Anchor, Demographics & Medical Ledger", getNicknameBadgeText(), tv -> badgeProfileTv = tv, com.jdroidx.jfindme.R.drawable.ic_user_profile, v -> safeLaunch(ProfileActivity.class)));
+            content.addView(createScreenCard("3D VRM AVATAR EDITOR", "Interactive 3D Model Customization, Mesh Rotation & Shaders", "3D VRM", null, com.jdroidx.jfindme.R.drawable.ic_edit, v -> safeLaunch(AvatarEditorActivity.class)));
+            content.addView(createScreenCard("BIOMETRIC AVATAR CROP", "Circular Photo Masking & Aspect-Ratio Biometric Generator", "CROP", null, com.jdroidx.jfindme.R.drawable.ic_crop, v -> safeLaunch(AvatarCropActivity.class)));
+            content.addView(createScreenCard("ENTERPRISE ORGANIZATION", "Corporate Multi-Tenancy Domain & Department Hierarchy", "TENANT", null, com.jdroidx.jfindme.R.drawable.ic_about_app, v -> safeLaunch(OrgActivity.class)));
+        } else if ("SUB_MOD_GEOSPATIAL".equals(subId)) {
+            subTitle = "Geospatial & Safe Zones";
+            content.addView(createScreenCard("BUTTERFLY RENDEZVOUS HUB", "Dynamic Multi-Node Meeting Points, Vector Navigation & Fleet Quorum", "RENDEZVOUS", null, com.jdroidx.jfindme.R.drawable.ic_butterfly_point, v -> safeLaunch(com.jdroidx.jfindme.ui.management.ButterflyPointActivity.class)));
+            content.addView(createScreenCard("SAFE ZONE MANAGER", "Circular & Polygon Perimeter Geofence Editor with Schedules", "GEOFENCE", tv -> { badgeZonesTv = tv; if (cachedSafeZoneCount >= 0) tv.setText(cachedSafeZoneCount > 0 ? cachedSafeZoneCount + " ZONES" : "EMPTY"); }, com.jdroidx.jfindme.R.drawable.ic_safe_zone, v -> safeLaunch(GeofenceActivity.class)));
+            content.addView(createScreenCard("TRANSITION AUDIT LEDGER", "Perimeter Breach Ingress/Egress History, Filters & CSV Export", "LOGS", null, com.jdroidx.jfindme.R.drawable.ic_nav_notice, v -> safeLaunch(GeofenceNotificationActivity.class)));
+            content.addView(createScreenCard("LOCATION LOGS & REPLAY", "Historical GPS Trajectory Playback with 1x/2x/5x Speeds", "REPLAY", tv -> { badgeHistoryTv = tv; if (cachedHistoryCount >= 0) tv.setText(cachedHistoryCount > 0 ? cachedHistoryCount + " PTS" : "EMPTY"); }, com.jdroidx.jfindme.R.drawable.ic_location_history, v -> safeLaunch(HistoryActivity.class)));
+        } else if ("SUB_MOD_PRIVACY".equals(subId)) {
+            subTitle = "Privacy, Health & Alerts";
+            content.addView(createScreenCard("DEVICE PERMISSIONS & ACL HUB", "Grouped Mandatory, Background, OEM, Optional & ACL Toggles", "PERMS", tv -> badgePermissionsTv = tv, com.jdroidx.jfindme.R.drawable.ic_privacy_lock, v -> openCategoryPage(SettingsHierarchyRegistry.CATEGORY_PERMISSIONS, null)));
+            content.addView(createScreenCard("IDENTITY SECURITY PROTOCOL", "Hardware Permissions, Root Kernel Audit & Ghost Mode Locks", "SECURITY", null, com.jdroidx.jfindme.R.drawable.ic_privacy_lock, v -> safeLaunch(PrivacyActivity.class)));
+            content.addView(createScreenCard("DEVICE HEALTH & VITALS", "Battery Draw, Doze Mode State, RAM & Sensor Telemetry", getBatteryBadgeText(), tv -> badgeHealthTv = tv, com.jdroidx.jfindme.R.drawable.ic_device_health, v -> safeLaunch(HealthActivity.class)));
+            content.addView(createScreenCard("SYSTEM NOTIFICATIONS & SYNC INBOX", "Live SafeZone Sync Queue & Notification Routing Hub", "ALERTS", null, com.jdroidx.jfindme.R.drawable.ic_nav_notice, v -> safeLaunch(NotifActivity.class)));
+            content.addView(createScreenCard("ACOUSTIC EMERGENCY SIREN", "Emergency Horn & 5Hz Torch Flashlight Beacon Test", "SIREN", null, android.R.drawable.ic_lock_idle_alarm, v -> safeLaunch(AcousticSirenActivity.class)));
+        } else if ("SUB_MOD_VAULT".equals(subId)) {
+            subTitle = "Vault, Audit & Cloud";
+            content.addView(createScreenCard("FORENSIC VAULT EXPLORER", "Encrypted Offline Telemetry Ledger & Direct Raw SQLite View", "VAULT", null, com.jdroidx.jfindme.R.drawable.ic_system_audit, v -> safeLaunch(ForensicVaultExplorerActivity.class)));
+            content.addView(createScreenCard("WATCHDOG SENTINEL AUDIT", "Process Liveness, AlarmManager Heartbeat & Recovery Logs", "WATCHDOG", null, com.jdroidx.jfindme.R.drawable.ic_watchdog, v -> safeLaunch(WatchDogAuditActivity.class, wd -> wd.putExtra("VIEW_MODE", "STATE"))));
+            content.addView(createScreenCard("DATABASE MANAGEMENT", "17 SQLite Tables Vacuum, Index Rebuild & Schema Optimization", "SQLITE", null, com.jdroidx.jfindme.R.drawable.ic_system_audit, v -> safeLaunch(DatabaseManagementActivity.class)));
+            content.addView(createScreenCard("FIREBASE CLOUD MATRIX", "Realtime Database Connection Health, Latency Pings & Sync Tree", "CLOUD", null, com.jdroidx.jfindme.R.drawable.ic_pairing_matrix, v -> safeLaunch(FirebaseCloudMatrixActivity.class)));
+            content.addView(createScreenCard("SYSTEM AUDIT LOG MATRIX", "Rolling Runtime Traces, Memory Dumps & Filtered Event Log", "LOGS", null, com.jdroidx.jfindme.R.drawable.ic_settings_gears, v -> safeLaunch(SystemLogActivity.class)));
+        } else {
+            subTitle = "Update & Maintenance";
+            content.addView(createScreenCard("SYSTEM SILENT UPDATE", "In-Place Package Synchronization, GitHub & Drive Channels", getVersionBadgeText(), null, android.R.drawable.ic_menu_upload, v -> safeLaunch(SystemUpdateActivity.class)));
+            content.addView(createScreenCard("FACTORY RESET & PURGE CONSOLE", "Selective SQLite Wipe, Pre-Uninstall Teardown & Reset", "RESET", null, com.jdroidx.jfindme.R.drawable.ic_system_audit, v -> safeLaunch(FactoryResetActivity.class)));
+            content.addView(createScreenCard("HELP & SUPPORT CENTER", "Documentation, FAQs, Diagnostics Export & Helpdesk", "SUPPORT", null, com.jdroidx.jfindme.R.drawable.ic_help_support, v -> safeLaunch(HelpSupportActivity.class)));
+            content.addView(createScreenCard("ABOUT JFINDME", "Licensing, EULA, Engine Manifest & Version Signatures", "ABOUT", null, android.R.drawable.ic_menu_info_details, v -> safeLaunch(AboutActivity.class)));
+        }
+
+        navigator.pushPage("MOD_" + subId, SettingsHierarchyRegistry.CATEGORY_SCREEN_MODULES, subId, subTitle.toUpperCase(Locale.US), "Settings > Screen Modules > " + subTitle, holder[0], null, animate);
     }
 
     /**
@@ -1385,12 +2650,20 @@ public class SettingsActivity extends BaseActivityJava {
             int historyCount = 0;
             try {
                 com.jdroidx.jfindme.data.repository.DeviceRepository repo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
+                // [Variables] repo, rosterCount, safeZoneCount, historyCount | [Constants] TABLE_NAMES | [Dependencies] DeviceRepository | [Integration Points] Screen Modules Live Badges
                 rosterCount = (int) repo.getRecordCount("master_roster");
                 safeZoneCount = (int) repo.getRecordCount("safe_zones");
-                historyCount = (int) repo.getRecordCount("location_history");
+                historyCount = (int) repo.getRecordCount("location_event");
+                if (historyCount == 0) {
+                    historyCount = (int) repo.getRecordCount("location_history");
+                }
             } catch (Exception e) {
                 SystemLogger.w(TAG, "Database metric query non-fatal: " + e.getMessage());
             }
+
+            cachedRosterCount = rosterCount;
+            cachedSafeZoneCount = safeZoneCount;
+            cachedHistoryCount = historyCount;
 
             final int fRoster = rosterCount;
             final int fZones = safeZoneCount;
@@ -1463,60 +2736,6 @@ public class SettingsActivity extends BaseActivityJava {
 
     private interface ViewBinder {
         void onBound(TextView textView);
-    }
-
-    private View createSettingTile(String title, String subtitle, int iconRes, View.OnClickListener listener, ViewBinder binder) {
-        LinearLayout tile = new LinearLayout(this);
-        tile.setOrientation(LinearLayout.HORIZONTAL);
-        tile.setGravity(Gravity.CENTER_VERTICAL);
-        UiArchitect.applyCard(this, tile, "CARD_STANDARD");
-        int pad = scale(25);
-        tile.setPadding(pad, pad, pad, pad);
-        tile.setFocusable(true);
-        tile.setClickable(true);
-        tile.setOnClickListener(listener);
-
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(iconRes);
-        icon.setColorFilter(getGradientStart());
-        int iconSize = UiArchitect.getResponsiveIconSize(this, "ICON_STANDARD");
-        tile.addView(icon, new LinearLayout.LayoutParams(iconSize, iconSize));
-
-        LinearLayout textCol = new LinearLayout(this);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-        textCol.setPadding(scale(25), 0, scale(15), 0);
-        textCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-
-        TextView tvTitle = new TextView(this);
-        tvTitle.setText(title);
-        tvTitle.setTextColor(getTextColor());
-        tvTitle.setTypeface(null, Typeface.BOLD);
-        tvTitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
-        textCol.addView(tvTitle);
-
-        TextView tvSub = new TextView(this);
-        tvSub.setText(subtitle);
-        tvSub.setTextColor(getSecondaryTextColor());
-        tvSub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
-        tvSub.setPadding(0, scale(6), 0, 0);
-        textCol.addView(tvSub);
-
-        if (binder != null) {
-            binder.onBound(tvSub);
-        }
-
-        tile.addView(textCol);
-
-        ImageView editIcon = new ImageView(this);
-        editIcon.setImageResource(com.jdroidx.jfindme.R.drawable.ic_edit);
-        editIcon.setColorFilter(getSecondaryTextColor());
-        int chSize = scale(35);
-        tile.addView(editIcon, new LinearLayout.LayoutParams(chSize, chSize));
-
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, scale(8), 0, scale(8));
-        tile.setLayoutParams(lp);
-        return tile;
     }
 
     private View createScreenCard(String title, String subtitle, String initialBadge, ViewBinder badgeBinder, int iconRes, View.OnClickListener listener) {
@@ -1646,7 +2865,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⏰ Stealth Dormant Cadence")
             .setSingleChoiceItems(labels, selected, (dialog, which) -> {
                 long chosen = options[which];
@@ -1659,71 +2878,41 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("Cancel", null)
-            .show();
+            );
     }
 
     private void promptRestoreDefaults() {
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("↺ Restore Recommended Defaults")
-            .setMessage("Are you sure you want to restore all universal telemetry, cadence, geofencing, and SOS parameters to enterprise recommended defaults?")
+            .setMessage("Are you sure you want to restore all universal telemetry, cadence, geofencing, Butterfly, Spark, failover, and SOS parameters to enterprise recommended defaults?")
             .setPositiveButton("RESTORE DEFAULTS", (dialog, which) -> {
-                // Tracking Cadence & Battery
-                prefs.edit().putBoolean("pref_stepper_active", false).apply();
-                RegistryManager.setTrackingInterval(this, 15000L);
-                RegistryManager.setActivityRecognitionEnabled(this, true);
-                RegistryManager.setMotionStillIntervalMs(this, 300000L);
-                RegistryManager.setMotionVehicleIntervalMs(this, 10000L);
-                RegistryManager.setMotionWalkingIntervalMs(this, 20000L);
-                RegistryManager.setMinDisplacementMeters(this, 0.0f);
-                RegistryManager.setStrictAccuracyWait(this, false);
-                com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this).setStealthIntervalMins(60L);
-                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(this, 60L);
-
-                // Road Alignment & Kalman
-                RegistryManager.setRoadSmoothingEnabled(this, true);
-                RegistryManager.setHeadingEmaFactor(this, 0.35f);
-                RegistryManager.setKalmanMeasurementNoise(this, 25.0f);
-
-                // Geofence Sentinel
-                RegistryManager.setGeofenceJitterDebounceMs(this, 15000L);
-                RegistryManager.setGeofenceLatchEnabled(this, true);
-                RegistryManager.setGeofenceSnapCenterEnabled(this, true);
-                RegistryManager.setGeofenceLocalNotifEnabled(this, true);
-                RegistryManager.setGeofenceFcmRelayEnabled(this, true);
-                RegistryManager.setDefaultSafeZoneRadiusMeters(this, 100);
-
-                // RAG Telemetry
-                RegistryManager.setLowBatteryThreshold(this, 20);
-                RegistryManager.setStaleInactiveMinutes(this, 15);
-                RegistryManager.setCriticalOfflineHours(this, 6);
-                RegistryManager.setDistantDeviceThresholdMeters(this, 200);
-
-                // Emergency SOS & Siren
-                RegistryManager.setSirenDurationSec(this, 30);
-                RegistryManager.setSirenVibrationEnabled(this, true);
-                RegistryManager.setSirenDndBypassEnabled(this, true);
-                RegistryManager.setSosConfirmationRequired(this, true);
-                RegistryManager.setSosCountdownSec(this, 5);
-                RegistryManager.setSosCooldownSec(this, 60);
-                RegistryManager.setSosAckTimeoutSec(this, 1800);
-                RegistryManager.setSosFanoutScope(this, "all_contacts");
-                RegistryManager.setSosCancelRequiresPin(this, false);
-
-                // Offline Vault & Units
-                RegistryManager.setOfflineQueueMaxPoints(this, 500);
-                RegistryManager.setSyncWifiOnly(this, false);
-                RegistryManager.setUnitMetric(this, true);
-                RegistryManager.setSmartAvatarClusteringEnabled(this, true);
-                RegistryManager.setLocationPauseDurationMin(this, 30);
-                prefs.edit().putInt("pairing_pin_ttl_minutes", 5).apply();
-
-                // Mutate all in-place UI TextViews
-                refreshAllUniversalTextViews();
-
-                UiArchitect.showSlideNotificationBanner(this, "Defaults Restored", "All engine parameters reset to enterprise recommended defaults.", false, 3500, null, null);
+                String currentPin = RegistryManager.getGuardianPin(this);
+                boolean hasPin = currentPin != null && !currentPin.trim().isEmpty();
+                if (RegistryManager.isChildWardMode(this) || hasPin) {
+                    com.jdroidx.jfindme.ui.base.SecurityDialogManager.showMasterPinPrompt(
+                        this,
+                        "Authorize Restore Defaults",
+                        isAuthorized -> {
+                            if (isAuthorized) {
+                                executeRestoreDefaults();
+                            }
+                        }
+                    );
+                } else {
+                    executeRestoreDefaults();
+                }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
+    }
+
+    private void executeRestoreDefaults() {
+        if (settingsController != null) {
+            settingsController.resetToRecommendedDefaults();
+        }
+        refreshAllUniversalTextViews();
+        onPreferenceUpdated(null);
+        UiArchitect.showSlideNotificationBanner(this, "Defaults Restored", "All engine parameters reset to enterprise recommended defaults.", false, 3500, null, null);
     }
 
     private void refreshAllUniversalTextViews() {
@@ -1821,8 +3010,9 @@ public class SettingsActivity extends BaseActivityJava {
             .setView(container)
             .setPositiveButton("UNLOCK", (d, which) -> {
                 String entered = et.getText().toString().trim();
-                if (storedPin.equals(entered)) {
+                if (RegistryManager.verifyMasterPin(this, entered)) {
                     RegistryManager.setChildWardMode(this, false);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY);
                     UiArchitect.showSlideNotificationBanner(this, "Protection Unlocked", "Child mode disabled with Guardian authorization.", false, 3000, null, null);
                 } else {
                     revertSwitch(switchCompat, programmaticFlag);
@@ -1833,8 +3023,7 @@ public class SettingsActivity extends BaseActivityJava {
             .setOnCancelListener(d -> revertSwitch(switchCompat, programmaticFlag))
             .create();
 
-        dialog.show();
-        applyDialogTheme(dialog);
+        showSafeDialog(dialog);
     }
 
     private void revertSwitch(androidx.appcompat.widget.SwitchCompat switchCompat, boolean[] programmaticFlag) {
@@ -1885,6 +3074,7 @@ public class SettingsActivity extends BaseActivityJava {
                     int val = Integer.parseInt(input);
                     if (val >= min && val <= max) {
                         if (callback != null) callback.onValueConfirmed(val);
+                        onPreferenceUpdated(null);
                     } else {
                         UiArchitect.showSlideNotificationBanner(this, "Out of Range", "Value must be between " + min + " and " + max + (unit != null ? " " + unit : ""), true, 3000, null, null);
                     }
@@ -1895,8 +3085,7 @@ public class SettingsActivity extends BaseActivityJava {
             .setNegativeButton("CANCEL", null)
             .create();
 
-        dialog.show();
-        applyDialogTheme(dialog);
+        showSafeDialog(dialog);
     }
 
     private void showBatteryOptimizerDialog() {
@@ -1936,7 +3125,7 @@ public class SettingsActivity extends BaseActivityJava {
         long currentVal = currTrackMs > 0 ? (currTrackMs / 1000) : (prefs.getLong("pref_manual_pulse", 30000L) / 1000);
         valTv.setText(currentVal + "s");
         valTv.setTextColor(getTextColor());
-        valTv.setTextSize(24f);
+        valTv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_HEADER"));
         valTv.setTypeface(null, Typeface.BOLD);
         valTv.setPadding(40, 0, 40, 0);
 
@@ -1949,16 +3138,18 @@ public class SettingsActivity extends BaseActivityJava {
         decBtn.setPadding(30, 30, 30, 30);
         decBtn.setOnClickListener(v -> {
             if (!masterSwitch.isChecked()) return;
-            long val = Long.parseLong(valTv.getText().toString().replace("s", ""));
-            if (val > 10) {
-                val -= 10;
-                valTv.setText(val + "s");
-                prefs.edit().putLong("pref_manual_pulse", val * 1000).apply();
-                RegistryManager.setTrackingInterval(this, val * 1000);
-                com.jdroidx.jfindme.service.BackgroundJobManager.INSTANCE.updateJobFrequency(this, "JOB_TRACKING_SERVICE", val);
-                updatePingCadenceSubtitle(val, "Manual Stepper");
-                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
-            }
+            try {
+                long val = Long.parseLong(valTv.getText().toString().replace("s", "").trim());
+                if (val > 10) {
+                    val -= 10;
+                    valTv.setText(val + "s");
+                    prefs.edit().putLong("pref_manual_pulse", val * 1000).apply();
+                    RegistryManager.setTrackingInterval(this, val * 1000);
+                    com.jdroidx.jfindme.service.BackgroundJobManager.INSTANCE.updateJobFrequency(this, "JOB_TRACKING_SERVICE", val);
+                    updatePingCadenceSubtitle(val, "Manual Stepper");
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                }
+            } catch (Exception ignored) {}
         });
 
         ImageView incBtn = new ImageView(this);
@@ -1968,16 +3159,18 @@ public class SettingsActivity extends BaseActivityJava {
         incBtn.setPadding(30, 30, 30, 30);
         incBtn.setOnClickListener(v -> {
             if (!masterSwitch.isChecked()) return;
-            long val = Long.parseLong(valTv.getText().toString().replace("s", ""));
-            if (val < 3600) {
-                val += 10;
-                valTv.setText(val + "s");
-                prefs.edit().putLong("pref_manual_pulse", val * 1000).apply();
-                RegistryManager.setTrackingInterval(this, val * 1000);
-                com.jdroidx.jfindme.service.BackgroundJobManager.INSTANCE.updateJobFrequency(this, "JOB_TRACKING_SERVICE", val);
-                updatePingCadenceSubtitle(val, "Manual Stepper");
-                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
-            }
+            try {
+                long val = Long.parseLong(valTv.getText().toString().replace("s", "").trim());
+                if (val < 3600) {
+                    val += 10;
+                    valTv.setText(val + "s");
+                    prefs.edit().putLong("pref_manual_pulse", val * 1000).apply();
+                    RegistryManager.setTrackingInterval(this, val * 1000);
+                    com.jdroidx.jfindme.service.BackgroundJobManager.INSTANCE.updateJobFrequency(this, "JOB_TRACKING_SERVICE", val);
+                    updatePingCadenceSubtitle(val, "Manual Stepper");
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                }
+            } catch (Exception ignored) {}
         });
 
         stepperControls.addView(decBtn, new LinearLayout.LayoutParams(tacticalSize, tacticalSize));
@@ -2028,9 +3221,11 @@ public class SettingsActivity extends BaseActivityJava {
             stepperControls.setAlpha(isChecked ? 1.0f : 0.3f);
             if (isChecked) {
                 for (android.widget.Switch s : switches) s.setChecked(false);
-                long val = Long.parseLong(valTv.getText().toString().replace("s", "")) * 1000;
-                RegistryManager.setTrackingInterval(this, val);
-                updatePingCadenceSubtitle(val / 1000, "Manual Stepper");
+                try {
+                    long val = Long.parseLong(valTv.getText().toString().replace("s", "").trim()) * 1000;
+                    RegistryManager.setTrackingInterval(this, val);
+                    updatePingCadenceSubtitle(val / 1000, "Manual Stepper");
+                } catch (Exception ignored) {}
             }
         });
 
@@ -2043,7 +3238,7 @@ public class SettingsActivity extends BaseActivityJava {
         root.addView(oemWhitelistBtn, oemBtnLp);
 
         dialog.setContentView(root);
-        dialog.show();
+        showSafeDialog(dialog);
 
         if (dialog.getWindow() != null) {
             android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams();
@@ -2051,6 +3246,40 @@ public class SettingsActivity extends BaseActivityJava {
             lp.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.9);
             dialog.getWindow().setAttributes(lp);
         }
+    }
+
+    private void showGuardianRoleKeywordsDialog() {
+        String current = RegistryManager.getGuardianRoleKeywords(this);
+        UiArchitect.showInputPromptDialog(
+            this,
+            "Guardian & Parent Role Keywords",
+            "Configure comma-separated keywords that classify a device as Parent or Guardian:\n(e.g. Guardian, Parent, Co-Parent, Admin, Root)",
+            current,
+            input -> {
+                String clean = (input != null && !input.trim().isEmpty()) ? input.trim() : RegistryManager.DEFAULT_GUARDIAN_ROLE_KEYWORDS;
+                RegistryManager.setGuardianRoleKeywords(this, clean);
+                onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY);
+                refreshAllBindings();
+                UiArchitect.showSlideNotificationBanner(this, "Keywords Saved", "Guardian role keywords updated.", false, 2500, null, null);
+            }
+        );
+    }
+
+    private void showChildRoleKeywordsDialog() {
+        String current = RegistryManager.getChildRoleKeywords(this);
+        UiArchitect.showInputPromptDialog(
+            this,
+            "Child & Ward Role Keywords",
+            "Configure comma-separated keywords that classify a device as Dependent Child or Ward:\n(e.g. Child, Daughter, Son, Ward, Dependent, Kid)",
+            current,
+            input -> {
+                String clean = (input != null && !input.trim().isEmpty()) ? input.trim() : RegistryManager.DEFAULT_CHILD_ROLE_KEYWORDS;
+                RegistryManager.setChildRoleKeywords(this, clean);
+                onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY);
+                refreshAllBindings();
+                UiArchitect.showSlideNotificationBanner(this, "Keywords Saved", "Child role keywords updated.", false, 2500, null, null);
+            }
+        );
     }
 
     private void showPinTtlSelectionDialog() {
@@ -2073,7 +3302,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⏱️ Pairing PIN Expiry TTL")
             .setSingleChoiceItems(options, selectedIdx, (dialog, which) -> {
                 dialog.dismiss();
@@ -2095,7 +3324,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showGeofenceJitterDialog() {
@@ -2118,7 +3347,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⏱️ Perimeter Jitter Filter (Anti-Flutter)")
             .setSingleChoiceItems(options, selectedIdx, (dialog, which) -> {
                 dialog.dismiss();
@@ -2141,7 +3370,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showDisplacementDialog() {
@@ -2163,7 +3392,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("📍 Minimum Displacement Threshold")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -2185,7 +3414,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showLowBatteryDialog() {
@@ -2207,7 +3436,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🟡 Low Battery Warning Level")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -2229,7 +3458,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showStaleInactiveDialog() {
@@ -2251,7 +3480,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🟡 Inactive Stale Threshold (Amber)")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -2273,7 +3502,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showCriticalOfflineDialog() {
@@ -2295,7 +3524,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🔴 Critical Offline Threshold (Red)")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -2317,7 +3546,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showSirenDurationDialog() {
@@ -2339,7 +3568,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🔊 Siren Auto-Silence Duration")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -2361,7 +3590,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showSosCountdownDialog() {
@@ -2384,7 +3613,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⏱️ Emergency SOS Confirmation Countdown")
             .setMessage("Time remaining after tap until broadcast begins. During this window, user can CANCEL the trigger.")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
@@ -2407,7 +3636,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showSosCooldownDialog() {
@@ -2430,7 +3659,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🔒 SOS Cooldown Window")
             .setMessage("Minimum time between consecutive SOS broadcasts. Prevents accidental duplicate triggers.")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
@@ -2453,7 +3682,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showSosAckTimeoutDialog() {
@@ -2469,7 +3698,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("👤 SOS Acknowledgment Timeout")
             .setMessage("How long before guardian acknowledgment is considered 'missed'. Guardian sees this as a reminder to confirm receipt.")
             .setSingleChoiceItems(labels, selected, (dialog, which) -> {
@@ -2493,7 +3722,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showSosFanoutScopeDialog() {
@@ -2503,7 +3732,7 @@ public class SettingsActivity extends BaseActivityJava {
         if ("group_only".equals(current)) selected = 1;
         else if ("family_only".equals(current)) selected = 2;
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("📡 SOS Fan-Out Scope")
             .setMessage("Control which contacts receive the emergency alert when SOS is triggered.\n\n• All Contacts: Everyone in your network\n• Group Only: Current group members\n• Family Only: Ward/family mode only")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
@@ -2516,7 +3745,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showOfflineQueueCapacityDialog() {
@@ -2538,7 +3767,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("📦 Offline GPS Vault Capacity")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -2560,7 +3789,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     // [Variables] | [Constants] | [Dependencies] | [Integration Points]
@@ -2602,7 +3831,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⏱️ Closed-Loop Server ACK Timeout")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 long chosen = values[which];
@@ -2614,7 +3843,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showDeviceSharingTimeoutDialog() {
@@ -2631,7 +3860,7 @@ public class SettingsActivity extends BaseActivityJava {
             if (values[i] == current) { selected = i; break; }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⏱️ Device Sharing Sync Timeout")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 long chosen = values[which];
@@ -2643,7 +3872,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showPairingTimeoutDialog() {
@@ -2661,7 +3890,7 @@ public class SettingsActivity extends BaseActivityJava {
             if (values[i] == current) { selected = i; break; }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⏱️ Pairing Code Expiration Timeout")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 long chosen = values[which];
@@ -2673,7 +3902,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showGoogleMapsApiKeyDialog() {
@@ -2685,7 +3914,7 @@ public class SettingsActivity extends BaseActivityJava {
         int overlayColor = getGradientOverlayText();
         TextView tvHelp = new TextView(this);
         tvHelp.setText("Enter your Google Cloud Console Maps API Key for package com.jdroidx.jfindme. This key is used dynamically by the Map Engine to authenticate vector tiles and Google Play Services.");
-        tvHelp.setTextSize(11f);
+        tvHelp.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         tvHelp.setTextColor(overlayColor == Color.WHITE ? Color.parseColor("#CCFFFFFF") : Color.DKGRAY);
         tvHelp.setPadding(0, 0, 0, 16);
         container.addView(tvHelp);
@@ -2700,7 +3929,7 @@ public class SettingsActivity extends BaseActivityJava {
         et.setBackground(getSolidDrawable(overlayColor == Color.WHITE ? Color.parseColor("#26FFFFFF") : Color.parseColor("#26000000"), 20f));
         container.addView(et);
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🗺️ Google Maps API Key")
             .setView(container)
             .setPositiveButton("SAVE KEY", (d, which) -> {
@@ -2721,7 +3950,7 @@ public class SettingsActivity extends BaseActivityJava {
                 UiArchitect.showSlideNotificationBanner(this, "Reset to Default", "Reverted to application default Google Maps key.", false, 2500, null, null);
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showMaxAckFailuresDialog() {
@@ -2741,7 +3970,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⚡ Circuit Breaker Failure Threshold")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 int chosen = values[which];
@@ -2753,7 +3982,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showFailoverSmsDialog() {
@@ -2778,10 +4007,11 @@ public class SettingsActivity extends BaseActivityJava {
     // [Variables] currentTarget, clean | [Constants] DEFAULT_PRIME_TARGET_ID | [Dependencies] RegistryManager, UiArchitect, FirebaseComm | [Integration Points] SettingsActivity, MapActivity, MapViewModel, LocationRepository
     private void showPrimeTargetDeviceDialog() {
         String currentTarget = RegistryManager.getPrimeTargetDeviceId(this);
+        String defaultTarget = RegistryManager.DEFAULT_PRIME_TARGET_ID;
         UiArchitect.showInputPromptDialog(this,
             "Primary Child / Ward Target Device",
-            "Enter the 8-character Agent ID for the primary Child / Protected Ward to anchor at Priority 0 (Default: 4379A761):",
-            currentTarget != null ? currentTarget : "4379A761",
+            "Enter the 8-character Agent ID for the primary Child / Protected Ward to anchor at Priority 0:",
+            currentTarget != null && !currentTarget.isEmpty() ? currentTarget : (defaultTarget != null && !defaultTarget.isEmpty() ? defaultTarget : "TARGET01"),
             newTarget -> {
                 if (newTarget != null) {
                     String clean = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(newTarget).trim();
@@ -2828,8 +4058,8 @@ public class SettingsActivity extends BaseActivityJava {
         String currentHost = RegistryManager.getCircleHostDeviceId(this);
         UiArchitect.showInputPromptDialog(this,
             "Root Circle Host Device ID",
-            "Enter the 8-character Agent ID for the Circle Host / Master Guardian (Default: 2T929153):",
-            currentHost != null ? currentHost : "2T929153",
+            "Enter the 8-character Agent ID for the Circle Host / Master Guardian:",
+            currentHost != null && !currentHost.isEmpty() ? currentHost : RegistryManager.DEFAULT_CIRCLE_HOST_DEVICE_ID,
             newHost -> {
                 if (newHost != null) {
                     String clean = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(newHost).trim();
@@ -2856,8 +4086,8 @@ public class SettingsActivity extends BaseActivityJava {
         String currentName = RegistryManager.getCircleHostName(this);
         UiArchitect.showInputPromptDialog(this,
             "Root Circle Host Name",
-            "Enter the display name for the Master Guardian / Host (Default: JEET):",
-            currentName != null ? currentName : "JEET",
+            "Enter the display name for the Master Guardian / Host:",
+            currentName != null && !currentName.isEmpty() ? currentName : RegistryManager.DEFAULT_CIRCLE_HOST_NAME,
             newName -> {
                 if (newName != null) {
                     String clean = newName.trim();
@@ -2923,7 +4153,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("👑 Local Device Role in Circle")
             .setSingleChoiceItems(roles, selectedIdx, (dialog, which) -> {
                 dialog.dismiss();
@@ -2945,7 +4175,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     // [Variables] current, updated | [Constants] None | [Dependencies] RegistryManager, UiArchitect | [Integration Points] FirebaseComm, SettingsActivity
@@ -2967,20 +4197,38 @@ public class SettingsActivity extends BaseActivityJava {
     private void showGuardianMasterPinDialog() {
         String currentPin = RegistryManager.getGuardianPin(this);
         boolean hasPin = currentPin != null && !currentPin.trim().isEmpty();
-        String prompt = hasPin
-            ? "Configure Master Guardian PIN (4 to 6 numeric digits). Required to pause tracking or toggle Child Mode:"
+        if (hasPin) {
+            com.jdroidx.jfindme.ui.base.SecurityDialogManager.showMasterPinPrompt(
+                this,
+                "Verify Current Guardian PIN",
+                isAuthorized -> {
+                    if (isAuthorized) {
+                        openGuardianPinInputDialog(true);
+                    }
+                }
+            );
+        } else {
+            openGuardianPinInputDialog(false);
+        }
+    }
+
+    private void openGuardianPinInputDialog(boolean hasExistingPin) {
+        String prompt = hasExistingPin
+            ? "Enter NEW Master Guardian PIN (4 to 6 numeric digits). Required to pause tracking or toggle Child Mode:"
             : "Establish new Master Guardian PIN (4 to 6 numeric digits). Protects device from unauthorized location shutdown:";
 
         UiArchitect.showInputPromptDialog(this,
             "Guardian Master Security PIN",
             prompt,
-            hasPin ? currentPin : "",
+            "",
             newPin -> {
-                if (newPin != null && newPin.trim().length() >= 4 && newPin.trim().matches("^[0-9]+$")) {
-                    RegistryManager.setGuardianPin(this, newPin.trim());
+                String clean = newPin != null ? newPin.trim() : "";
+                if (clean.length() >= 4 && clean.length() <= 6 && clean.matches("^[0-9]+$")) {
+                    RegistryManager.setGuardianPin(this, clean);
                     if (tvGuardianPinVal != null) {
                         tvGuardianPinVal.setText("●●●● (PIN Configured & Active)");
                     }
+                    onPreferenceUpdated(null);
                     UiArchitect.showSlideNotificationBanner(this, "Guardian PIN Updated", "Master Guardian PIN saved successfully.", false, 3000, null, null);
                 } else {
                     UiArchitect.showSlideNotificationBanner(this, "Invalid PIN", "PIN must be 4 to 6 numeric digits.", true, 3000, null, null);
@@ -3008,7 +4256,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⏱️ Location Pause Duration (Approval Window)")
             .setSingleChoiceItems(options, selectedIdx, (dialog, which) -> {
                 dialog.dismiss();
@@ -3030,7 +4278,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showMotionDutyCyclesDialog() {
@@ -3056,7 +4304,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🏃 Motion & Battery Duty Cycles")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -3074,7 +4322,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showCustomMotionDutyDialog() {
@@ -3120,7 +4368,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🛣️ Road Smoothing & Kalman Sensitivity")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 float[] chosen = values[which];
@@ -3133,7 +4381,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showRadarProximityRadiusDialog() {
@@ -3155,7 +4403,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("📡 Radar Proximity Radius")
             .setMessage("Sets the proximity distance threshold (in meters). Devices beyond this radius are highlighted in sky blue in the Tactical Radar scanner.")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
@@ -3178,7 +4426,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showRemoteLocateTimeoutDialog() {
@@ -3203,7 +4451,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🛰️ Remote Locate Timeout")
             .setMessage("Sets the duration (in seconds) the application waits for a remote target device to wake its GNSS co-processor and return a fresh GPS fix before falling back to cached telemetry.")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
@@ -3226,7 +4474,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     // [Variables] current, values, customLabel, options, selected, chosen | [Constants] DEFAULT_DISTANT_METERS = 50 | [Dependencies] RegistryManager, AlertDialog, UiArchitect | [Integration Points] MapActivity, SettingsActivity
@@ -3251,7 +4499,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("📡 Distant Device Panel Threshold")
             .setMessage("Devices farther than this distance from your location appear in the floating Distant Device Panel on the map. Closer devices show as direct map markers.")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
@@ -3274,7 +4522,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     // [Variables] current, values, options, selected, chosen | [Constants] None | [Dependencies] RegistryManager, UiArchitect, AlertDialog | [Integration Points] MapActivity Render Throttling
@@ -3299,7 +4547,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⏱️ Map Render Throttle Window")
             .setMessage("Controls the minimum interval between map marker layout updates. Higher values reduce CPU/GPU thermal load and battery consumption on mid-range devices.")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
@@ -3322,7 +4570,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     // [Variables] current, values, options, selected, chosen | [Constants] None | [Dependencies] RegistryManager, UiArchitect, AlertDialog | [Integration Points] MultiMarkerEngine Anti-Overlap Calculations
@@ -3346,7 +4594,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("📐 Anti-Overlap Cluster Spacing")
             .setMessage("Sets the physical pixel radius used to fan out overlapping avatar markers when multiple devices are co-located in the same building or safe zone.")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
@@ -3369,7 +4617,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showDefaultRadiusDialog() {
@@ -3393,7 +4641,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🎯 Default Safe Zone Radius")
             .setMessage("Sets the baseline perimeter radius (in meters) automatically assigned when creating new safe zones or missions.")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
@@ -3416,7 +4664,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showGeocodeCacheCapDialog() {
@@ -3435,17 +4683,19 @@ public class SettingsActivity extends BaseActivityJava {
         else if (currentCap == 10000) selected = 3;
         else if (currentCap == 20000) selected = 4;
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🌐 Geocode Cache Capacity")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 int[] capsArr = {1000, 2500, 5000, 10000, 20000};
                 int chosen = capsArr[which];
                 RegistryManager.setMaxGeocodeCacheSize(this, chosen);
+                onPreferenceUpdated("pref_max_geocode_cache_size");
+                onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
                 UiArchitect.showSlideNotificationBanner(this, "Cache Cap Updated", "Reverse geocode cache limit set to " + chosen + " entries.", false, 2500, null, null);
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     // [Variables]: actions, dialog, which
@@ -3463,7 +4713,7 @@ public class SettingsActivity extends BaseActivityJava {
             "📄 Default Explorer Page Limit (Current: " + RegistryManager.getDefaultPageLimit(this) + " rows)"
         };
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⚙️ Database Engine TTL & Query Limits")
             .setItems(actions, (dialog, which) -> {
                 dialog.dismiss();
@@ -3478,7 +4728,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CLOSE", null)
-            .show();
+            );
     }
 
     private void updateDatabaseEngineTtlSubtitle() {
@@ -3486,6 +4736,8 @@ public class SettingsActivity extends BaseActivityJava {
             String ttlSub = "Sync Queue: " + RegistryManager.getSyncQueueTtlHours(this) + "h • Logs: " + RegistryManager.getSysLogTtlHours(this) + "h • Page Limit: " + RegistryManager.getDefaultPageLimit(this);
             tvDatabaseEngineTtlVal.setText(ttlSub);
         }
+        onPreferenceUpdated("pref_db_engine_ttls");
+        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
     }
 
     private void updateSparkPlanQuotaSubtitle() {
@@ -3501,6 +4753,8 @@ public class SettingsActivity extends BaseActivityJava {
             settingsModel.setSparkDailyDownloadMb(RegistryManager.getSparkDailyDownloadMb(this));
             settingsModel.setSparkMonthlyDownloadGb(RegistryManager.getSparkMonthlyDownloadGb(this));
         }
+        onPreferenceUpdated("pref_firebase_plan_tier");
+        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
     }
 
     private void showSyncQueueTtlDialog() {
@@ -3510,7 +4764,7 @@ public class SettingsActivity extends BaseActivityJava {
         int selected = -1;
         for (int i = 0; i < vals.length; i++) if (vals[i] == current) { selected = i; break; }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⏳ Sync Queue Retention TTL")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 int chosen = vals[which];
@@ -3520,7 +4774,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showSysLogTtlDialog() {
@@ -3530,7 +4784,7 @@ public class SettingsActivity extends BaseActivityJava {
         int selected = -1;
         for (int i = 0; i < vals.length; i++) if (vals[i] == current) { selected = i; break; }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("📋 System Diagnostic Log TTL")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 int chosen = vals[which];
@@ -3540,7 +4794,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showP2pMeshTtlDialog() {
@@ -3550,7 +4804,7 @@ public class SettingsActivity extends BaseActivityJava {
         int selected = -1;
         for (int i = 0; i < vals.length; i++) if (vals[i] == current) { selected = i; break; }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("📡 P2P Mesh Packets TTL")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 int chosen = vals[which];
@@ -3560,7 +4814,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showInvitationTtlDialog() {
@@ -3570,7 +4824,7 @@ public class SettingsActivity extends BaseActivityJava {
         int selected = -1;
         for (int i = 0; i < vals.length; i++) if (vals[i] == current) { selected = i; break; }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("✉️ Pairing Invitation TTL")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 int chosen = vals[which];
@@ -3580,7 +4834,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showWatchdogTtlDialog() {
@@ -3590,7 +4844,7 @@ public class SettingsActivity extends BaseActivityJava {
         int selected = -1;
         for (int i = 0; i < vals.length; i++) if (vals[i] == current) { selected = i; break; }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🐕 Watchdog Resurrection TTL")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 int chosen = vals[which];
@@ -3600,7 +4854,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showAlertHistoryTtlDialog() {
@@ -3610,7 +4864,7 @@ public class SettingsActivity extends BaseActivityJava {
         int selected = -1;
         for (int i = 0; i < vals.length; i++) if (vals[i] == current) { selected = i; break; }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🚨 Alert & Distress Ledger TTL")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 int chosen = vals[which];
@@ -3620,7 +4874,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showDefaultPageLimitDialog() {
@@ -3630,7 +4884,7 @@ public class SettingsActivity extends BaseActivityJava {
         int selected = -1;
         for (int i = 0; i < vals.length; i++) if (vals[i] == current) { selected = i; break; }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("📄 Default Explorer Page Limit")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 int chosen = vals[which];
@@ -3640,7 +4894,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     // [Variables]: current, options, vals, selected, chosen
@@ -3667,7 +4921,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🛡️ Spatial Dead-Reckoning Noise Gate")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -3691,7 +4945,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     // [Variables]: current, options, vals, selected, chosen
@@ -3718,7 +4972,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("💓 Presence Pulse Heartbeat Interval")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -3743,7 +4997,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     // [Variables]: agentId, newGroup | [Constants]: None | [Dependencies]: FirebaseAuth, RegistryManager, FirebaseComm | [Integration Points]: Real-Time RTDB Device Group Sync
@@ -3778,19 +5032,127 @@ public class SettingsActivity extends BaseActivityJava {
             settingsModel.setPingIntervalSec((int) intervalSec);
         }
     }
-    // [Constants]: Preset group keys
-    // [Dependencies]: RegistryManager, UiArchitect, AlertDialog
-    // [Integration Points]: Database group-by hierarchy & multi-tenancy SSOT
+    // [Variables] currentStage, stageValues, stageNames, selected, chosen | [Constants] UiArchitect.STAGES | [Dependencies] RegistryManager, UiArchitect, AlertDialog | [Integration Points] UiScalingMatrixTable & MobileSizeMatrixTable
+    private void showStageOverrideDialog() {
+        int currentStage = RegistryManager.getStageOverride(this);
+        int[] stageValues = {-1, 0, 1, 2, 3, 4};
+        String[] stageNames = {
+            "AUTO (Responsive Dynamic Width Detection)",
+            "Liberal (≥480dp · Ultra Spacing)",
+            "Standard (400–479dp · Balanced Default)",
+            "Compact (360–399dp · High Density)",
+            "Slim (320–359dp · Compact View)",
+            "Ultra Slim (<320dp · Maximum Space)"
+        };
+        int selected = 0;
+        for (int i = 0; i < stageValues.length; i++) {
+            if (stageValues[i] == currentStage) {
+                selected = i;
+                break;
+            }
+        }
+
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
+            .setTitle("📐 Universal UI Stage / Density")
+            .setSingleChoiceItems(stageNames, selected, (dialog, which) -> {
+                dialog.dismiss();
+                int chosen = stageValues[which];
+                RegistryManager.setStageOverride(this, chosen);
+                onPreferenceUpdated(RegistryManager.KEY_STAGE_OVERRIDE);
+                onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS);
+                UiArchitect.showSlideNotificationBanner(this, "UI Stage Updated", "System density set to: " + stageNames[which], false, 2500, null, null);
+                safeRecreate();
+            })
+            .setNegativeButton("CANCEL", null)
+        );
+    }
+
+    // [Variables] currentMode, modeValues, modeNames, selected, chosen | [Constants] None | [Dependencies] RegistryManager, UiArchitect, AlertDialog | [Integration Points] SystemGeometryTable & Corner Curvature
+    private void showRadiusModeDialog() {
+        int currentMode = RegistryManager.getRadiusMode(this);
+        int[] modeValues = {0, 1, 2};
+        String[] modeNames = {
+            "Sharp (10dp · Technical Edge)",
+            "Modern (30dp · Organic Rounded Default)",
+            "Maximum Curvature (60dp · Pill Surface)"
+        };
+        int selected = 1;
+        for (int i = 0; i < modeValues.length; i++) {
+            if (modeValues[i] == currentMode) {
+                selected = i;
+                break;
+            }
+        }
+
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
+            .setTitle("🎨 Surface Corner Radius")
+            .setSingleChoiceItems(modeNames, selected, (dialog, which) -> {
+                dialog.dismiss();
+                int chosen = modeValues[which];
+                RegistryManager.setRadiusMode(this, chosen);
+                onPreferenceUpdated(RegistryManager.KEY_RADIUS_MODE);
+                onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS);
+                UiArchitect.showSlideNotificationBanner(this, "Radius Mode Updated", "Corner radius set to: " + modeNames[which], false, 2500, null, null);
+                safeRecreate();
+            })
+            .setNegativeButton("CANCEL", null)
+        );
+    }
+
+    // [Variables] isSystem, baseIdx, total, items, selectedIdx | [Constants] ThemeManager.THEME_SILVER_SLATE | [Dependencies] ThemeManager, RegistryManager, AlertDialog | [Integration Points] SettingsActivity & UiConfigActivity synchronized theme mode
+    private void showGlobalAestheticThemeDialog() {
+        boolean isSystem = RegistryManager.isSystemDefaultThemeEnabled(this);
+        int baseIdx = ThemeManager.getSelectedBaseThemeId(this);
+        int total = ThemeManager.THEME_NAMES.length;
+        String[] items = new String[total + 1];
+        items[0] = "Android OS System Default (Light/Dark + OS Color Schema)";
+        for (int i = 0; i < total; i++) {
+            String suffix = (i == ThemeManager.THEME_SILVER_SLATE) ? " (Default Global Aesthetic)" : "";
+            items[i + 1] = ThemeManager.THEME_NAMES[i] + suffix;
+        }
+        int checkedItem = isSystem ? 0 : (baseIdx + 1);
+
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
+            .setTitle("🎨 Select Theme Mode & Palette")
+            .setSingleChoiceItems(items, checkedItem, (dialog, which) -> {
+                dialog.dismiss();
+                if (which == 0) {
+                    ThemeManager.setSystemDefaultMode(this);
+                } else {
+                    ThemeManager.selectGlobalAestheticTheme(this, which - 1);
+                }
+                onPreferenceUpdated(RegistryManager.KEY_SYSTEM_DEFAULT_THEME);
+                onPreferenceUpdated(RegistryManager.KEY_AESTHETIC_OS_SHADE_SYNC);
+                onPreferenceUpdated(RegistryManager.KEY_THEME_ID);
+                onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS);
+                safeRecreate();
+            })
+            .setNegativeButton("CANCEL", null)
+        );
+    }
     private void showDeviceGroupDialog() {
         String currentGroup = RegistryManager.getDeviceCorrespondingGroup(this);
-        String[] presetGroups = {
-            "PRIMARY_CIRCLE",
-            "FAMILY_CORE",
-            "ALPHA_TEAM",
-            "SECURITY_PATROL",
-            "LOGISTICS_TRACK",
-            "✏️ Custom Group..."
-        };
+        List<String> dbGroups = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this).getDistinctGroupIds();
+        LinkedHashSet<String> groupSet = new LinkedHashSet<>();
+        if (currentGroup != null && !currentGroup.trim().isEmpty()) {
+            groupSet.add(currentGroup.trim());
+        }
+        String effectiveActive = RegistryManager.getEffectiveActiveGroup(this);
+        if (effectiveActive != null && !effectiveActive.trim().isEmpty()) {
+            groupSet.add(effectiveActive.trim());
+        }
+        for (String g : dbGroups) {
+            if (g != null && !g.trim().isEmpty()) {
+                groupSet.add(g.trim());
+            }
+        }
+        if (groupSet.isEmpty()) {
+            groupSet.add("PRIMARY_CIRCLE");
+        }
+        List<String> optionsList = new ArrayList<>(groupSet);
+        optionsList.add("✏️ Custom Group...");
+        String[] presetGroups = optionsList.toArray(new String[0]);
+
         int selected = -1;
         for (int i = 0; i < presetGroups.length - 1; i++) {
             if (presetGroups[i].equalsIgnoreCase(currentGroup)) {
@@ -3799,7 +5161,7 @@ public class SettingsActivity extends BaseActivityJava {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("👥 Device Corresponding Group (Group-By)")
             .setSingleChoiceItems(presetGroups, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -3813,31 +5175,44 @@ public class SettingsActivity extends BaseActivityJava {
                     if (tvDeviceGroupVal != null) {
                         tvDeviceGroupVal.setText("Hierarchy Group: " + chosen + " • Relative Group-By Partition");
                     }
+                    onPreferenceUpdated("device_corresponding_group");
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
                     UiArchitect.showSlideNotificationBanner(this, "Device Group Updated", "Node assigned to group: " + chosen, false, 2500, null, null);
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
-    private void showCustomDeviceGroupPrompt() {
-        String currentGroup = RegistryManager.getDeviceCorrespondingGroup(this);
-        final android.widget.EditText input = new android.widget.EditText(this);
-        input.setSingleLine(true);
-        input.setText(currentGroup);
+    /** Shared themed EditText dialog container enforcing contrast against gradient popup surfaces. */
+    private android.widget.FrameLayout wrapThemedDialogInput(android.widget.EditText input, String initialValue, boolean singleLine) {
+        input.setSingleLine(singleLine);
+        input.setText(initialValue != null ? initialValue : "");
         input.setSelection(input.getText().length());
+        int overlayColor = getGradientOverlayText();
+        input.setTextColor(overlayColor);
+        input.setHintTextColor(overlayColor == Color.WHITE ? Color.parseColor("#99FFFFFF") : Color.GRAY);
+        input.setPadding(scale(14), scale(10), scale(14), scale(10));
+        input.setBackground(getSolidDrawable(overlayColor == Color.WHITE ? Color.parseColor("#26FFFFFF") : Color.parseColor("#26000000"), scaleRadius(14f)));
         int pad = (int) (18 * getResources().getDisplayMetrics().density);
         android.widget.FrameLayout container = new android.widget.FrameLayout(this);
         android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT, 
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
             android.view.ViewGroup.LayoutParams.WRAP_CONTENT
         );
         lp.leftMargin = pad;
         lp.rightMargin = pad;
         input.setLayoutParams(lp);
         container.addView(input);
+        return container;
+    }
 
-        new android.app.AlertDialog.Builder(this)
+    private void showCustomDeviceGroupPrompt() {
+        String currentGroup = RegistryManager.getDeviceCorrespondingGroup(this);
+        final android.widget.EditText input = new android.widget.EditText(this);
+        android.widget.FrameLayout container = wrapThemedDialogInput(input, currentGroup, true);
+
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Custom Device Group")
             .setMessage("Enter the organizational group or partition name:")
             .setView(container)
@@ -3850,31 +5225,21 @@ public class SettingsActivity extends BaseActivityJava {
                     if (tvDeviceGroupVal != null) {
                         tvDeviceGroupVal.setText("Hierarchy Group: " + val + " • Relative Group-By Partition");
                     }
+                    onPreferenceUpdated("device_corresponding_group");
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
                     UiArchitect.showSlideNotificationBanner(this, "Device Group Updated", "Node assigned to: " + val, false, 2500, null, null);
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showRelativeRolesMapDialog() {
         String current = RegistryManager.getRelativeRolesMap(this);
         final android.widget.EditText input = new android.widget.EditText(this);
-        input.setSingleLine(false);
-        input.setText(current);
-        input.setSelection(input.getText().length());
-        int pad = (int) (18 * getResources().getDisplayMetrics().density);
-        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
-        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT, 
-            android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        lp.leftMargin = pad;
-        lp.rightMargin = pad;
-        input.setLayoutParams(lp);
-        container.addView(input);
+        android.widget.FrameLayout container = wrapThemedDialogInput(input, current, false);
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⚙️ RELATIVE ROLES MATRIX")
             .setMessage("Configure dynamic relative role mappings.\nFormat: OBSERVER>TARGET:Role;...\n(e.g. 2T929153>2C811042:Friend;2C811042>4379A761:Co-Guardian):")
             .setView(container)
@@ -3884,30 +5249,20 @@ public class SettingsActivity extends BaseActivityJava {
                 if (tvRelativeRolesMapVal != null) {
                     tvRelativeRolesMapVal.setText("Relative Roles Matrix: " + val);
                 }
+                onPreferenceUpdated(RegistryManager.KEY_RELATIVE_ROLES_MAP);
+                onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
                 UiArchitect.showSlideNotificationBanner(this, "Relational Role Matrix Saved", "Updated dynamic perspective roles.", false, 2500, null, null);
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showFleetHardwareMapDialog() {
         String current = RegistryManager.getString(this, RegistryManager.KEY_FLEET_HARDWARE_MAP, RegistryManager.DEFAULT_FLEET_HARDWARE_MAP);
         final android.widget.EditText input = new android.widget.EditText(this);
-        input.setSingleLine(false);
-        input.setText(current);
-        input.setSelection(input.getText().length());
-        int pad = (int) (18 * getResources().getDisplayMetrics().density);
-        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
-        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT, 
-            android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        lp.leftMargin = pad;
-        lp.rightMargin = pad;
-        input.setLayoutParams(lp);
-        container.addView(input);
+        android.widget.FrameLayout container = wrapThemedDialogInput(input, current, false);
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Dynamic Fleet Hardware Map")
             .setMessage("Configure comma-separated MODEL:AGENT_ID mappings (e.g. VIOLET:2T929153,WHYRED:2C811042):")
             .setView(container)
@@ -3922,31 +5277,21 @@ public class SettingsActivity extends BaseActivityJava {
                     if (tvFleetHardwareMapVal != null) {
                         tvFleetHardwareMapVal.setText("Dynamic Silicon Fleet: " + val);
                     }
+                    onPreferenceUpdated(RegistryManager.KEY_FLEET_HARDWARE_MAP);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
                     UiArchitect.showSlideNotificationBanner(this, "Fleet Mapping Saved", "Updated dynamic hardware roster.", false, 2500, null, null);
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showDecommissionedAgentIdsDialog() {
         String current = RegistryManager.getString(this, RegistryManager.KEY_DECOMMISSIONED_AGENT_IDS, RegistryManager.DEFAULT_DECOMMISSIONED_AGENT_IDS);
         final android.widget.EditText input = new android.widget.EditText(this);
-        input.setSingleLine(false);
-        input.setText(current);
-        input.setSelection(input.getText().length());
-        int pad = (int) (18 * getResources().getDisplayMetrics().density);
-        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
-        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT, 
-            android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        lp.leftMargin = pad;
-        lp.rightMargin = pad;
-        input.setLayoutParams(lp);
-        container.addView(input);
+        android.widget.FrameLayout container = wrapThemedDialogInput(input, current, false);
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Decommissioned Ghost Nodes")
             .setMessage("Configure comma-separated Agent IDs to filter from sync & maps (e.g. A7D5968D):")
             .setView(container)
@@ -3961,10 +5306,12 @@ public class SettingsActivity extends BaseActivityJava {
                 if (tvDecommissionedAgentIdsVal != null) {
                     tvDecommissionedAgentIdsVal.setText("Excluded Ghost Nodes: " + val);
                 }
+                onPreferenceUpdated(RegistryManager.KEY_DECOMMISSIONED_AGENT_IDS);
+                onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
                 UiArchitect.showSlideNotificationBanner(this, "Ghost Nodes Blacklist Updated", "Excluded " + set.size() + " agent IDs from telemetry.", false, 2500, null, null);
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showStorageRetentionDialog() {
@@ -3986,7 +5333,7 @@ public class SettingsActivity extends BaseActivityJava {
         else if (currentDays == 14) selected = 4;
         else if (currentDays == 30) selected = 5;
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🧹 Storage Retention & Compaction")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 if (which == 6) {
@@ -4018,7 +5365,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showSparkPlanQuotaDialog() {
@@ -4046,7 +5393,7 @@ public class SettingsActivity extends BaseActivityJava {
             "ℹ️ Detailed Firebase Plan Rules & Documentation"
         };
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("☁️ Firebase Spark Plan & Quotas")
             .setMessage(infoMessage)
             .setItems(actions, (d, which) -> {
@@ -4064,7 +5411,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setPositiveButton("OK", null)
-            .show();
+            );
     }
 
     private void showEditDailyLimitDialog() {
@@ -4075,7 +5422,7 @@ public class SettingsActivity extends BaseActivityJava {
         for (int i = 0; i < vals.length; i++) {
             if (vals[i] == curr) { sel = i; break; }
         }
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⚙️ Daily Download Quota (MB)")
             .setSingleChoiceItems(options, sel, (dialog, which) -> {
                 int chosen = vals[which];
@@ -4085,7 +5432,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showEditMonthlyLimitDialog() {
@@ -4096,7 +5443,7 @@ public class SettingsActivity extends BaseActivityJava {
         for (int i = 0; i < vals.length; i++) {
             if (vals[i] == curr) { sel = i; break; }
         }
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("⚙️ Monthly Download Quota (GB)")
             .setSingleChoiceItems(options, sel, (dialog, which) -> {
                 int chosen = vals[which];
@@ -4106,7 +5453,7 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showButterflyArrivalRadiusDialog() {
@@ -4125,7 +5472,7 @@ public class SettingsActivity extends BaseActivityJava {
             if (Math.abs(values[i] - current) < 1.0f) { selected = i; break; }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Butterfly Arrival Perimeter")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -4142,24 +5489,16 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showCustomButterflyArrivalRadiusPrompt() {
         float current = RegistryManager.getButterflyArrivalRadius(this);
         final android.widget.EditText input = new android.widget.EditText(this);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setText(String.valueOf((int) current));
-        input.setSelection(input.getText().length());
-        int pad = (int) (18 * getResources().getDisplayMetrics().density);
-        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
-        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = pad;
-        lp.rightMargin = pad;
-        input.setLayoutParams(lp);
-        container.addView(input);
+        android.widget.FrameLayout container = wrapThemedDialogInput(input, String.valueOf((int) current), true);
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Custom Arrival Perimeter")
             .setMessage("Enter arrival perimeter radius in meters (10 - 5000):")
             .setView(container)
@@ -4179,7 +5518,7 @@ public class SettingsActivity extends BaseActivityJava {
                 } catch (Exception ignored) {}
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showButterflyExpiryDialog() {
@@ -4198,7 +5537,7 @@ public class SettingsActivity extends BaseActivityJava {
             if (values[i] == current) { selected = i; break; }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Rendezvous Default Lifespan")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -4215,24 +5554,16 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showCustomButterflyExpiryPrompt() {
         int current = RegistryManager.getButterflyExpiryHours(this);
         final android.widget.EditText input = new android.widget.EditText(this);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setText(String.valueOf(current));
-        input.setSelection(input.getText().length());
-        int pad = (int) (18 * getResources().getDisplayMetrics().density);
-        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
-        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = pad;
-        lp.rightMargin = pad;
-        input.setLayoutParams(lp);
-        container.addView(input);
+        android.widget.FrameLayout container = wrapThemedDialogInput(input, String.valueOf(current), true);
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Custom Rendezvous Lifespan")
             .setMessage("Enter default lifespan in hours (1 - 168):")
             .setView(container)
@@ -4252,7 +5583,7 @@ public class SettingsActivity extends BaseActivityJava {
                 } catch (Exception ignored) {}
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showButterflyHysteresisDialog() {
@@ -4271,7 +5602,7 @@ public class SettingsActivity extends BaseActivityJava {
             if (Math.abs(values[i] - current) < 1.0f) { selected = i; break; }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Arrival Hysteresis Deadband")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -4288,24 +5619,16 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showCustomButterflyHysteresisPrompt() {
         float current = RegistryManager.getButterflyHysteresisMeters(this);
         final android.widget.EditText input = new android.widget.EditText(this);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setText(String.valueOf((int) current));
-        input.setSelection(input.getText().length());
-        int pad = (int) (18 * getResources().getDisplayMetrics().density);
-        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
-        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = pad;
-        lp.rightMargin = pad;
-        input.setLayoutParams(lp);
-        container.addView(input);
+        android.widget.FrameLayout container = wrapThemedDialogInput(input, String.valueOf((int) current), true);
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Custom Hysteresis Deadband")
             .setMessage("Enter deadband filter in meters (2 - 200):")
             .setView(container)
@@ -4325,7 +5648,7 @@ public class SettingsActivity extends BaseActivityJava {
                 } catch (Exception ignored) {}
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showButterflyMaxDistanceDialog() {
@@ -4344,7 +5667,7 @@ public class SettingsActivity extends BaseActivityJava {
             if (Math.abs(values[i] - current) < 1.0f) { selected = i; break; }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Distance Safeguard Warning Threshold")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -4361,24 +5684,16 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showCustomButterflyMaxDistancePrompt() {
         float current = RegistryManager.getButterflyMaxDistanceKm(this);
         final android.widget.EditText input = new android.widget.EditText(this);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setText(String.valueOf((int) current));
-        input.setSelection(input.getText().length());
-        int pad = (int) (18 * getResources().getDisplayMetrics().density);
-        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
-        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = pad;
-        lp.rightMargin = pad;
-        input.setLayoutParams(lp);
-        container.addView(input);
+        android.widget.FrameLayout container = wrapThemedDialogInput(input, String.valueOf((int) current), true);
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Custom Distance Safeguard")
             .setMessage("Enter safeguard distance in km (10 - 20000):")
             .setView(container)
@@ -4398,7 +5713,7 @@ public class SettingsActivity extends BaseActivityJava {
                 } catch (Exception ignored) {}
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showButterflyInvitationTimeoutDialog() {
@@ -4411,7 +5726,7 @@ public class SettingsActivity extends BaseActivityJava {
             "Custom Hours..."
         };
         int[] values = {6, 12, 24, 48};
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Invitation Timeout Duration")
             .setItems(options, (dialog, which) -> {
                 if (which == 4) {
@@ -4427,24 +5742,16 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showCustomButterflyInvitationTimeoutPrompt() {
         int current = RegistryManager.getButterflyInvitationTimeoutHours(this);
         final android.widget.EditText input = new android.widget.EditText(this);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setText(String.valueOf(current));
-        input.setSelection(input.getText().length());
-        int pad = (int) (18 * getResources().getDisplayMetrics().density);
-        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
-        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = pad;
-        lp.rightMargin = pad;
-        input.setLayoutParams(lp);
-        container.addView(input);
+        android.widget.FrameLayout container = wrapThemedDialogInput(input, String.valueOf(current), true);
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Custom Invitation Timeout")
             .setMessage("Enter timeout in hours (1 - 168):")
             .setView(container)
@@ -4464,7 +5771,7 @@ public class SettingsActivity extends BaseActivityJava {
                 } catch (Exception ignored) {}
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showButterflyOverdueGraceDialog() {
@@ -4477,7 +5784,7 @@ public class SettingsActivity extends BaseActivityJava {
             "Custom Minutes..."
         };
         int[] values = {30, 60, 120, 240};
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Overdue Grace Period")
             .setItems(options, (dialog, which) -> {
                 if (which == 4) {
@@ -4493,24 +5800,16 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showCustomButterflyOverdueGracePrompt() {
         int current = RegistryManager.getButterflyOverdueGraceMinutes(this);
         final android.widget.EditText input = new android.widget.EditText(this);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setText(String.valueOf(current));
-        input.setSelection(input.getText().length());
-        int pad = (int) (18 * getResources().getDisplayMetrics().density);
-        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
-        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = pad;
-        lp.rightMargin = pad;
-        input.setLayoutParams(lp);
-        container.addView(input);
+        android.widget.FrameLayout container = wrapThemedDialogInput(input, String.valueOf(current), true);
 
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Custom Overdue Grace Period")
             .setMessage("Enter grace period in minutes (5 - 1440):")
             .setView(container)
@@ -4530,7 +5829,7 @@ public class SettingsActivity extends BaseActivityJava {
                 } catch (Exception ignored) {}
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showButterflyForegroundSyncDialog() {
@@ -4542,7 +5841,7 @@ public class SettingsActivity extends BaseActivityJava {
             "15 Seconds (Low Bandwidth)"
         };
         int[] values = {2, 4, 8, 15};
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Foreground Telemetry Cadence")
             .setItems(options, (dialog, which) -> {
                 int chosen = values[which];
@@ -4554,22 +5853,19 @@ public class SettingsActivity extends BaseActivityJava {
                 UiArchitect.showSlideNotificationBanner(this, "Cadence Configured", "Foreground rendezvous sync set to every " + chosen + " seconds", false, 2500, null, null);
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showButterflyMaxAvailabilityDialog() {
         int current = RegistryManager.getButterflyMaxAvailabilityDays(this);
         final android.widget.EditText input = new android.widget.EditText(this);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setText(String.valueOf(current));
-        input.setSelection(input.getText().length());
-        int pad = (int) (18 * getResources().getDisplayMetrics().density);
-        input.setPadding(pad, pad, pad, pad);
+        android.widget.FrameLayout container = wrapThemedDialogInput(input, String.valueOf(current), true);
 
-        new androidx.appcompat.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Max Availability Days (1 - 30)")
             .setMessage("Set the maximum number of days a Butterfly Meeting Point remains active/available before automated archival and cloud purge.\n\nExchange of tracking telemetry and vectors only occurs during this window.")
-            .setView(input)
+            .setView(container)
             .setPositiveButton("SAVE", (d, w) -> {
                 try {
                     int val = Integer.parseInt(input.getText().toString().trim());
@@ -4588,22 +5884,19 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showButterflyNominalSpeedDialog() {
         float current = RegistryManager.getButterflyNominalSpeedKmh(this);
         final android.widget.EditText input = new android.widget.EditText(this);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        input.setText(String.valueOf((int) current));
-        input.setSelection(input.getText().length());
-        int pad = (int) (18 * getResources().getDisplayMetrics().density);
-        input.setPadding(pad, pad, pad, pad);
+        android.widget.FrameLayout container = wrapThemedDialogInput(input, String.valueOf((int) current), true);
 
-        new androidx.appcompat.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Nominal Travel Speed (10 - 140 km/h)")
             .setMessage("Set the fallback average speed used to calculate real-time estimated travel time (ETA) when a device is stationary or walking.\n\nRelative to rendezvous distance, dynamically adjusts predicted arrival times.")
-            .setView(input)
+            .setView(container)
             .setPositiveButton("SAVE", (d, w) -> {
                 try {
                     float val = Float.parseFloat(input.getText().toString().trim());
@@ -4622,22 +5915,19 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showButterflyApproachWindowDialog() {
         int current = RegistryManager.getButterflyApproachWindowMinutes(this);
         final android.widget.EditText input = new android.widget.EditText(this);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setText(String.valueOf(current));
-        input.setSelection(input.getText().length());
-        int pad = (int) (18 * getResources().getDisplayMetrics().density);
-        input.setPadding(pad, pad, pad, pad);
+        android.widget.FrameLayout container = wrapThemedDialogInput(input, String.valueOf(current), true);
 
-        new androidx.appcompat.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Approach Monitoring Window (15 - 180 min)")
             .setMessage("Set the Time-to-Rendezvous (TTR) window before the scheduled meeting when active approach monitoring begins.\n\nPrior to this window, devices remain in low-cost deep hibernation with zero redundant cloud updates.")
-            .setView(input)
+            .setView(container)
             .setPositiveButton("SAVE", (d, w) -> {
                 try {
                     int val = Integer.parseInt(input.getText().toString().trim());
@@ -4656,22 +5946,19 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     private void showButterflyTacticalRadiusDialog() {
         float current = RegistryManager.getButterflyTacticalRadiusKm(this);
         final android.widget.EditText input = new android.widget.EditText(this);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        input.setText(String.valueOf((int) current));
-        input.setSelection(input.getText().length());
-        int pad = (int) (18 * getResources().getDisplayMetrics().density);
-        input.setPadding(pad, pad, pad, pad);
+        android.widget.FrameLayout container = wrapThemedDialogInput(input, String.valueOf((int) current), true);
 
-        new androidx.appcompat.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("Tactical Quorum Radius (1 - 25 km)")
             .setMessage("Set the proximity radius around the Butterfly Point within which tactical high-velocity vector tracking and live spiderweb lines activate.\n\nOptimizes cellular bandwidth and battery life outside this boundary.")
-            .setView(input)
+            .setView(container)
             .setPositiveButton("SAVE", (d, w) -> {
                 try {
                     float val = Float.parseFloat(input.getText().toString().trim());
@@ -4690,7 +5977,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             })
             .setNegativeButton("CANCEL", null)
-            .show();
+            );
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -4719,9 +6006,15 @@ public class SettingsActivity extends BaseActivityJava {
         summaryBox.addView(summaryTitle);
 
         tvPermissionsSummaryVal = new TextView(this);
+        tvPermissionsSummaryVal.setText(com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getDynamicSummary(this));
         tvPermissionsSummaryVal.setTextColor(getSecondaryTextColor());
         tvPermissionsSummaryVal.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
         tvPermissionsSummaryVal.setPadding(0, scale(6), 0, scale(14));
+        bindingBridge.bindKey(SettingsHierarchyRegistry.CATEGORY_PERMISSIONS, () -> {
+            if (tvPermissionsSummaryVal != null) {
+                tvPermissionsSummaryVal.setText(com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getDynamicSummary(this));
+            }
+        });
         summaryBox.addView(tvPermissionsSummaryVal);
 
         LinearLayout actionRow = new LinearLayout(this);
@@ -4748,34 +6041,183 @@ public class SettingsActivity extends BaseActivityJava {
 
         permCard.addView(summaryBox, btnLp);
 
-        appendPermissionSectionGroup(permCard, "SECTION A: CORE MANDATORY PERMISSIONS",
-            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.MANDATORY, btnLp);
-        appendPermissionSectionGroup(permCard, "SECTION B: 24/7 BACKGROUND & OEM SURVIVABILITY",
-            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.BACKGROUND_OEM, btnLp);
-        appendPermissionSectionGroup(permCard, "SECTION C: OPTIONAL HARDWARE & FEATURE PERMISSIONS",
-            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.OPTIONAL, btnLp);
-        appendPermissionSectionGroup(permCard, "SECTION D: IN-APP PROFILE ACL PERMISSIONS (SSOT)",
-            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.IN_APP_ACL, btnLp);
+        // 🛡️ Enterprise Default Permission Profile Master Switch
+        LinearLayout defaultProfileCard = new LinearLayout(this);
+        defaultProfileCard.setOrientation(LinearLayout.HORIZONTAL);
+        defaultProfileCard.setGravity(Gravity.CENTER_VERTICAL);
+        UiArchitect.applyCard(this, defaultProfileCard, "CARD_STANDARD");
+        int dPad = scale(18);
+        defaultProfileCard.setPadding(dPad, dPad, dPad, dPad);
+
+        LinearLayout defTextCol = new LinearLayout(this);
+        defTextCol.setOrientation(LinearLayout.VERTICAL);
+        defTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        defTextCol.setPadding(0, 0, scale(12), 0);
+
+        LinearLayout defTitleRow = new LinearLayout(this);
+        defTitleRow.setOrientation(LinearLayout.HORIZONTAL);
+        defTitleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvDefTitle = new TextView(this);
+        tvDefTitle.setText("DEFAULT PERMISSIONS");
+        tvDefTitle.setTextColor(getTextColor());
+        tvDefTitle.setTypeface(null, Typeface.BOLD);
+        tvDefTitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
+        tvDefTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        defTitleRow.addView(tvDefTitle);
+
+        TextView tvDefBadge = new TextView(this);
+        tvDefBadge.setText("RECOMMENDED");
+        tvDefBadge.setTextColor(Color.WHITE);
+        tvDefBadge.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TINY"));
+        tvDefBadge.setTypeface(null, Typeface.BOLD);
+        tvDefBadge.setBackground(getSolidDrawable(Color.parseColor("#2E7D32"), scaleRadius(8)));
+        tvDefBadge.setPadding(scale(10), scale(3), scale(10), scale(3));
+        LinearLayout.LayoutParams defBadgeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        defBadgeLp.leftMargin = scale(8);
+        defTitleRow.addView(tvDefBadge, defBadgeLp);
+        defTextCol.addView(defTitleRow);
+
+        TextView tvDefDesc = new TextView(this);
+        tvDefDesc.setText("Applies lean, battery-optimized baseline (Coarse Location, Telephony & Background Doze). Keeps Camera, Media, Precise GPS & Admin OFF until needed.");
+        tvDefDesc.setTextColor(getSecondaryTextColor());
+        tvDefDesc.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
+        tvDefDesc.setPadding(0, scale(4), 0, scale(4));
+        defTextCol.addView(tvDefDesc);
+
+        masterDefaultPermStatusTv = new TextView(this);
+        masterDefaultPermStatusTv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
+        masterDefaultPermStatusTv.setTypeface(null, Typeface.BOLD);
+        defTextCol.addView(masterDefaultPermStatusTv);
+
+        defaultProfileCard.addView(defTextCol);
+
+        masterDefaultPermSwitch = new androidx.appcompat.widget.SwitchCompat(this);
+        masterDefaultPermSwitch.setOnCheckedChangeListener((btn, isChecked) -> {
+            if (isRefreshingPermissionToggles) return;
+            if (isChecked) {
+                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.applyDefaultPermissions(this);
+                UiArchitect.showSlideNotificationBanner(this, "Default Permissions Applied", "All 22 gates and ACLs restored to enterprise recommended defaults.", false, 2500, null, null);
+                refreshPermissionToggleStates();
+            } else {
+                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.setCustomProfileOverride(this, true);
+                if (masterDefaultPermStatusTv != null) {
+                    masterDefaultPermStatusTv.setText("🟡 CUSTOM CONFIGURATION • Individual permissions customized");
+                    masterDefaultPermStatusTv.setTextColor(Color.parseColor("#D97706"));
+                }
+                refreshPermissionToggleStates();
+            }
+        });
+        defaultProfileCard.setOnClickListener(v -> masterDefaultPermSwitch.toggle());
+        defaultProfileCard.addView(masterDefaultPermSwitch);
+
+        permCard.addView(defaultProfileCard, btnLp);
+
+        // 🔍 Interactive Filter Bar ([🌟 ALL (22)] | [🔒 ESSENTIAL (2)] | [🛡️ BACKGROUND (5)] | [⭐ RECOMMENDED (6)] | [✨ EXTRA (9)])
+        android.widget.HorizontalScrollView filterScroll = new android.widget.HorizontalScrollView(this);
+        filterScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout filterBar = new LinearLayout(this);
+        filterBar.setOrientation(LinearLayout.HORIZONTAL);
+        filterBar.setPadding(0, scale(10), 0, scale(12));
+        filterScroll.addView(filterBar);
+
+        TextView[] pills = new TextView[5];
+        String[] pillLabels = new String[] {
+            "🌟 ALL (22)",
+            "🔒 ESSENTIAL (2)",
+            "🛡️ BACKGROUND (5)",
+            "⭐ RECOMMENDED (6)",
+            "✨ EXTRA (9)"
+        };
+
+        // 📦 The 4 Grouped Section Containers
+        LinearLayout sec1Card = new LinearLayout(this);
+        sec1Card.setOrientation(LinearLayout.VERTICAL);
+        sec1Card.addView(PreferenceViewFactory.createSubSectionHeader(this, "🔒 1. ESSENTIAL APP REQUIREMENTS (Must Stay ON)"));
+        TextView tvSec1Sub = new TextView(this);
+        tvSec1Sub.setText("These 2 basic permissions are required for jFindMe to locate this device.");
+        tvSec1Sub.setTextColor(getSecondaryTextColor());
+        tvSec1Sub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
+        tvSec1Sub.setPadding(scale(10), 0, scale(10), scale(8));
+        sec1Card.addView(tvSec1Sub);
+        appendUserFacingSectionGroup(sec1Card, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.UserFacingTier.ESSENTIAL_MANDATORY, btnLp);
+
+        LinearLayout sec2Card = new LinearLayout(this);
+        sec2Card.setOrientation(LinearLayout.VERTICAL);
+        sec2Card.addView(PreferenceViewFactory.createSubSectionHeader(this, "🛡️ 2. 24/7 BACKGROUND PROTECTION"));
+        TextView tvSec2Sub = new TextView(this);
+        tvSec2Sub.setText("Keeps location tracking alive when your phone screen locks or turns off.");
+        tvSec2Sub.setTextColor(getSecondaryTextColor());
+        tvSec2Sub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
+        tvSec2Sub.setPadding(scale(10), 0, scale(10), scale(8));
+        sec2Card.addView(tvSec2Sub);
+        appendUserFacingSectionGroup(sec2Card, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.UserFacingTier.BACKGROUND_PROTECTION, btnLp);
+
+        LinearLayout sec3Card = new LinearLayout(this);
+        sec3Card.setOrientation(LinearLayout.VERTICAL);
+        sec3Card.addView(PreferenceViewFactory.createSubSectionHeader(this, "⭐ 3. RECOMMENDED SAFETY FEATURES (Default ON)"));
+        TextView tvSec3Sub = new TextView(this);
+        tvSec3Sub.setText("Turned ON by default to keep you and your family safe, connected, and alerted.");
+        tvSec3Sub.setTextColor(getSecondaryTextColor());
+        tvSec3Sub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
+        tvSec3Sub.setPadding(scale(10), 0, scale(10), scale(8));
+        sec3Card.addView(tvSec3Sub);
+        appendUserFacingSectionGroup(sec3Card, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.UserFacingTier.SAFETY_RECOMMENDED, btnLp);
+
+        LinearLayout sec4Card = new LinearLayout(this);
+        sec4Card.setOrientation(LinearLayout.VERTICAL);
+        sec4Card.addView(PreferenceViewFactory.createSubSectionHeader(this, "✨ 4. EXTRA FEATURES & SENSORS (On-Demand)"));
+        TextView tvSec4Sub = new TextView(this);
+        tvSec4Sub.setText("Optional features you can turn on whenever you need them.");
+        tvSec4Sub.setTextColor(getSecondaryTextColor());
+        tvSec4Sub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
+        tvSec4Sub.setPadding(scale(10), 0, scale(10), scale(8));
+        sec4Card.addView(tvSec4Sub);
+        appendUserFacingSectionGroup(sec4Card, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.UserFacingTier.EXTRA_FEATURES, btnLp);
+
+        // Store references for direct navigation
+        permissionFilterPills = pills;
+        sec1CardRef = sec1Card;
+        sec2CardRef = sec2Card;
+        sec3CardRef = sec3Card;
+        sec4CardRef = sec4Card;
+
+        // Filter click routing
+        for (int i = 0; i < 5; i++) {
+            final int filterIdx = i;
+            TextView p = new TextView(this);
+            p.setText(pillLabels[i]);
+            p.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
+            p.setTypeface(null, Typeface.BOLD);
+            p.setPadding(scale(16), scale(8), scale(16), scale(8));
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            pLp.rightMargin = scale(8);
+            p.setLayoutParams(pLp);
+            pills[i] = p;
+
+            p.setOnClickListener(v -> selectPermissionFilter(filterIdx));
+            filterBar.addView(p);
+        }
+
+        // Set default filter state to ALL
+        selectPermissionFilter(0);
+
+        permCard.addView(filterScroll, btnLp);
+        permCard.addView(sec1Card);
+        permCard.addView(sec2Card);
+        permCard.addView(sec3Card);
+        permCard.addView(sec4Card);
 
         content.addView(permCard, getCardParams());
         refreshPermissionToggleStates();
     }
 
-    private void appendPermissionSectionGroup(
+    private void appendUserFacingSectionGroup(
             LinearLayout parent,
-            String sectionTitle,
-            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier tier,
+            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.UserFacingTier userTier,
             LinearLayout.LayoutParams btnLp) {
-        TextView subHeader = new TextView(this);
-        subHeader.setText(sectionTitle);
-        subHeader.setTextColor(getGradientStart());
-        subHeader.setTypeface(null, Typeface.BOLD);
-        subHeader.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
-        subHeader.setPadding(scale(10), scale(22), 0, scale(8));
-        parent.addView(subHeader);
-
         for (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionGateSpec spec :
-                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getSpecsByTier(tier)) {
+                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getSpecsByUserFacingTier(userTier)) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -4805,11 +6247,13 @@ public class SettingsActivity extends BaseActivityJava {
             tvBadge.setTextColor(Color.WHITE);
             tvBadge.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TINY"));
             tvBadge.setTypeface(null, Typeface.BOLD);
-            int badgeColor = spec.isMandatory()
-                ? Color.parseColor("#C62828")
-                : (tier == com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.IN_APP_ACL
-                    ? Color.parseColor("#6A1B9A")
-                    : Color.parseColor("#1565C0"));
+            int badgeColor;
+            switch (userTier) {
+                case ESSENTIAL_MANDATORY: badgeColor = Color.parseColor("#C62828"); break;
+                case BACKGROUND_PROTECTION: badgeColor = Color.parseColor("#E65100"); break;
+                case SAFETY_RECOMMENDED: badgeColor = Color.parseColor("#2E7D32"); break;
+                default: badgeColor = Color.parseColor("#1565C0"); break;
+            }
             tvBadge.setBackground(getSolidDrawable(badgeColor, scaleRadius(8)));
             tvBadge.setPadding(scale(10), scale(3), scale(10), scale(3));
             LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -4846,107 +6290,74 @@ public class SettingsActivity extends BaseActivityJava {
     }
 
     private void handlePermissionToggleAction(PermissionToggleBinding binding, boolean targetChecked) {
-        com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionGateSpec spec = binding.spec;
-        if (spec.getTier() == com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.IN_APP_ACL) {
-            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.setAclGateState(this, spec.getKey(), targetChecked);
-            refreshPermissionToggleStates();
-            UiArchitect.showSlideNotificationBanner(this, spec.getTitle(), targetChecked ? "ACL policy ENABLED & synced." : "ACL policy RESTRICTED.", !targetChecked, 2500, null, null);
-            return;
-        }
-
-        boolean osGranted = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isOsGateGranted(this, spec.getKey());
-        if (targetChecked) {
-            if (!osGranted) {
-                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestGate(
-                    this,
-                    spec.getKey(),
-                    com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.RC_SINGLE_GATE
-                );
-                refreshPermissionToggleStates();
-            } else {
-                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.setSoftGateDisabled(this, spec.getKey(), false);
-                refreshPermissionToggleStates();
-                UiArchitect.showSlideNotificationBanner(this, spec.getTitle(), "Permission gate ACTIVE.", false, 2000, null, null);
-            }
-        } else {
-            if (spec.isMandatory()) {
-                new androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle("⚠️ Disable Mandatory Gate?")
-                    .setMessage(spec.getTitle() + " is mandatory for live tracking & safety.\n\nChoose 'Pause App Gate' to halt usage in-app, or 'OS Settings' to revoke system permission.")
-                    .setPositiveButton("PAUSE APP GATE", (d, w) -> {
-                        com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.setSoftGateDisabled(this, spec.getKey(), true);
-                        refreshPermissionToggleStates();
-                    })
-                    .setNeutralButton("OS SETTINGS", (d, w) -> {
-                        refreshPermissionToggleStates();
-                        com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.openAppDetailsSettings(this);
-                    })
-                    .setNegativeButton("CANCEL", (d, w) -> refreshPermissionToggleStates())
-                    .setOnCancelListener(d -> refreshPermissionToggleStates())
-                    .show();
-            } else {
-                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.setSoftGateDisabled(this, spec.getKey(), true);
-                refreshPermissionToggleStates();
-                UiArchitect.showSlideNotificationBanner(this, spec.getTitle(), "Optional feature paused in app. Manage OS grant in App Settings.", false, 2500, null, null);
-            }
-        }
+        com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.handleGateToggleWithConfirmation(
+            this,
+            binding.spec.getKey(),
+            targetChecked,
+            this::refreshPermissionToggleStates
+        );
     }
 
     private void refreshPermissionToggleStates() {
-        if (permissionToggleBindings.isEmpty()) return;
         isRefreshingPermissionToggles = true;
-        int mandatoryTotal = 0;
-        int mandatoryActive = 0;
-        int optionalTotal = 0;
-        int optionalActive = 0;
-        int aclTotal = 0;
-        int aclActive = 0;
-
         try {
-            for (PermissionToggleBinding binding : permissionToggleBindings) {
-                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionGateSpec spec = binding.spec;
-                boolean active = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(this, spec.getKey());
-                boolean osGranted = active || com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isOsGateGranted(this, spec.getKey());
-                binding.toggleSwitch.setChecked(active);
+            if (!permissionToggleBindings.isEmpty()) {
+                for (PermissionToggleBinding binding : permissionToggleBindings) {
+                    com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionGateSpec spec = binding.spec;
+                    boolean active = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(this, spec.getKey());
+                    boolean osGranted = active || com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isOsGateGranted(this, spec.getKey());
+                    binding.toggleSwitch.setChecked(active);
 
-                if (spec.getTier() == com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.IN_APP_ACL) {
-                    aclTotal++;
-                    if (active) aclActive++;
-                    binding.tvStatus.setText(active ? "🟢 ALLOWED • Enforced in Profile & Telemetry" : "🟡 RESTRICTED • Disabled by ACL");
-                    binding.tvStatus.setTextColor(active ? Color.parseColor("#2E7D32") : Color.parseColor("#D97706"));
-                } else {
-                    if (spec.isMandatory()) {
-                        mandatoryTotal++;
-                        if (active) mandatoryActive++;
-                    } else {
-                        optionalTotal++;
-                        if (active) optionalActive++;
-                    }
-
-                    if (active) {
-                        binding.tvStatus.setText("🟢 GRANTED & ACTIVE");
+                    if (spec.getTier() == com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.IN_APP_ACL) {
+                        binding.tvStatus.setText(active ? "🟢 ON • Active for family sharing" : "🟡 OFF • Sharing paused");
+                        binding.tvStatus.setTextColor(active ? Color.parseColor("#2E7D32") : Color.parseColor("#D97706"));
+                    } else if (active) {
+                        binding.tvStatus.setText("🟢 ON • Permission active");
                         binding.tvStatus.setTextColor(Color.parseColor("#2E7D32"));
                     } else if (osGranted) {
-                        binding.tvStatus.setText("🟡 PAUSED BY APP TOGGLE (OS Granted)");
+                        binding.tvStatus.setText("🟡 PAUSED BY YOU (Allowed in phone settings)");
                         binding.tvStatus.setTextColor(Color.parseColor("#D97706"));
                     } else {
                         binding.tvStatus.setText(spec.isMandatory()
-                            ? "🔴 MANDATORY OS PERMISSION DENIED — Toggle ON to grant"
-                            : "🟡 OPTIONAL NOT GRANTED — Toggle ON if needed");
-                        binding.tvStatus.setTextColor(spec.isMandatory() ? Color.parseColor("#D32F2F") : Color.parseColor("#D97706"));
+                            ? "🔴 REQUIRED • Tap to allow"
+                            : "🟡 OFF • Tap to turn on");
+                        binding.tvStatus.setTextColor(spec.isMandatory() ? Color.parseColor("#D32F2F") : Color.parseColor("#757575"));
+                    }
+                }
+            }
+
+            int mandatoryTotal = 0;
+            int mandatoryActive = 0;
+            for (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionGateSpec spec :
+                    com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getAllPermissionSpecs()) {
+                if (spec.isMandatory() && spec.getTier() != com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.PermissionTier.IN_APP_ACL) {
+                    mandatoryTotal++;
+                    if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(this, spec.getKey())) {
+                        mandatoryActive++;
                     }
                 }
             }
             if (tvPermissionsSummaryVal != null) {
-                tvPermissionsSummaryVal.setText(
-                    "Mandatory: " + mandatoryActive + "/" + mandatoryTotal +
-                    " Active  •  Optional: " + optionalActive + "/" + optionalTotal +
-                    " Active  •  ACLs: " + aclActive + "/" + aclTotal + " Enabled"
-                );
+                tvPermissionsSummaryVal.setText(com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.getDynamicSummary(this));
             }
             if (badgePermissionsTv != null) {
                 badgePermissionsTv.setText(mandatoryActive + "/" + mandatoryTotal + " MANDATORY");
             }
+
+            boolean isDefaultActive = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isDefaultPermissionsActive(this);
+            if (masterDefaultPermSwitch != null) {
+                masterDefaultPermSwitch.setChecked(isDefaultActive);
+            }
+            if (masterDefaultPermStatusTv != null) {
+                masterDefaultPermStatusTv.setText(isDefaultActive
+                    ? "🟢 DEFAULT PROFILE ACTIVE • Standard enterprise baseline active"
+                    : "🟡 CUSTOM CONFIGURATION • One or more gates customized");
+                masterDefaultPermStatusTv.setTextColor(isDefaultActive
+                    ? Color.parseColor("#2E7D32")
+                    : Color.parseColor("#D97706"));
+            }
+
+            bindingBridge.notifyKeyChanged(SettingsHierarchyRegistry.CATEGORY_PERMISSIONS);
         } finally {
             isRefreshingPermissionToggles = false;
         }

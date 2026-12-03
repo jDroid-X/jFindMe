@@ -333,20 +333,22 @@ object ApkInstallerHelper {
                     "Would you like to install the local package or force a fresh download?"
                 }
 
-                AlertDialog.Builder(activity)
-                    .setTitle("📦 Locally Cached Package Found")
-                    .setMessage(message)
-                    .setPositiveButton("INSTALL LOCAL APK") { _, _ ->
-                        launchPackageInstaller(activity, apkFile)
-                        onComplete?.invoke(true)
-                    }
-                    .setNeutralButton("CLEAN INSTALL GUIDE") { _, _ ->
-                        showCleanInstallPrompt(activity, apkFile)
-                    }
-                    .setNegativeButton("FORCE RE-DOWNLOAD") { _, _ ->
-                        startDownloadStream(activity, directUrl, downloadUrl, apkFile, metadata, onComplete)
-                    }
-                    .show()
+                com.jdroidx.jfindme.ui.base.BaseActivityJava.showSafeAlert(
+                    activity,
+                    AlertDialog.Builder(activity)
+                        .setTitle("📦 Locally Cached Package Found")
+                        .setMessage(message)
+                        .setPositiveButton("INSTALL LOCAL APK") { _, _ ->
+                            launchPackageInstaller(activity, apkFile)
+                            onComplete?.invoke(true)
+                        }
+                        .setNeutralButton("CLEAN INSTALL GUIDE") { _, _ ->
+                            showCleanInstallPrompt(activity, apkFile)
+                        }
+                        .setNegativeButton("FORCE RE-DOWNLOAD") { _, _ ->
+                            startDownloadStream(activity, directUrl, downloadUrl, apkFile, metadata, onComplete)
+                        }
+                )
                 return
             }
         }
@@ -392,7 +394,7 @@ object ApkInstallerHelper {
         onCancel: () -> Unit
     ): ProgressDialogHolder {
         val prefs = activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-        val themeId = prefs.getInt("theme_id", 0)
+        val themeId = ThemeManager.resolveThemeId(activity)
         val cardBg = ThemeManager.getCardBackgroundColor(themeId)
         val textPrimary = ThemeManager.getTextPrimaryColor(themeId)
         val textSecondary = ThemeManager.getTextSecondaryColor(themeId)
@@ -534,7 +536,7 @@ object ApkInstallerHelper {
         val btnCancel = TextView(activity).apply {
             text = "CANCEL DOWNLOAD"
             setTextColor(Color.parseColor("#FF5252"))
-            textSize = 12f
+            textSize = com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(activity, "TEXT_LABEL")
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             val padBtn = 14
@@ -549,7 +551,9 @@ object ApkInstallerHelper {
 
         dialog.setContentView(root)
         dialog.setCancelable(false)
-        if (!activity.isFinishing && !activity.isDestroyed) {
+        if (activity is com.jdroidx.jfindme.ui.base.BaseActivityJava) {
+            activity.showSafeDialog(dialog)
+        } else if (!activity.isFinishing && !activity.isDestroyed) {
             dialog.show()
         }
 
@@ -573,7 +577,7 @@ object ApkInstallerHelper {
         onComplete: ((Boolean) -> Unit)?
     ) {
         val prefs = activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-        val themeId = prefs.getInt("theme_id", 0)
+        val themeId = ThemeManager.resolveThemeId(activity)
         val cardBg = ThemeManager.getCardBackgroundColor(themeId)
         val textPrimary = ThemeManager.getTextPrimaryColor(themeId)
         val textSecondary = ThemeManager.getTextSecondaryColor(themeId)
@@ -589,11 +593,13 @@ object ApkInstallerHelper {
 
             val updatedFree = getAvailableCacheSpaceBytes(activity)
             if (updatedFree < 100L * 1024 * 1024) {
-                AlertDialog.Builder(activity)
-                    .setTitle("⚠️ Low Storage Space")
-                    .setMessage("Your device has less than 100 MB free internal space (${updatedFree / (1024 * 1024)} MB available). Please free up space before downloading this update.")
-                    .setPositiveButton("OK", null)
-                    .show()
+                com.jdroidx.jfindme.ui.base.BaseActivityJava.showSafeAlert(
+                    activity,
+                    AlertDialog.Builder(activity)
+                        .setTitle("⚠️ Low Storage Space")
+                        .setMessage("Your device has less than 100 MB free internal space (${updatedFree / (1024 * 1024)} MB available). Please free up space before downloading this update.")
+                        .setPositiveButton("OK", null)
+                )
                 onComplete?.invoke(false)
                 return
             }
@@ -726,11 +732,13 @@ object ApkInstallerHelper {
                         if (verStatus == VersionStatus.DOWNGRADE) {
                             if (dialog.isShowing) dialog.dismiss()
                             SystemLogger.w(TAG, "Downloaded APK is an older build than installed ($verStatus).")
-                            AlertDialog.Builder(activity)
-                                .setTitle("⚠️ Version Inversion Detected")
-                                .setMessage("The downloaded package has an older build code than the app currently installed on this device.\n\nAndroid OS prevents package downgrades. Please ensure the repository has the latest release build.")
-                                .setPositiveButton("OK", null)
-                                .show()
+                            com.jdroidx.jfindme.ui.base.BaseActivityJava.showSafeAlert(
+                                activity,
+                                AlertDialog.Builder(activity)
+                                    .setTitle("⚠️ Version Inversion Detected")
+                                    .setMessage("The downloaded package has an older build code than the app currently installed on this device.\n\nAndroid OS prevents package downgrades. Please ensure the repository has the latest release build.")
+                                    .setPositiveButton("OK", null)
+                            )
                             onComplete?.invoke(false)
                             return@withContext
                         }
@@ -781,7 +789,7 @@ object ApkInstallerHelper {
         onComplete: ((Boolean) -> Unit)?
     ) {
         val prefs = activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-        val themeId = prefs.getInt("theme_id", 0)
+        val themeId = ThemeManager.resolveThemeId(activity)
         val cardBg = ThemeManager.getCardBackgroundColor(themeId)
         val textPrimary = ThemeManager.getTextPrimaryColor(themeId)
         val textSecondary = ThemeManager.getTextSecondaryColor(themeId)
@@ -938,11 +946,13 @@ object ApkInstallerHelper {
                         if (verStatus == VersionStatus.DOWNGRADE) {
                             if (dialog.isShowing) dialog.dismiss()
                             SystemLogger.w(TAG, "Reconstructed APK is an older build than installed ($verStatus).")
-                            AlertDialog.Builder(activity)
-                                .setTitle("⚠️ Version Inversion Detected")
-                                .setMessage("The reconstructed package has an older build code than the app currently installed on this device.\n\nAndroid OS prevents package downgrades. Please ensure the repository has the latest release build.")
-                                .setPositiveButton("OK", null)
-                                .show()
+                            com.jdroidx.jfindme.ui.base.BaseActivityJava.showSafeAlert(
+                                activity,
+                                AlertDialog.Builder(activity)
+                                    .setTitle("⚠️ Version Inversion Detected")
+                                    .setMessage("The reconstructed package has an older build code than the app currently installed on this device.\n\nAndroid OS prevents package downgrades. Please ensure the repository has the latest release build.")
+                                    .setPositiveButton("OK", null)
+                            )
                             onComplete?.invoke(false)
                             return@withContext
                         }
@@ -1168,17 +1178,19 @@ object ApkInstallerHelper {
                 "🌐 OPEN RELEASES IN WEB BROWSER",
                 "✕ CANCEL & KEEP CURRENT VERSION"
             )
-            AlertDialog.Builder(activity)
-                .setTitle("⚠️ SIGNATURE MISMATCH: CLEAN UPGRADE")
-                .setItems(items) { _, index ->
-                    when (index) {
-                        0 -> executeAppOverrideFlow(activity, preservedApk)
-                        1 -> proceedWithInstallerIntent(activity, apkFile)
-                        2 -> openInWebBrowser(activity, RegistryManager.getGithubUpdateLink(activity))
-                        3 -> Toast.makeText(activity, "Update cancelled. Current version retained.", Toast.LENGTH_SHORT).show()
+            com.jdroidx.jfindme.ui.base.BaseActivityJava.showSafeAlert(
+                activity,
+                AlertDialog.Builder(activity)
+                    .setTitle("⚠️ SIGNATURE MISMATCH: CLEAN UPGRADE")
+                    .setItems(items) { _, index ->
+                        when (index) {
+                            0 -> executeAppOverrideFlow(activity, preservedApk)
+                            1 -> proceedWithInstallerIntent(activity, apkFile)
+                            2 -> openInWebBrowser(activity, RegistryManager.getGithubUpdateLink(activity))
+                            3 -> Toast.makeText(activity, "Update cancelled. Current version retained.", Toast.LENGTH_SHORT).show()
+                        }
                     }
-                }
-                .show()
+            )
         }
     }
 
@@ -1234,33 +1246,35 @@ object ApkInstallerHelper {
         } catch (ignored: Exception) {}
 
         // Step 3: Show clear confirmation modal before invoking the clean replacement
-        AlertDialog.Builder(activity)
-            .setTitle("🔄 Confirm Clean App Upgrade")
-            .setMessage(
-                "The update package is safely preserved in your phone's storage:\n" +
-                "📁 Download/jfindme-latest-release.apk\n\n" +
-                "Steps:\n" +
-                "1. Tap 'PROCEED' to remove the old debug version.\n" +
-                "2. Tap the system notification or installer prompt to install the new release immediately!\n\n" +
-                "Proceed with clean upgrade?"
-            )
-            .setPositiveButton("PROCEED") { _, _ ->
-                try {
-                    val uninstallIntent = Intent(Intent.ACTION_DELETE).apply {
-                        data = Uri.parse("package:${activity.packageName}")
-                        putExtra(Intent.EXTRA_RETURN_RESULT, true)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        com.jdroidx.jfindme.ui.base.BaseActivityJava.showSafeAlert(
+            activity,
+            AlertDialog.Builder(activity)
+                .setTitle("🔄 Confirm Clean App Upgrade")
+                .setMessage(
+                    "The update package is safely preserved in your phone's storage:\n" +
+                    "📁 Download/jfindme-latest-release.apk\n\n" +
+                    "Steps:\n" +
+                    "1. Tap 'PROCEED' to remove the old debug version.\n" +
+                    "2. Tap the system notification or installer prompt to install the new release immediately!\n\n" +
+                    "Proceed with clean upgrade?"
+                )
+                .setPositiveButton("PROCEED") { _, _ ->
+                    try {
+                        val uninstallIntent = Intent(Intent.ACTION_DELETE).apply {
+                            data = Uri.parse("package:${activity.packageName}")
+                            putExtra(Intent.EXTRA_RETURN_RESULT, true)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        activity.startActivity(uninstallIntent)
+                    } catch (e: Exception) {
+                        val settingsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.parse("package:${activity.packageName}")
+                        }
+                        activity.startActivity(settingsIntent)
                     }
-                    activity.startActivity(uninstallIntent)
-                } catch (e: Exception) {
-                    val settingsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                        data = Uri.parse("package:${activity.packageName}")
-                    }
-                    activity.startActivity(settingsIntent)
                 }
-            }
-            .setNegativeButton("CANCEL", null)
-            .show()
+                .setNegativeButton("CANCEL", null)
+        )
     }
 
     /**
@@ -1278,16 +1292,18 @@ object ApkInstallerHelper {
             if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(
                     activity, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_INSTALL_PACKAGES)) {
                 pendingInstallApkFile = apkFile
-                AlertDialog.Builder(activity)
-                    .setTitle("⚙️ Permission Required")
-                    .setMessage("To install this system update, enable 'In-App Silent OTA Updates' and grant 'Install unknown apps' permission for jFindMe.")
-                    .setPositiveButton("ALLOW IN SETTINGS") { _, _ ->
-                        com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestGate(
-                            activity, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_INSTALL_PACKAGES
-                        )
-                    }
-                    .setNegativeButton("CANCEL", null)
-                    .show()
+                com.jdroidx.jfindme.ui.base.BaseActivityJava.showSafeAlert(
+                    activity,
+                    AlertDialog.Builder(activity)
+                        .setTitle("⚙️ Permission Required")
+                        .setMessage("To install this system update, enable 'In-App Silent OTA Updates' and grant 'Install unknown apps' permission for jFindMe.")
+                        .setPositiveButton("ALLOW IN SETTINGS") { _, _ ->
+                            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestGate(
+                                activity, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_INSTALL_PACKAGES
+                            )
+                        }
+                        .setNegativeButton("CANCEL", null)
+                )
                 return
             }
 
@@ -1406,14 +1422,16 @@ object ApkInstallerHelper {
         } else {
             originalUrl
         }
-        AlertDialog.Builder(activity)
-            .setTitle("⚠️ Direct Download Notice")
-            .setMessage("Direct in-app download encountered an issue:\n$errorMsg\n\nWould you like to open the releases repository directly in your Web Browser (Chrome / Samsung Internet)?")
-            .setPositiveButton("🌐 OPEN IN BROWSER") { _, _ ->
-                openInWebBrowser(activity, browserUrl)
-            }
-            .setNegativeButton("CANCEL", null)
-            .show()
+        com.jdroidx.jfindme.ui.base.BaseActivityJava.showSafeAlert(
+            activity,
+            AlertDialog.Builder(activity)
+                .setTitle("⚠️ Direct Download Notice")
+                .setMessage("Direct in-app download encountered an issue:\n$errorMsg\n\nWould you like to open the releases repository directly in your Web Browser (Chrome / Samsung Internet)?")
+                .setPositiveButton("🌐 OPEN IN BROWSER") { _, _ ->
+                    openInWebBrowser(activity, browserUrl)
+                }
+                .setNegativeButton("CANCEL", null)
+        )
     }
 
     /**
@@ -1611,8 +1629,8 @@ object ApkInstallerHelper {
             // Dismiss in-progress download notification immediately
             dismissUpdateProgressNotification(context)
 
-            val policy = com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(context)
-            if (!policy.isSystemUpdateAllowed()) {
+            val updatePolicy = com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(context)
+            if (!updatePolicy.isSystemUpdateAllowed()) {
                 SystemLogger.d(TAG, "Update ready notification suppressed by policy.")
                 return
             }

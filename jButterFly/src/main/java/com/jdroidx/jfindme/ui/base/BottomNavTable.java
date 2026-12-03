@@ -18,6 +18,14 @@ import java.util.Map;
  * Manages footer navigation tabs and session state indicators.
  * Follows the 10-property "Enterprise Matrix" and 5-stage Universal Design rules.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "BottomNavTable"
+ * [Dependencies]       : Context, Color, Gravity
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class BottomNavTable {
 
     public static class NavRecord {
@@ -163,7 +171,7 @@ public class BottomNavTable {
         TextView badge = new TextView(activity);
         badge.setTag("badge_" + record.id);
         badge.setTextColor(Color.WHITE);
-        badge.setTextSize(9f);
+        badge.setTextSize(UiArchitect.getResponsiveTextSize(activity, "TEXT_MINI"));
         badge.setGravity(Gravity.CENTER);
         badge.setTypeface(null, android.graphics.Typeface.BOLD);
         

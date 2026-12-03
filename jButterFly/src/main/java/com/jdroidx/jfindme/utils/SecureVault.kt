@@ -9,6 +9,14 @@ import androidx.security.crypto.MasterKey
  * SecureVault: Provides AES-256 encrypted storage for sensitive data.
  * Level 5: Security Engine Implementation.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "SecureVault"
+ * [Dependencies]       : Context, SharedPreferences, EncryptedSharedPreferences
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object SecureVault {
     private const val VAULT_NAME = "jFindMe_SecureVault"
     private const val MASTER_KEY_ALIAS = "_androidx_security_master_key_"

@@ -26,8 +26,8 @@ data class SettingsModel(
 
     // Section 3: Battery Vitals & Power
     var lowBatteryThresholdPct: Float = 20f,
-    var staleTimeoutSec: Int = 300,
-    var criticalOfflineThresholdSec: Int = 1800,
+    var staleTimeoutSec: Int = 900,
+    var criticalOfflineThresholdSec: Int = 21600,
 
     // Section 4: Emergency SOS & Siren
     var sirenDurationSec: Int = 60,
@@ -35,13 +35,13 @@ data class SettingsModel(
     var sosFanoutCount: Int = 5,
 
     // Section 5: Data Sync & Offline Queue
-    var offlineQueueCap: Int = 1000,
+    var offlineQueueCap: Int = 500,
     var syncRetryIntervalSec: Int = 15,
 
     // Section 6: Privacy & Ghost Mode
     var ghostModeOffsetM: Float = 500f,
     var guardianPin: String = "",
-    var tamperDetectionEnabled: Boolean = true,
+    var tamperDetectionEnabled: Boolean = false,
 
     // Section 7: System OTA & Watchdog Diagnostics
     var watchdogFrequencySec: Int = 60,
@@ -87,7 +87,16 @@ data class SettingsModel(
     var fleetHardwareMap: String = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_FLEET_HARDWARE_MAP,
     var decommissionedAgentIds: String = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_DECOMMISSIONED_AGENT_IDS,
     // Section 13: Dynamic Relational Role Matrix (Zero Hardcoded Pairwise Values)
-    var relativeRolesMap: String = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_RELATIVE_ROLES_MAP
+    var relativeRolesMap: String = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_RELATIVE_ROLES_MAP,
+
+    // Section 14: Global UI Architecture, OS Theme Arbitration & Geometry SSOT
+    var systemDefaultThemeEnabled: Boolean = false,
+    var aestheticOsShadeSyncEnabled: Boolean = true,
+    var themeId: Int = com.jdroidx.jfindme.ui.base.ThemeManager.THEME_SILVER_SLATE,
+    var stageOverride: Int = -1,
+    var bordersEnabled: Boolean = true,
+    var radiusOverrideEnabled: Boolean = false,
+    var radiusMode: Int = 1
 )
 
 /**
@@ -116,8 +125,8 @@ class SettingsController(private val context: Context) {
             offlineQueueCap = prefs.getInt("pref_offline_queue_max_points", prefs.getInt("offline_queue_cap", 500)),
             syncRetryIntervalSec = prefs.getInt("sync_retry_interval_sec", 15),
             ghostModeOffsetM = prefs.getFloat("ghost_mode_offset_m", 500f),
-            guardianPin = prefs.getString("guardian_pin", "") ?: "",
-            tamperDetectionEnabled = prefs.getBoolean("child_ward_mode_active", prefs.getBoolean("tamper_detection_enabled", true)),
+            guardianPin = prefs.getString(com.jdroidx.jfindme.utils.RegistryManager.KEY_GUARDIAN_PIN, prefs.getString("guardian_pin", "")) ?: "",
+            tamperDetectionEnabled = prefs.getBoolean("child_ward_mode_active", prefs.getBoolean("tamper_detection_enabled", false)),
             watchdogFrequencySec = (prefs.getLong("pref_watchdog_interval_mins", 15L) * 60L).toInt(),
             otaChannel = prefs.getString("ota_channel", "STABLE") ?: "STABLE",
             logVerbosity = prefs.getString("log_verbosity", "INFO") ?: "INFO",
@@ -135,7 +144,7 @@ class SettingsController(private val context: Context) {
             sparkBandwidthSaver = prefs.getBoolean("pref_spark_bandwidth_saver", true),
             closedLoopAckTimeoutMs = prefs.getLong("pref_closed_loop_ack_timeout_ms", 10000L),
             circuitBreakerFailures = prefs.getInt("pref_circuit_breaker_max_failures", 3),
-            failoverSmsTarget = prefs.getString("pref_failover_sms_target", "") ?: "",
+            failoverSmsTarget = prefs.getString(com.jdroidx.jfindme.utils.RegistryManager.KEY_FAILOVER_SMS_TARGET, "") ?: "",
 
             // Section 10: Butterfly Point & Tactical Rendezvous Hub
             butterflyArrivalRadiusM = prefs.getFloat("butterfly_arrival_radius_meters", 50.0f),
@@ -160,7 +169,15 @@ class SettingsController(private val context: Context) {
             fleetHardwareMap = com.jdroidx.jfindme.utils.RegistryManager.getString(context, com.jdroidx.jfindme.utils.RegistryManager.KEY_FLEET_HARDWARE_MAP, com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_FLEET_HARDWARE_MAP),
             decommissionedAgentIds = com.jdroidx.jfindme.utils.RegistryManager.getString(context, com.jdroidx.jfindme.utils.RegistryManager.KEY_DECOMMISSIONED_AGENT_IDS, com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_DECOMMISSIONED_AGENT_IDS),
             // Section 13: Dynamic Relational Role Matrix
-            relativeRolesMap = com.jdroidx.jfindme.utils.RegistryManager.getRelativeRolesMap(context)
+            relativeRolesMap = com.jdroidx.jfindme.utils.RegistryManager.getRelativeRolesMap(context),
+            // Section 14: Global UI Architecture & OS Theme Sync
+            systemDefaultThemeEnabled = com.jdroidx.jfindme.utils.RegistryManager.isSystemDefaultThemeEnabled(context),
+            aestheticOsShadeSyncEnabled = com.jdroidx.jfindme.utils.RegistryManager.isAestheticOsShadeSyncEnabled(context),
+            themeId = com.jdroidx.jfindme.utils.RegistryManager.getThemeId(context),
+            stageOverride = com.jdroidx.jfindme.utils.RegistryManager.getStageOverride(context),
+            bordersEnabled = com.jdroidx.jfindme.utils.RegistryManager.isBordersEnabled(context),
+            radiusOverrideEnabled = com.jdroidx.jfindme.utils.RegistryManager.isRadiusOverrideEnabled(context),
+            radiusMode = com.jdroidx.jfindme.utils.RegistryManager.getRadiusMode(context)
         )
     }
 
@@ -170,6 +187,16 @@ class SettingsController(private val context: Context) {
         com.jdroidx.jfindme.utils.RegistryManager.setMapRenderThrottleMs(context, model.mapRenderThrottleMs)
         com.jdroidx.jfindme.utils.RegistryManager.putString(context, com.jdroidx.jfindme.utils.RegistryManager.KEY_FLEET_HARDWARE_MAP, model.fleetHardwareMap)
         com.jdroidx.jfindme.utils.RegistryManager.putString(context, com.jdroidx.jfindme.utils.RegistryManager.KEY_DECOMMISSIONED_AGENT_IDS, model.decommissionedAgentIds)
+        com.jdroidx.jfindme.utils.RegistryManager.setThemeId(context, model.themeId)
+        if (model.systemDefaultThemeEnabled) {
+            com.jdroidx.jfindme.ui.base.ThemeManager.setSystemDefaultMode(context)
+        } else {
+            com.jdroidx.jfindme.ui.base.ThemeManager.selectGlobalAestheticTheme(context, model.themeId)
+        }
+        com.jdroidx.jfindme.utils.RegistryManager.setStageOverride(context, model.stageOverride)
+        com.jdroidx.jfindme.utils.RegistryManager.setBordersEnabled(context, model.bordersEnabled)
+        com.jdroidx.jfindme.utils.RegistryManager.setRadiusOverrideEnabled(context, model.radiusOverrideEnabled)
+        com.jdroidx.jfindme.utils.RegistryManager.setRadiusMode(context, model.radiusMode)
 
         prefs.edit().apply {
             putLong("pref_tracking_interval", model.pingIntervalSec * 1000L)
@@ -197,6 +224,7 @@ class SettingsController(private val context: Context) {
             putInt("offline_queue_cap", model.offlineQueueCap)
             putInt("sync_retry_interval_sec", model.syncRetryIntervalSec)
             putFloat("ghost_mode_offset_m", model.ghostModeOffsetM)
+            putString(com.jdroidx.jfindme.utils.RegistryManager.KEY_GUARDIAN_PIN, model.guardianPin)
             putString("guardian_pin", model.guardianPin)
             putBoolean("child_ward_mode_active", model.tamperDetectionEnabled)
             putBoolean("tamper_detection_enabled", model.tamperDetectionEnabled)
@@ -218,7 +246,7 @@ class SettingsController(private val context: Context) {
             putBoolean("pref_spark_bandwidth_saver", model.sparkBandwidthSaver)
             putLong("pref_closed_loop_ack_timeout_ms", model.closedLoopAckTimeoutMs)
             putInt("pref_circuit_breaker_max_failures", model.circuitBreakerFailures)
-            putString("pref_failover_sms_target", model.failoverSmsTarget)
+            putString(com.jdroidx.jfindme.utils.RegistryManager.KEY_FAILOVER_SMS_TARGET, model.failoverSmsTarget)
 
             // Section 10: Butterfly Point & Tactical Rendezvous Hub
             putFloat("butterfly_arrival_radius_meters", model.butterflyArrivalRadiusM)
@@ -253,6 +281,88 @@ class SettingsController(private val context: Context) {
     fun setMapRenderThrottleMs(ms: Long) = com.jdroidx.jfindme.utils.RegistryManager.setMapRenderThrottleMs(context, ms)
     fun setFleetHardwareMap(mapping: String) = com.jdroidx.jfindme.utils.RegistryManager.putString(context, com.jdroidx.jfindme.utils.RegistryManager.KEY_FLEET_HARDWARE_MAP, mapping)
     fun setDecommissionedAgentIds(ids: String) = com.jdroidx.jfindme.utils.RegistryManager.putString(context, com.jdroidx.jfindme.utils.RegistryManager.KEY_DECOMMISSIONED_AGENT_IDS, ids)
+
+    /**
+     * Restores ALL universal engine parameters across Priority 1-9 to enterprise recommended defaults (GAP-09 / GAP-14 SSOT Closure).
+     */
+    fun resetToRecommendedDefaults() {
+        prefs.edit().putBoolean("pref_stepper_active", false).apply()
+        prefs.edit().putBoolean("pref_high_rate_acknowledged", false).apply()
+        com.jdroidx.jfindme.utils.RegistryManager.setTrackingInterval(context, 15000L)
+        com.jdroidx.jfindme.utils.RegistryManager.setActivityRecognitionEnabled(context, true)
+        com.jdroidx.jfindme.utils.RegistryManager.setMotionStillIntervalMs(context, 300000L)
+        com.jdroidx.jfindme.utils.RegistryManager.setMotionVehicleIntervalMs(context, 10000L)
+        com.jdroidx.jfindme.utils.RegistryManager.setMotionWalkingIntervalMs(context, 20000L)
+        com.jdroidx.jfindme.utils.RegistryManager.setMinDisplacementMeters(context, 0.0f)
+        com.jdroidx.jfindme.utils.RegistryManager.setStrictAccuracyWait(context, false)
+        com.jdroidx.jfindme.utils.RegistryManager.setStealthIntervalMins(context, 60L)
+        com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context, 60L)
+
+        // Road Alignment & Kalman
+        com.jdroidx.jfindme.utils.RegistryManager.setRoadSmoothingEnabled(context, true)
+        com.jdroidx.jfindme.utils.RegistryManager.setHeadingEmaFactor(context, 0.35f)
+        com.jdroidx.jfindme.utils.RegistryManager.setKalmanMeasurementNoise(context, 25.0f)
+
+        // Geofence Sentinel
+        com.jdroidx.jfindme.utils.RegistryManager.setGeofenceJitterDebounceMs(context, 15000L)
+        com.jdroidx.jfindme.utils.RegistryManager.setGeofenceLatchEnabled(context, true)
+        com.jdroidx.jfindme.utils.RegistryManager.setGeofenceSnapCenterEnabled(context, true)
+        com.jdroidx.jfindme.utils.RegistryManager.setGeofenceLocalNotifEnabled(context, true)
+        com.jdroidx.jfindme.utils.RegistryManager.setGeofenceFcmRelayEnabled(context, true)
+        com.jdroidx.jfindme.utils.RegistryManager.setDefaultSafeZoneRadiusMeters(context, 100)
+
+        // RAG Telemetry & Map Display
+        com.jdroidx.jfindme.utils.RegistryManager.setLowBatteryThreshold(context, 20)
+        com.jdroidx.jfindme.utils.RegistryManager.setStaleInactiveMinutes(context, 15)
+        com.jdroidx.jfindme.utils.RegistryManager.setCriticalOfflineHours(context, 6)
+        com.jdroidx.jfindme.utils.RegistryManager.setDistantDeviceThresholdMeters(context, 200)
+        com.jdroidx.jfindme.utils.RegistryManager.setRadarProximityRadiusMeters(context, 100)
+        com.jdroidx.jfindme.utils.RegistryManager.setRemoteLocateTimeoutMs(context, 20000L)
+        com.jdroidx.jfindme.utils.RegistryManager.setMapRenderThrottleMs(context, 350L)
+        com.jdroidx.jfindme.utils.RegistryManager.setClusterSpacingDp(context, 64.0)
+
+        // Emergency SOS & Siren
+        com.jdroidx.jfindme.utils.RegistryManager.setSirenDurationSec(context, 30)
+        com.jdroidx.jfindme.utils.RegistryManager.setSirenVibrationEnabled(context, true)
+        com.jdroidx.jfindme.utils.RegistryManager.setSirenDndBypassEnabled(context, true)
+        com.jdroidx.jfindme.utils.RegistryManager.setSosConfirmationRequired(context, true)
+        com.jdroidx.jfindme.utils.RegistryManager.setSosCountdownSec(context, 5)
+        com.jdroidx.jfindme.utils.RegistryManager.setSosCooldownSec(context, 60)
+        com.jdroidx.jfindme.utils.RegistryManager.setSosAckTimeoutSec(context, 1800)
+        com.jdroidx.jfindme.utils.RegistryManager.setSosFanoutScope(context, "all_contacts")
+        com.jdroidx.jfindme.utils.RegistryManager.setSosCancelRequiresPin(context, false)
+
+        // Offline Vault, Storage, Spark & Failover
+        com.jdroidx.jfindme.utils.RegistryManager.setOfflineQueueMaxPoints(context, 500)
+        com.jdroidx.jfindme.utils.RegistryManager.setSyncWifiOnly(context, false)
+        com.jdroidx.jfindme.utils.RegistryManager.setStorageRetentionDays(context, 3)
+        com.jdroidx.jfindme.utils.RegistryManager.setMaxGeocodeCacheSize(context, 5000)
+        com.jdroidx.jfindme.utils.RegistryManager.setSparkBandwidthSaverEnabled(context, true)
+        com.jdroidx.jfindme.utils.RegistryManager.setDeadReckoningRadiusMeters(context, 15.0f)
+        com.jdroidx.jfindme.utils.RegistryManager.setPresencePulseIntervalMs(context, 180_000L)
+        com.jdroidx.jfindme.utils.RegistryManager.setClosedLoopAckTimeoutMs(context, 5000L)
+        com.jdroidx.jfindme.utils.RegistryManager.setMaxAckFailures(context, 2)
+        com.jdroidx.jfindme.utils.RegistryManager.setUnitMetric(context, true)
+        com.jdroidx.jfindme.utils.RegistryManager.setSmartAvatarClusteringEnabled(context, true)
+        com.jdroidx.jfindme.utils.RegistryManager.setLocationPauseDurationMin(context, 30)
+        prefs.edit().putInt("pairing_pin_ttl_minutes", 5).apply()
+
+        // Butterfly Point Rendezvous Hub (All 11 Defaults)
+        com.jdroidx.jfindme.utils.RegistryManager.setButterflyArrivalRadius(context, 50.0f)
+        com.jdroidx.jfindme.utils.RegistryManager.setButterflyExpiryHours(context, 4)
+        com.jdroidx.jfindme.utils.RegistryManager.setButterflyHysteresisMeters(context, 15.0f)
+        com.jdroidx.jfindme.utils.RegistryManager.setButterflyMaxDistanceKm(context, 500.0f)
+        com.jdroidx.jfindme.utils.RegistryManager.setButterflyInvitationTimeoutHours(context, 24)
+        com.jdroidx.jfindme.utils.RegistryManager.setButterflyOverdueGraceMinutes(context, 120)
+        com.jdroidx.jfindme.utils.RegistryManager.setButterflyForegroundSyncIntervalSec(context, 4)
+        com.jdroidx.jfindme.utils.RegistryManager.setButterflyMaxAvailabilityDays(context, 7)
+        com.jdroidx.jfindme.utils.RegistryManager.setButterflyNominalSpeedKmh(context, 25.0f)
+        com.jdroidx.jfindme.utils.RegistryManager.setButterflyApproachWindowMinutes(context, 45)
+        com.jdroidx.jfindme.utils.RegistryManager.setButterflyTacticalRadiusKm(context, 3.0f)
+
+        // [Variables]: None | [Constants]: None | [Dependencies]: NotificationPolicyController | [Integration Points]: SettingsActivity, NotifActivity
+        com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(context).resetToDefaults()
+    }
 }
 
 // 🏛️ Enterprise Coordinate Tree Domain Facades & Sentinel Controllers
@@ -314,6 +424,7 @@ object GeofenceSentinel {
     }
 }
 
+@Deprecated("Legacy shadow helper — delegate directly to RegistryManager SSOT")
 object GeofenceLatchManager {
     fun setAntiDuplicateLatchEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
@@ -321,6 +432,7 @@ object GeofenceLatchManager {
     }
 }
 
+@Deprecated("Legacy shadow helper — delegate directly to RegistryManager SSOT")
 object GeofenceSnapEngine {
     fun setSnapEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
@@ -328,6 +440,7 @@ object GeofenceSnapEngine {
     }
 }
 
+@Deprecated("Legacy shadow helper — delegate directly to RegistryManager SSOT")
 object BatterySentinel {
     fun setLowBatteryThreshold(context: Context, thresholdPct: Float) {
         context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
@@ -335,6 +448,7 @@ object BatterySentinel {
     }
 }
 
+@Deprecated("Legacy shadow helper — delegate directly to RegistryManager SSOT")
 object RAGTelemetryEngine {
     fun setStaleThresholdMinutes(context: Context, minutes: Int) {
         context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
@@ -342,6 +456,7 @@ object RAGTelemetryEngine {
     }
 }
 
+@Deprecated("Legacy shadow helper — delegate directly to RegistryManager SSOT")
 object AcousticSirenSentinel {
     fun setTriggerMode(context: Context, mode: String) {
         context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
@@ -349,6 +464,7 @@ object AcousticSirenSentinel {
     }
 }
 
+@Deprecated("Legacy shadow helper — delegate directly to RegistryManager SSOT")
 object DatabaseMaintenanceWorker {
     fun pruneHistoricalRecords(days: Int) {}
     fun setRetentionDays(context: Context, days: Int) {
@@ -357,6 +473,7 @@ object DatabaseMaintenanceWorker {
     }
 }
 
+@Deprecated("Legacy shadow helper — delegate directly to RegistryManager SSOT")
 object BiometricPromptHelper {
     fun setEnforced(context: Context, enforced: Boolean) {
         context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
@@ -365,6 +482,7 @@ object BiometricPromptHelper {
 }
 
 // Additional Domain Sentinels for Screen 27 Coordinate Tree Parity
+@Deprecated("Legacy shadow helper — delegate directly to RegistryManager SSOT")
 object SignificantMotionTriggerSensorListener {
     fun register(context: Context) {
         context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
@@ -372,6 +490,7 @@ object SignificantMotionTriggerSensorListener {
     }
 }
 
+@Deprecated("Legacy shadow helper — delegate directly to RegistryManager SSOT")
 object NotificationHelper {
     fun setGeofenceNotificationEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
@@ -379,6 +498,7 @@ object NotificationHelper {
     }
 }
 
+@Deprecated("Legacy shadow helper — delegate directly to RegistryManager SSOT")
 object FcmDispatcher {
     fun setGeofenceBroadcastEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
@@ -386,6 +506,7 @@ object FcmDispatcher {
     }
 }
 
+@Deprecated("Legacy shadow helper — delegate directly to RegistryManager SSOT")
 object GeofenceRepository {
     fun setDefaultRadius(context: Context, radiusMeters: Float) {
         context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
@@ -393,6 +514,7 @@ object GeofenceRepository {
     }
 }
 
+@Deprecated("Legacy shadow helper — delegate directly to RegistryManager SSOT")
 object SecurityManager {
     fun setEncryptionEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)

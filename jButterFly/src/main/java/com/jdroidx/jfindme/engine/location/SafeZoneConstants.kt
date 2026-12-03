@@ -4,6 +4,14 @@ package com.jdroidx.jfindme.engine.location
  * SafeZoneConstants: Single Source of Truth (SSOT) constants for Geofence and SafeZone operations.
  * OOPS / MVVM Architecture Token Module.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "SafeZoneConstants"
+ * [Dependencies]       : Android Core, Kotlin Stdlib
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object SafeZoneConstants {
     // Intent Extras
     const val EXTRA_ESTABLISH_DOMAIN_ADDRESS = "ESTABLISH_DOMAIN_ADDRESS"

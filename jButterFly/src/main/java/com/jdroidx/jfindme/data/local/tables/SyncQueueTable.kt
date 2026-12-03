@@ -8,6 +8,14 @@ import com.jdroidx.jfindme.data.remote.FirebaseComm
  * Tier 5: System Reliability
  * 🔁 sync_queue: Tracking cloud synchronization state
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "SyncQueueTable"
+ * [Dependencies]       : ContentValues, SQLiteDatabase, FirebaseComm
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 object SyncQueueTable {
     const val TABLE_NAME = "sync_queue"
 

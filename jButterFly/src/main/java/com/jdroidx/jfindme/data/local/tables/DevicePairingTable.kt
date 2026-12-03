@@ -40,11 +40,13 @@ object DevicePairingTable {
     """.trimIndent()
 
     // [Variables] now: String, v: ContentValues, id: Long | [Constants] TABLE_NAME, COL_* | [Dependencies] FirebaseComm | [Integration Points] DatabaseHelper, PairingRepository, MapActivity
+    @JvmStatic
     fun logPairing(db: SQLiteDatabase, pairId: String, devA: String, devB: String, status: String) {
         logPairingWithRoles(db, pairId, devA, devB, "MEMBER", "MEMBER", null, status)
     }
 
     // [Variables] now: String, v: ContentValues, id: Long | [Constants] TABLE_NAME, COL_* | [Dependencies] FirebaseComm | [Integration Points] DatabaseHelper, PairingRepository, MapActivity
+    @JvmStatic
     fun logPairingWithRoles(
         db: SQLiteDatabase,
         pairId: String,

@@ -32,14 +32,16 @@ public class UiArchitect {
     // ============================================================================================
 
     public static DesignStage getStage(Context context) {
-        // --- ARCHITECTURAL INTERCEPTOR: MANUAL OVERRIDE ---
+        if (context == null) {
+            return DesignStage.COMPACT;
+        }
         int override = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE).getInt("stage_override", -1);
-        if (override != -1 && override < STAGES.length) {
+        if (override >= 0 && override < STAGES.length) {
             return STAGES[override];
         }
-
-        // 🚀 L7 Global Default Hub: Hard-Syncing to COMPACT stage as per user requirement!
-        return DesignStage.COMPACT;
+        android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
+        float widthDp = dm.widthPixels / Math.max(dm.density, 1.0f);
+        return MobileSizeMatrixTable.reconcileStage(widthDp).stage;
     }
 
     // ============================================================================================
@@ -53,9 +55,9 @@ public class UiArchitect {
         switch (tier) {
             case "TEXT_HEADER": base = 17.5f; isHeader = true; break; // Modern sleek header
             case "TEXT_TITLE":  base = 15.0f; isHeader = true; break; // Section/Card title
-            case "TEXT_SUB":    base = 12.0f; break; // Subtitles / Meta text (+10%)
+            case "TEXT_SUB":    base = 11.5f; break; // Subtitles / Meta text (SSOT aligned with applyText)
             case "TEXT_BODY":   base = 13.5f; break; // Standard body
-            case "TEXT_MINI":   base = 11.0f; break; // Status badge & Icon text (+10%)
+            case "TEXT_MINI":   base = 10.0f; break; // Status badge & Icon text (SSOT aligned with applyText)
             case "TEXT_LABEL":  base = 12.0f; isHeader = true; break; // Form labels
             case "BUTTON_TEXT": base = 13.0f; isHeader = true; break; // Action buttons
         }
@@ -73,7 +75,7 @@ public class UiArchitect {
             case "ICON_TINY":     base = 80;  break;
             case "ICON_SMALL":    base = 100; break;
             case "ICON_STANDARD": base = 120; break;
-            case "AVATAR_STANDARD": base = 120; break; // 🚀 Unified Brand Standard Avatar Dimension
+            case "AVATAR_STANDARD": return getUniversalAvatarSize(context);
             case "ICON_LARGE":    base = 140; break;
             case "ICON_HERO":     base = 400; break;
         }
@@ -81,10 +83,12 @@ public class UiArchitect {
     }
 
     /**
-     * 👑 Universal Brand Avatar Sizing (Single Source of Truth across all screens)
+     * Universal Brand Avatar Sizing — stage-invariant (44dp density-normalized) across LIBERAL <-> ULTRA_SLIM.
      */
     public static int getUniversalAvatarSize(Context context) {
-        return getResponsiveIconSize(context, "AVATAR_STANDARD");
+        if (context == null) return 120;
+        float density = Math.max(context.getResources().getDisplayMetrics().density, 1.0f);
+        return Math.round(44f * density);
     }
 
     // ============================================================================================
@@ -136,6 +140,9 @@ public class UiArchitect {
             if (radiusMode == 0) baseRadius = 10f; // SHARP
             else if (radiusMode == 1) baseRadius = 30f; // MODERN
             else if (radiusMode == 2) baseRadius = 60f; // MAXIMUM
+        } else if (prefs.contains("custom_geometry_radius")) {
+            float sliderRadius = prefs.getFloat("custom_geometry_radius", defaultRadius);
+            baseRadius = Math.max(4f, Math.min(80f, sliderRadius));
         }
         return UiScalingMatrixTable.scaleRadius(getStage(activity), baseRadius);
     }
@@ -302,12 +309,9 @@ public class UiArchitect {
     public static void applyMapStyle(Context context, com.google.android.gms.maps.GoogleMap map) {
         if (map == null || context == null) return;
         try {
-            int themeId = 0;
-            if (context instanceof BaseActivityJava) {
-                themeId = ((BaseActivityJava) context).getResolvedThemeId();
-            } else {
-                themeId = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE).getInt("theme_id", 0);
-            }
+            int themeId = (context instanceof BaseActivityJava)
+                    ? ((BaseActivityJava) context).getResolvedThemeId()
+                    : ThemeManager.resolveThemeId(context);
             
             if (ThemeManager.isDarkTheme(themeId)) {
                 int styleRes = context.getResources().getIdentifier("map_style_night", "raw", context.getPackageName());
@@ -351,6 +355,26 @@ public class UiArchitect {
         }
     }
 
+    /**
+     * 🏷️ OptionGroup: Grouped context container for categorized dialog options (OOPS MVC Subsystem).
+     * [Variables] header, items, headerColor | [Constants] None | [Dependencies] OptionItem | [Integration Points] UiArchitect, TacticalActionDispatcher
+     */
+    public static class OptionGroup {
+        public final String header;
+        public final OptionItem[] items;
+        public final int headerColor;
+
+        public OptionGroup(String header, OptionItem[] items) {
+            this(header, items, 0);
+        }
+
+        public OptionGroup(String header, OptionItem[] items, int headerColor) {
+            this.header = header;
+            this.items = items;
+            this.headerColor = headerColor;
+        }
+    }
+
     public static void showConfirmationDialog(BaseActivityJava activity, String title, String message, 
                                             String posBtn, String negBtn, 
                                             Runnable onConfirm, Runnable onCancel) {
@@ -365,9 +389,7 @@ public class UiArchitect {
         builder.setNegativeButton(negBtn != null ? negBtn : "CANCEL", (dialog, which) -> {
             if (onCancel != null) onCancel.run();
         });
-        android.app.AlertDialog dialog = builder.create();
-        dialog.show();
-        activity.applyDialogTheme(dialog);
+        activity.showSafeDialog(builder);
     }
 
     public static void showConditionActionDialog(BaseActivityJava activity, String title, String message, 
@@ -429,7 +451,7 @@ public class UiArchitect {
             TextView tvTitle = new TextView(activity);
             tvTitle.setText(item.title);
             tvTitle.setTextColor(textColor);
-            tvTitle.setTextSize(14.5f);
+            tvTitle.setTextSize(getResponsiveTextSize(activity, "TEXT_TITLE"));
             tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
             textCol.addView(tvTitle);
 
@@ -437,7 +459,7 @@ public class UiArchitect {
                 TextView tvDesc = new TextView(activity);
                 tvDesc.setText(item.description);
                 tvDesc.setTextColor(subTextColor);
-                tvDesc.setTextSize(12f);
+                tvDesc.setTextSize(getResponsiveTextSize(activity, "TEXT_SUB"));
                 textCol.addView(tvDesc);
             }
 
@@ -457,8 +479,151 @@ public class UiArchitect {
             listContainer.addView(card);
         }
 
-        dialog.show();
-        activity.applyDialogTheme(dialog);
+        activity.showSafeDialog(dialog);
+    }
+
+    /**
+     * 👑 Universal Grouped Options Dialog (Categorized Context Sections)
+     * Groups multiple related actions under crisp 1-word or 1-2 word category headers.
+     * [Variables] activity, title, groups, callback, dialog, scrollView, listContainer, globalIndex, group, item, card, headerRow, tvHeader, divider, icon, textCol, tvTitle, tvDesc
+     * [Constants] Corner radius 18f, header text size 11.5f, item text size 14f
+     * [Dependencies] BaseActivityJava, OptionGroup, OptionItem, OptionSelectedCallback
+     * [Integration Points] TacticalActionDispatcher, MapActivity, BaseActivityJava
+     */
+    public static void showGroupedOptionsDialog(BaseActivityJava activity, String title, OptionGroup[] groups, OptionSelectedCallback callback) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || groups == null) return;
+
+        android.widget.ScrollView scrollView = new android.widget.ScrollView(activity);
+        scrollView.setFillViewport(true);
+        LinearLayout listContainer = new LinearLayout(activity);
+        listContainer.setOrientation(LinearLayout.VERTICAL);
+        int pad = activity.getResponsivePaddingQuota();
+        listContainer.setPadding(pad, pad / 2, pad, pad);
+        scrollView.addView(listContainer);
+
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(activity)
+            .setTitle(title != null ? title : "Select Action")
+            .setView(scrollView)
+            .setNegativeButton("CANCEL", null)
+            .create();
+
+        int textColor = activity.getTextColor();
+        int subTextColor = activity.getSecondaryTextColor();
+        int cardColor = activity.getCardColor();
+        int primaryAccent = activity.getGradientStart();
+
+        int globalIndex = 0;
+        for (int g = 0; g < groups.length; g++) {
+            OptionGroup group = groups[g];
+            if (group == null || group.items == null || group.items.length == 0) continue;
+
+            // Section Category Header
+            if (group.header != null && !group.header.trim().isEmpty()) {
+                LinearLayout headerRow = new LinearLayout(activity);
+                headerRow.setOrientation(LinearLayout.HORIZONTAL);
+                headerRow.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout.LayoutParams headerParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                headerParams.topMargin = g == 0 ? activity.scale(4) : activity.scale(12);
+                headerParams.bottomMargin = activity.scale(6);
+                headerRow.setLayoutParams(headerParams);
+
+                TextView tvHeader = new TextView(activity);
+                tvHeader.setText(group.header.toUpperCase(java.util.Locale.ROOT));
+                tvHeader.setTextSize(getResponsiveTextSize(activity, "TEXT_SUB"));
+                tvHeader.setTypeface(Typeface.DEFAULT_BOLD);
+                int hColor = group.headerColor != 0 ? group.headerColor : primaryAccent;
+                tvHeader.setTextColor(hColor);
+                tvHeader.setLetterSpacing(0.08f);
+                headerRow.addView(tvHeader);
+
+                View divider = new View(activity);
+                GradientDrawable divBg = new GradientDrawable();
+                divBg.setColor((hColor & 0x00FFFFFF) | 0x33000000); // 20% alpha
+                divBg.setCornerRadius(2f);
+                divider.setBackground(divBg);
+                LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, activity.scale(1));
+                divParams.leftMargin = activity.scale(10);
+                divider.setLayoutParams(divParams);
+                headerRow.addView(divider);
+
+                listContainer.addView(headerRow);
+            }
+
+            for (int i = 0; i < group.items.length; i++) {
+                final int currentGlobalIdx = globalIndex++;
+                OptionItem item = group.items[i];
+                if (item == null) continue;
+
+                LinearLayout card = new LinearLayout(activity);
+                card.setOrientation(LinearLayout.HORIZONTAL);
+                card.setGravity(Gravity.CENTER_VERTICAL);
+                card.setPadding(activity.scale(14), activity.scale(10), activity.scale(14), activity.scale(10));
+                card.setClickable(true);
+                card.setFocusable(true);
+
+                boolean isDestructive = item.title != null && (item.title.contains("Unlink") || item.title.contains("Remove"));
+
+                GradientDrawable cardBg = new GradientDrawable();
+                cardBg.setColor(cardColor);
+                cardBg.setCornerRadius(18f);
+                if (isDestructive) {
+                    cardBg.setStroke(activity.scale(1), 0x44EF4444);
+                }
+                card.setBackground(cardBg);
+
+                if (item.iconRes != 0) {
+                    ImageView icon = new ImageView(activity);
+                    icon.setImageResource(item.iconRes);
+                    if (isDestructive) {
+                        icon.setColorFilter(0xFFEF4444);
+                    } else {
+                        icon.setColorFilter(primaryAccent);
+                    }
+                    LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(activity.scale(22), activity.scale(22));
+                    iconParams.rightMargin = activity.scale(12);
+                    card.addView(icon, iconParams);
+                }
+
+                LinearLayout textCol = new LinearLayout(activity);
+                textCol.setOrientation(LinearLayout.VERTICAL);
+                textCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+
+                TextView tvTitle = new TextView(activity);
+                tvTitle.setText(item.title);
+                tvTitle.setTextColor(isDestructive ? 0xFFEF4444 : textColor);
+                tvTitle.setTextSize(getResponsiveTextSize(activity, "TEXT_BODY"));
+                tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+                textCol.addView(tvTitle);
+
+                if (item.description != null && !item.description.isEmpty()) {
+                    TextView tvDesc = new TextView(activity);
+                    tvDesc.setText(item.description);
+                    tvDesc.setTextColor(subTextColor);
+                    tvDesc.setTextSize(getResponsiveTextSize(activity, "TEXT_SUB"));
+                    textCol.addView(tvDesc);
+                }
+
+                card.addView(textCol);
+
+                LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                cardParams.bottomMargin = activity.scale(6);
+                card.setLayoutParams(cardParams);
+
+                card.setOnClickListener(v -> {
+                    dialog.dismiss();
+                    if (callback != null) {
+                        callback.onOptionSelected(currentGlobalIdx, item.title);
+                    }
+                });
+
+                listContainer.addView(card);
+            }
+        }
+
+        activity.showSafeDialog(dialog);
     }
 
     public static void showValidationDialog(BaseActivityJava activity, String title, String message) {
@@ -474,9 +639,7 @@ public class UiArchitect {
         builder.setPositiveButton("OK", (dialog, which) -> {
             if (onDismiss != null) onDismiss.run();
         });
-        android.app.AlertDialog dialog = builder.create();
-        dialog.show();
-        activity.applyDialogTheme(dialog);
+        activity.showSafeDialog(builder);
     }
 
     public static void showOptionsDialog(BaseActivityJava activity, String title, String[] options, 
@@ -499,7 +662,7 @@ public class UiArchitect {
                 if (view instanceof TextView) {
                     TextView tv = (TextView) view;
                     tv.setTextColor(textColor);
-                    tv.setTextSize(14.5f);
+                    tv.setTextSize(getResponsiveTextSize(activity, "TEXT_BODY"));
                     tv.setPadding(itemPadHorizontal, itemPadVertical, itemPadHorizontal, itemPadVertical);
                 }
                 return view;
@@ -514,9 +677,7 @@ public class UiArchitect {
             }
         });
         builder.setNegativeButton("CANCEL", null);
-        android.app.AlertDialog dialog = builder.create();
-        dialog.show();
-        activity.applyDialogTheme(dialog);
+        activity.showSafeDialog(builder);
     }
 
     public static void showInputPromptDialog(BaseActivityJava activity, String title, String hint, 
@@ -551,9 +712,44 @@ public class UiArchitect {
             if (callback != null) callback.onInputConfirmed(val);
         });
         builder.setNegativeButton("CANCEL", null);
-        android.app.AlertDialog dialog = builder.create();
-        dialog.show();
-        activity.applyDialogTheme(dialog);
+        activity.showSafeDialog(builder);
+    }
+
+    // [Variables] container, pad, overlayColor, et, bg, builder, dialog | [Constants] None | [Dependencies] BaseActivityJava, AlertDialog, EditText, GradientDrawable | [Integration Points] SecurityDialogManager, SettingsActivity
+    public static void showSecurePinPromptDialog(BaseActivityJava activity, String title, String hint, 
+                                                 InputPromptCallback callback) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+
+        LinearLayout container = new LinearLayout(activity);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int pad = activity.getResponsivePaddingQuota();
+        container.setPadding(pad, pad / 2, pad, pad / 2);
+
+        int overlayColor = activity.getGradientOverlayText();
+        EditText et = new EditText(activity);
+        et.setHint(hint != null ? hint : "Enter 4-6 digit Master PIN...");
+        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        et.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+        et.setTextColor(overlayColor);
+        et.setHintTextColor(overlayColor == Color.WHITE ? Color.parseColor("#99FFFFFF") : Color.GRAY);
+        et.setPadding(30, 25, 30, 25);
+        
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(overlayColor == Color.WHITE ? Color.parseColor("#26FFFFFF") : Color.parseColor("#26000000"));
+        bg.setCornerRadius(20f);
+        bg.setStroke(2, overlayColor == Color.WHITE ? Color.parseColor("#4DFFFFFF") : Color.parseColor("#4D000000"));
+        et.setBackground(bg);
+        container.addView(et);
+
+        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(activity);
+        builder.setTitle(title != null ? title : "Master PIN Required");
+        builder.setView(container);
+        builder.setPositiveButton("VERIFY & PROCEED", (dialog, which) -> {
+            String val = et.getText().toString().trim();
+            if (callback != null) callback.onInputConfirmed(val);
+        });
+        builder.setNegativeButton("CANCEL", null);
+        activity.showSafeDialog(builder);
     }
 
     /**
@@ -714,22 +910,25 @@ public class UiArchitect {
             }
         });
 
-        dialogRef.show();
-        activity.applyDialogTheme(dialogRef);
+        activity.showSafeDialog(dialogRef);
     }
 
     public static View createValidationBadge(Context context, String text, boolean isValid) {
+        boolean isDark = ThemeManager.isDarkTheme(ThemeManager.resolveThemeId(context));
+        int validColor = isDark ? Color.parseColor("#00E676") : Color.parseColor("#047857");
+        int errColor = isDark ? Color.parseColor("#FF5252") : Color.parseColor("#B91C1C");
+        int ink = isValid ? validColor : errColor;
         TextView badge = new TextView(context);
         badge.setText((isValid ? "✓ " : "⚠ ") + text);
-        badge.setTextColor(isValid ? Color.parseColor("#00E676") : Color.parseColor("#FF5252"));
-        badge.setTextSize(11f);
+        badge.setTextColor(ink);
+        badge.setTextSize(getResponsiveTextSize(context, "TEXT_MINI"));
         badge.setTypeface(null, Typeface.BOLD);
         badge.setPadding(15, 6, 15, 6);
 
         GradientDrawable gd = new GradientDrawable();
-        gd.setColor(isValid ? Color.parseColor("#1A00E676") : Color.parseColor("#1AFF5252"));
+        gd.setColor(Color.argb(26, Color.red(ink), Color.green(ink), Color.blue(ink)));
         gd.setCornerRadius(30f);
-        gd.setStroke(1, isValid ? Color.parseColor("#00E676") : Color.parseColor("#FF5252"));
+        gd.setStroke(1, ink);
         badge.setBackground(gd);
         return badge;
     }
@@ -834,7 +1033,7 @@ public class UiArchitect {
         TextView tvLabel = new TextView(activity);
         tvLabel.setText(label);
         tvLabel.setTextColor(activity.getTextColor());
-        tvLabel.setTextSize(14f);
+        tvLabel.setTextSize(getResponsiveTextSize(activity, "TEXT_BODY"));
         tvLabel.setTypeface(Typeface.DEFAULT_BOLD);
         textCol.addView(tvLabel);
 
@@ -842,7 +1041,7 @@ public class UiArchitect {
             TextView tvSub = new TextView(activity);
             tvSub.setText(sublabel);
             tvSub.setTextColor(activity.getSecondaryTextColor());
-            tvSub.setTextSize(11.5f);
+            tvSub.setTextSize(getResponsiveTextSize(activity, "TEXT_SUB"));
             textCol.addView(tvSub);
         }
         row.addView(textCol);
@@ -880,176 +1079,54 @@ public class UiArchitect {
     }
 
     /**
-     * 🔔 SLIDE-IN NOTIFICATION POPUP (Bottom-Right / Floating Docked Banner)
+     * 🔔 SLIDE-IN NOTIFICATION POPUP (Call-by-Reference adapter to theme-aware showSlideNotification)
      */
+    @Deprecated
     public static void showSlideNotification(BaseActivityJava activity, String title, String message, 
                                              int statusType, Runnable onAction) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-
-        ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
-        
-        LinearLayout banner = new LinearLayout(activity);
-        banner.setOrientation(LinearLayout.HORIZONTAL);
-        banner.setGravity(Gravity.CENTER_VERTICAL);
-        int pad = activity.scale(14);
-        banner.setPadding(pad, pad, pad, pad);
-
-        int accentColor = (statusType == 1) ? Color.parseColor("#22C55E") : (statusType == 2 ? Color.parseColor("#F59E0B") : Color.parseColor("#EF4444"));
-
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(245, 15, 23, 42));
-        bg.setCornerRadius(activity.scale(16));
-        bg.setStroke(activity.scale(2), accentColor);
-        banner.setBackground(bg);
-        banner.setElevation(activity.scale(12));
-
-        TextView tvIcon = new TextView(activity);
-        tvIcon.setText(statusType == 1 ? "🟢" : (statusType == 2 ? "🟡" : "🔴"));
-        tvIcon.setTextSize(16f);
-        tvIcon.setPadding(0, 0, activity.scale(10), 0);
-        banner.addView(tvIcon);
-
-        LinearLayout textCol = new LinearLayout(activity);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-        textCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-
-        TextView tvTitle = new TextView(activity);
-        tvTitle.setText(title);
-        tvTitle.setTextColor(Color.WHITE);
-        tvTitle.setTextSize(13.5f);
-        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        textCol.addView(tvTitle);
-
-        TextView tvMsg = new TextView(activity);
-        tvMsg.setText(message);
-        tvMsg.setTextColor(Color.parseColor("#94A3B8"));
-        tvMsg.setTextSize(11.5f);
-        textCol.addView(tvMsg);
-        banner.addView(textCol);
-
-        if (onAction != null) {
-            TextView btn = new TextView(activity);
-            btn.setText("VIEW");
-            btn.setTextColor(accentColor);
-            btn.setTypeface(Typeface.DEFAULT_BOLD);
-            btn.setTextSize(12f);
-            btn.setPadding(activity.scale(12), activity.scale(6), activity.scale(12), activity.scale(6));
-            btn.setOnClickListener(v -> {
-                decor.removeView(banner);
-                onAction.run();
-            });
-            banner.addView(btn);
-        }
-
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        lp.gravity = Gravity.BOTTOM | Gravity.END;
-        int m = activity.scale(16);
-        lp.setMargins(m, 0, m, activity.scale(32));
-        banner.setLayoutParams(lp);
-
-        // Slide In Animation from Bottom-Right
-        banner.setTranslationY(activity.scale(100));
-        banner.setAlpha(0f);
-        decor.addView(banner);
-
-        banner.animate()
-            .translationY(0f)
-            .alpha(1f)
-            .setDuration(300)
-            .setInterpolator(new android.view.animation.DecelerateInterpolator())
-            .start();
-
-        // Auto dismiss after 4 seconds
-        banner.postDelayed(() -> {
-            if (banner.getParent() != null) {
-                banner.animate()
-                    .translationY(activity.scale(100))
-                    .alpha(0f)
-                    .setDuration(250)
-                    .withEndAction(() -> decor.removeView(banner))
-                    .start();
-            }
-        }, 4000);
+        int iconRes = (statusType == 1) ? android.R.drawable.presence_online
+                : (statusType == 2 ? android.R.drawable.stat_sys_warning : android.R.drawable.ic_dialog_alert);
+        int accentColor = (statusType == 1) ? Color.parseColor("#22C55E")
+                : (statusType == 2 ? Color.parseColor("#F59E0B") : Color.parseColor("#EF4444"));
+        String actionLabel = (onAction != null) ? "VIEW" : null;
+        showSlideNotification(activity, title, message, iconRes, accentColor, actionLabel, onAction, 4000L);
     }
 
     /**
-     * 📋 INTERACTIVE DROPDOWN LIST BOX (With Dynamic Item Selection)
+     * 📋 INTERACTIVE DROPDOWN LIST BOX (Call-by-Reference adapter forwarding to String[] builder)
      */
+    @Deprecated
     public static View createDropdownListBox(BaseActivityJava activity, String hint, java.util.List<String> items, 
                                              DropdownCallback callback) {
-        LinearLayout box = new LinearLayout(activity);
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        box.setGravity(Gravity.CENTER_VERTICAL);
-        int padH = activity.scale(14);
-        int padV = activity.scale(10);
-        box.setPadding(padH, padV, padH, padV);
-        applyCard(activity, box, "CARD_STANDARD");
-
-        TextView tvSelected = new TextView(activity);
-        tvSelected.setText(hint != null ? hint : "Select from list...");
-        tvSelected.setTextColor(activity.getTextColor());
-        tvSelected.setTextSize(13.5f);
-        tvSelected.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        box.addView(tvSelected);
-
-        TextView tvArrow = new TextView(activity);
-        tvArrow.setText("▾");
-        tvArrow.setTextColor(activity.getGradientStart());
-        tvArrow.setTextSize(16f);
-        tvArrow.setTypeface(Typeface.DEFAULT_BOLD);
-        box.addView(tvArrow);
-
-        box.setClickable(true);
-        box.setFocusable(true);
-        box.setOnClickListener(v -> {
-            if (items == null || items.isEmpty()) {
+        if (items == null || items.isEmpty()) {
+            return createDropdownListBox(activity, null, new String[0], -1, (index, label) -> {
                 android.widget.Toast.makeText(activity, activity.getString(com.jdroidx.jfindme.R.string.notif_uiarchitect_no_items_available_in_list), android.widget.Toast.LENGTH_SHORT).show();
-                return;
-            }
-            String[] arr = items.toArray(new String[0]);
-            showOptionsDialog(activity, hint != null ? hint : "Select Option", arr, -1, (index, label) -> {
-                tvSelected.setText(label);
-                if (callback != null) callback.onItemSelected(index, label);
             });
+        }
+        String[] arr = items.toArray(new String[0]);
+        return createDropdownListBox(activity, hint, arr, -1, (index, label) -> {
+            if (callback != null) callback.onItemSelected(index, label);
         });
-
-        return box;
     }
 
     /**
-     * ☑️ MULTI-CHOICE CONDITION DIALOG WITH POPUP OPTIONS
+     * ☑️ MULTI-CHOICE CONDITION DIALOG (Call-by-Reference adapter forwarding to showMultiChoiceDialog)
      */
+    @Deprecated
     public static void showMultiConditionDialog(BaseActivityJava activity, String title, String[] choices, 
                                                  boolean[] initialChecked, MultiConditionCallback callback) {
-        if (activity == null || activity.isFinishing() || activity.isDestroyed() || choices == null) return;
-
-        boolean[] checkedItems = initialChecked != null ? initialChecked.clone() : new boolean[choices.length];
-
-        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(activity);
-        builder.setTitle(title != null ? title : "Select Conditions");
-        builder.setMultiChoiceItems(choices, checkedItems, (dialog, which, isChecked) -> {
-            checkedItems[which] = isChecked;
-        });
-        builder.setPositiveButton("CONFIRM", (dialog, which) -> {
+        if (choices == null) return;
+        showMultiChoiceDialog(activity, title != null ? title : "Select Conditions", choices, initialChecked, (states, selected) -> {
+            if (callback == null) return;
             java.util.List<Integer> selIdx = new java.util.ArrayList<>();
-            java.util.List<String> selLbl = new java.util.ArrayList<>();
-            for (int i = 0; i < checkedItems.length; i++) {
-                if (checkedItems[i]) {
-                    selIdx.add(i);
-                    selLbl.add(choices[i]);
-                }
+            for (int i = 0; i < states.length; i++) {
+                if (states[i]) selIdx.add(i);
             }
             int[] outIndices = new int[selIdx.size()];
             for (int i = 0; i < selIdx.size(); i++) outIndices[i] = selIdx.get(i);
-            if (callback != null) callback.onChoicesSelected(outIndices, selLbl.toArray(new String[0]));
+            callback.onChoicesSelected(outIndices, selected);
         });
-        builder.setNegativeButton("CANCEL", null);
-
-        android.app.AlertDialog dialog = builder.create();
-        dialog.show();
-        activity.applyDialogTheme(dialog);
     }
 
     /**
@@ -1116,8 +1193,9 @@ public class UiArchitect {
                 btn.setElevation(activity.scale(4));
                 break;
             case SECONDARY:
-                bg.setColor(Color.parseColor("#37474F"));
-                btn.setTextColor(Color.WHITE);
+                bg.setColor(activity.getCardColor());
+                bg.setStroke(activity.scale(1), activity.getSecondaryTextColor());
+                btn.setTextColor(ThemeManager.getContrastTextColor(activity.getCardColor()));
                 btn.setElevation(activity.scale(2));
                 break;
             case ACCENT:
@@ -1145,7 +1223,7 @@ public class UiArchitect {
     public static View createCapsuleChipButton(BaseActivityJava activity, String text, int color, View.OnClickListener listener) {
         TextView chip = new TextView(activity);
         chip.setText(text);
-        chip.setTextColor(Color.WHITE);
+        chip.setTextColor(ThemeManager.getContrastTextColor(color));
         chip.setGravity(Gravity.CENTER);
         chip.setTypeface(null, Typeface.BOLD);
         chip.setTextSize(getResponsiveTextSize(activity, "TEXT_MINI"));
@@ -1187,7 +1265,7 @@ public class UiArchitect {
             errorView = new TextView(editText.getContext());
             errorView.setTag("field_error");
             errorView.setTextColor(Color.parseColor("#FF5252"));
-            errorView.setTextSize(11f);
+            errorView.setTextSize(getResponsiveTextSize(editText.getContext(), "TEXT_MINI"));
             errorView.setPadding(4, 4, 0, 0);
             errorView.setVisibility(View.GONE);
             parent.addView(errorView, 1); // Insert after EditText
@@ -1494,8 +1572,7 @@ public class UiArchitect {
         builder.setNegativeButton("DISMISS", null);
         android.app.AlertDialog dialog = builder.create();
         dialogHolder[0] = dialog;
-        dialog.show();
-        activity.applyDialogTheme(dialog);
+        activity.showSafeDialog(dialog);
     }
 
     public static void showActionableValidationDialog(BaseActivityJava activity, String title, String message, 
@@ -1516,9 +1593,7 @@ public class UiArchitect {
             if (onDismiss != null) onDismiss.run();
         });
 
-        android.app.AlertDialog dialog = builder.create();
-        dialog.show();
-        activity.applyDialogTheme(dialog);
+        activity.showSafeDialog(builder);
     }
 
     public interface MultiChoiceCallback {
@@ -1546,9 +1621,7 @@ public class UiArchitect {
         });
         builder.setNegativeButton("CANCEL", null);
 
-        android.app.AlertDialog dialog = builder.create();
-        dialog.show();
-        activity.applyDialogTheme(dialog);
+        activity.showSafeDialog(builder);
     }
 
     // ============================================================================================
@@ -1655,16 +1728,17 @@ public class UiArchitect {
             row.addView(col, colLp);
 
             if (item.statusBadge != null && !item.statusBadge.isEmpty()) {
+                int badgeBgColor = activity.getGradientMid();
                 TextView tvBadge = new TextView(activity);
                 tvBadge.setText(item.statusBadge);
-                tvBadge.setTextColor(Color.WHITE);
+                tvBadge.setTextColor(ThemeManager.getContrastTextColor(badgeBgColor));
                 tvBadge.setTextSize(getResponsiveTextSize(activity, "TEXT_MINI"));
                 tvBadge.setTypeface(null, Typeface.BOLD);
                 tvBadge.setPadding(activity.scale(8), activity.scale(3), activity.scale(8), activity.scale(3));
 
                 android.graphics.drawable.GradientDrawable badgeBg = new android.graphics.drawable.GradientDrawable();
                 badgeBg.setCornerRadius(activity.scale(12));
-                badgeBg.setColor(activity.getGradientMid());
+                badgeBg.setColor(badgeBgColor);
                 tvBadge.setBackground(badgeBg);
                 row.addView(tvBadge);
             }
@@ -1795,9 +1869,7 @@ public class UiArchitect {
             builder.setNeutralButton(neuBtn, (d, w) -> { if (onNeu != null) onNeu.run(); });
         }
 
-        android.app.AlertDialog dialog = builder.create();
-        dialog.show();
-        activity.applyDialogTheme(dialog);
+        activity.showSafeDialog(builder);
     }
 
     // ============================================================================================
@@ -1886,7 +1958,7 @@ public class UiArchitect {
                         tabBg.setColor(activity.getGradientStart());
                         tabBg.setCornerRadius(activity.scale(20));
                         tabViews[j].setBackground(tabBg);
-                        tabViews[j].setTextColor(Color.WHITE);
+                        tabViews[j].setTextColor(ThemeManager.getContrastTextColor(activity.getGradientStart()));
                     } else {
                         tabViews[j].setBackgroundColor(Color.TRANSPARENT);
                         tabViews[j].setTextColor(activity.getSecondaryTextColor());
@@ -1907,7 +1979,7 @@ public class UiArchitect {
                 tabBg.setColor(activity.getGradientStart());
                 tabBg.setCornerRadius(activity.scale(20));
                 tabViews[j].setBackground(tabBg);
-                tabViews[j].setTextColor(Color.WHITE);
+                tabViews[j].setTextColor(ThemeManager.getContrastTextColor(activity.getGradientStart()));
             } else {
                 tabViews[j].setBackgroundColor(Color.TRANSPARENT);
                 tabViews[j].setTextColor(activity.getSecondaryTextColor());
@@ -2092,10 +2164,13 @@ public class UiArchitect {
         btn.setBackground(bg);
         btn.setElevation(activity.scale(8));
 
+        int primaryBgMid = ThemeManager.getGradientMid(activity.getResolvedThemeId());
+        int primaryFgContrast = ThemeManager.getContrastTextColor(primaryBgMid);
+
         if (iconRes != 0) {
             ImageView iv = new ImageView(activity);
             iv.setImageResource(iconRes);
-            iv.setColorFilter(Color.WHITE);
+            iv.setColorFilter(primaryFgContrast);
             int is = activity.scale(18);
             LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(is, is);
             ivLp.setMargins(0, 0, activity.scale(8), 0);
@@ -2104,7 +2179,7 @@ public class UiArchitect {
 
         TextView tv = new TextView(activity);
         tv.setText(text != null ? text.toUpperCase() : "");
-        tv.setTextColor(Color.WHITE);
+        tv.setTextColor(primaryFgContrast);
         tv.setTextSize(getResponsiveTextSize(activity, "BUTTON_TEXT"));
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         btn.addView(tv);
@@ -2167,10 +2242,13 @@ public class UiArchitect {
         btn.setBackground(bg);
         btn.setElevation(activity.scale(6));
 
+        int primaryBgMid = ThemeManager.getGradientMid(activity.getResolvedThemeId());
+        int primaryFgContrast = ThemeManager.getContrastTextColor(primaryBgMid);
+
         if (iconRes != 0) {
             ImageView iv = new ImageView(activity);
             iv.setImageResource(iconRes);
-            iv.setColorFilter(Color.WHITE);
+            iv.setColorFilter(primaryFgContrast);
             int is = activity.scale(18);
             LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(is, is);
             ivLp.setMargins(0, 0, activity.scale(8), 0);
@@ -2179,7 +2257,7 @@ public class UiArchitect {
 
         TextView tv = new TextView(activity);
         tv.setText(text != null ? text.toUpperCase() : "");
-        tv.setTextColor(Color.WHITE);
+        tv.setTextColor(primaryFgContrast);
         tv.setTextSize(getResponsiveTextSize(activity, "BUTTON_TEXT"));
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         btn.addView(tv);
@@ -2511,9 +2589,7 @@ public class UiArchitect {
             showMultiChoiceDialog(activity, title, options, states, callback);
         });
 
-        android.app.AlertDialog dialog = builder.create();
-        dialog.show();
-        activity.applyDialogTheme(dialog);
+        activity.showSafeDialog(builder);
     }
 
     // 8. SLIDE IN/OUT BOTTOM-RIGHT NOTIFICATION BANNER
@@ -2565,24 +2641,29 @@ public class UiArchitect {
     // [Integration Points]: UiGalleryActivity.java, UiArchitect.java
     public static android.view.View createInputCard(android.content.Context context, String title, String hint, String defaultValue) {
         if (context == null) return null;
+        int resolvedTheme = ThemeManager.resolveThemeId(context);
+        int surfaceColor = ThemeManager.getCardBackgroundColor(resolvedTheme);
+        int textColor = ThemeManager.getContrastTextColor(surfaceColor);
+        int hintColor = ThemeManager.getContrastSecondaryColor(surfaceColor);
+
         android.widget.LinearLayout card = new android.widget.LinearLayout(context);
         card.setOrientation(android.widget.LinearLayout.VERTICAL);
         int pad = (int) (16 * context.getResources().getDisplayMetrics().density);
         card.setPadding(pad, pad, pad, pad);
-        card.setBackgroundColor(android.graphics.Color.parseColor("#152238"));
+        card.setBackgroundColor(surfaceColor);
 
         android.widget.TextView tv = new android.widget.TextView(context);
         tv.setText(title);
-        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
-        tv.setTextColor(android.graphics.Color.WHITE);
+        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f);
+        tv.setTextColor(textColor);
         tv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         card.addView(tv);
 
         android.widget.EditText et = new android.widget.EditText(context);
         et.setHint(hint);
         et.setText(defaultValue);
-        et.setTextColor(android.graphics.Color.WHITE);
-        et.setHintTextColor(android.graphics.Color.GRAY);
+        et.setTextColor(textColor);
+        et.setHintTextColor(hintColor);
         card.addView(et);
 
         return card;

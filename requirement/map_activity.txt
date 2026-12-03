@@ -1,4 +1,23 @@
 # Screen Requirement & Bug Fix Log: MapActivity
+> **System Ecosystem:** `jFindMe` / `jButterFly` (`com.jdroidx.jfindme`)  
+> **Codename:** `jDroid-X` | **Lead Operator:** `JEET`  
+> **Master Coordinate Tree Specification:** [APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt](APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt) (`[BR]₁₂: Map Display Aesthetics, Global Themes & 28 Screen Modules Directory`)  
+> **Database Architecture:** Tri-Tier Database Sub-Master Governance (`Master DB [Online/Offline] ⊃ Sub Master/Fact DB ⊃ Transaction DB`)
+
+- Build: 252 (V1.0.28)
+- Tactical Avatar Target Options Grouping & 1-2 Word Streamlining:
+  - Context: On live map, clicking connected peer avatars opened a flat list of 11 options, causing cognitive fatigue and scrolling on compact screens.
+  - Landed Architectural Enhancements:
+    1. Grouped Options Dialog Engine: Added `UiArchitect.OptionGroup` container and `UiArchitect.showGroupedOptionsDialog` / `BaseActivityJava.showGroupedOptionsDialog` supporting categorized context sections with subtle themed section dividers.
+    2. 4 Contextual Clusters: Grouped all target actions into 4 intuitive categories: `Navigation`, `Safety`, `Rendezvous`, and `Manage`.
+    3. Simplified 1-2 Word Action Names:
+       - `Navigation`: `Track Live`, `Navigate`, `History`, `Copy GPS`
+       - `Safety`: `Ring Device`, `Safe Zone`
+       - `Rendezvous`: `Meet Point`, `Share Device`
+       - `Manage`: `Member Details`, `Sync Profile`, `Unlink Device` (with isolated destructive red styling)
+    4. Self Avatar Sheet Modernization: Updated `showSelfActionSheet` to also use `OptionGroup` (`Identity`, `Navigation`, `Safety`) with 1-2 word names (`My Profile`, `Privacy Mode`, `Recenter GPS`, `Copy GPS`, `SOS Alert`).
+  - Verification: `compileDebugJavaWithJavac` and 15-stage invariant contract audit passed with 0 errors.
+
 - Build: 251 (V1.0.27)
 - Tactical Proximity Radar & Device Identification SSOT Unification:
   - Context: Deep dive analysis and comprehensive due diligence across the Tactical Proximity Radar ecosystem (Quick Scanner drawer and Header Flipper scanner) and end-to-end device identification pipeline.
@@ -70,3 +89,70 @@
   1. Injected unified `View.OnClickListener clickHandler` attached to BOTH child `ImageView` and parent `FrameLayout`.
   2. Forwarded long-clicks from child `ImageView` to parent `FrameLayout` via `iv.setOnLongClickListener(v -> frame.performLongClick())`.
   3. Physical Verification: Automated tap suite confirmed all 10 right-side action icons now trigger their respective dialogs, overlays, and actions flawlessly.
+
+
+============================================================
+BUILD 253 CHANGE LOG: NAVIGATION SSOT & LOCATION LOGS RCA / REA
+============================================================
+1. Master Navigation Group SSOT Sync:
+   - Verified 4 contextual tactical groups: Navigation (Track Live, Navigate, History, Copy GPS), Safety (Ring Device, Safe Zone), Rendezvous (Meet Point, Share Device), Manage (Member Details, Sync Profile, Unlink Device).
+   - Cross-screen usage verified across MapActivity, FamilyFriendsActivity, PersonDetailsActivity, NetworkGatewayActivity, GeofenceActivity.
+   - Fixed targetName passing in TacticalActionDispatcher.launchHistory to strip dirty status tags (`[LINKED]`, `(LINKED)`).
+
+2. History Section RCA / REA & Screen Design Parity:
+   - Screen Design Layout: Moved forensic storage cap to bottom maintenance section; Mini Google Map now anchors directly beneath the header matching user device screenshot (`media_1795672143864_2b29bf66.jpg`).
+   - Chronological Sequence Inversion Fix: Waypoints sorted ascending for polyline rendering, distance calculations, landmark markers (Journey Start at index 0, Latest Fix at index size-1), and forward route replay.
+   - Telemetry Sync: Session cards display real battery telemetry with fallback to `DeviceRepository.getLatestBatteryLevel(targetId)`; speed dynamically differentiates between active driving (km/h) and stationary dwells (Resting/Dwell).
+   - Identity Resolution: Sanitized and resolved display names via `DevicePresentationResolver.resolveDisplayName()`.
+   - Verification: All 15-Stage Invariants passed regression-free. Build compilation successful.
+
+============================================================
+BUILD 254 CHANGE LOG: BUTTERFLY SHARING (POSITION 2) & CROSS-SCREEN SYNC
+============================================================
+1. Tactical Group Refactor:
+   - Renamed "Rendezvous" group to "Butterfly Sharing" and moved to Position 2 (after Navigation, before Safety and Manage) in `TacticalActionDispatcher.java`.
+2. Meet Point & Share Device Cross-Screen RCA / REA Fixes:
+   - Added `TacticalActionDispatcher.launchMapPanel(context, panelName, target)` so `Meet Point` and `Share Device` never silently fail when invoked from outside `MapActivity`.
+   - Extracted `MapActivity.handleDeepLinkLaunchPanel(intent, delayMs)` to deduplicate identical `onNewIntent` and `onCreate` deep-link handling, routing `BUTTERFLY_POINT` and `DEVICE_SHARING` with target context.
+   - Wired `Meet Point (Butterfly Sharing)` into `FamilyFriendsActivity.showNodeQuickActionsDialog` and `Butterfly Sharing (Meet Point / Share Device)` into `PersonDetailsActivity`.
+   - Updated `scripts/audit_permissions_and_contracts.py` Invariant 13 to enforce Position-2 `Butterfly Sharing` and cross-screen `launchMapPanel`.
+   - Verified: 19-Stage Invariants PASS & Gradle `compileDebugJavaWithJavac --no-build-cache` BUILD SUCCESSFUL in 13s.
+
+============================================================
+BUILD 255 CHANGE LOG: HOST BUTTERFLY SHARING (POS 2) & BUTTERFLY POINT SCREEN
+============================================================
+1. Host vs Connected Peer Group Reorganization:
+   - Moved "Butterfly Sharing" ("Butterfly Point", "Share Device") to Host Action Sheet (`MapActivity.showSelfActionSheet`) at Position 2 (Identity -> Butterfly Sharing -> Navigation -> Safety).
+   - Removed "Butterfly Sharing" from connected peer popups (`TacticalActionDispatcher.java`, `FamilyFriendsActivity.java`), keeping Navigation -> Safety -> Manage on connected peers.
+2. Butterfly Point Screen Conversion (OOPS MVC):
+   - Created dedicated `ButterflyPointActivity.java` (View) + `ButterflyPointViewModel.kt` (Controller) registered in `AndroidManifest.xml`.
+   - Replaced popup entry points `ButterflyPointDialog.show()` and `showForTarget()` with Intent proxies launching `ButterflyPointActivity` (Chesterton's Fence preserved).
+   - Updated Invariant 13 in `scripts/audit_permissions_and_contracts.py` to lock these contracts.
+
+============================================================
+BUILD 256 CHANGE LOG: HIGH-CONCURRENCY 10+ AVATAR PIPELINE (REA + CLOSED LOOP)
+============================================================
+1. Online REA Benchmark Strategy Adopted (Pokémon GO / Zenly / Google Maps Standard):
+   - Progressive Two-Pass Rendering: Pass 1 renders lightweight role-colored initial markers (<1ms) immediately on cold boot without blocking the UI thread; Pass 2 decodes subsampled photos & renders Canvas callouts across a 3-thread worker pool (`calloutPrewarmExecutor`) and atomically upgrades markers in coalesced UI batches.
+   - Compile-time O(1) Drawable Array (`AvatarLoader.AVATAR_DRAWABLE_RESOURCES`): Eliminated all `getResources().getIdentifier()` reflection lookups (including `"butterfly"`, `"avatar_custom_1"`, and `"avatar_custom_N"` named built-ins).
+   - Bounded Subsampled Decoding + Negative File Cache: Added `inJustDecodeBounds`/`inSampleSize` decoding (`decodeSampledBitmapFromFile`/`Resource`) and `customFilePathCache` in `AvatarLoader.java` to eliminate repeated UI-thread disk `File.exists()` stats and large bitmap allocations.
+2. Deep-Dive Regressions & Feedback Loop Fixes:
+   - Regression Fix (`avatar_custom_N`): Restored `parseAvatarCustomIndex()` in `AvatarLoader.getRemoteAvatarBitmap()` and `bindAvatar()` so named avatars written by `ProfileViewModel`/`AvatarSyncEngine` do not fall back to default butterfly.
+   - Thread-Safe Paint Isolation: Converted shared mutable `Paint` fields in `AvatarCalloutGenerator.kt` to `ThreadLocal<PaintSet>` for zero-allocation parallel Canvas rendering across the 3-thread pool.
+   - Cache Key & Eviction Closed Loop: Added `ragResult.status.name` and `showChevron` to callout cache keys (`AvatarCalloutGenerator.kt` + `MultiMarkerEngine.kt`), wired `AvatarLoader.evictDevice`/`clearCache` -> `AvatarCalloutGenerator` -> `MultiMarkerEngine.invalidateDevice`/`invalidateAllIconsOnly`, and added monotonic `deviceIconEpochs` so stale Pass-2 decodes cannot overwrite newer invalidations.
+   - Eliminated Fleet Cache Wipes & Main-Thread Firebase Base64 Decoding: Offloaded `AvatarSyncEngine.fetchAndCachePeerAvatars` callbacks onto `avatarIoExecutor`, replaced fleet-wide `AvatarLoader.clearCache()` calls in per-peer sync paths (`AvatarSyncEngine`, `LocationRepository`, `MasterDataSyncSentinel`) with targeted `evictDevice()` / `evictSelf()`, batched initial `seedInitialLocationsFromLocalDb()` + `postLocationsCoalesced()` (90ms), fixed role resolution `"Family Member"` overwrite & animator overlap in `MultiMarkerEngine`, and added anti-starvation leading-window throttling in `MapActivity.scheduleThrottledMarkerRender`.
+3. Hardware Logcat Root-Cause Fixes (`2177e4a0` & `6ab190d3`):
+   - Killed `AV_*` <-> `avatar_custom_1` Ping-Pong Loop: Fixed `MapViewModel.updateMyLocation()` overwriting custom `AV_*` tags with `avatar_custom_1` (`safeBaseId % 22`), replaced with canonical `AV_<agentId>_<seq>` / `AvatarLoader.getResolvedAvatarIndex` (1..50); gated `DatabaseHelper.updateUnifiedEntity()` `propagateAvatarUpdate` behind `notifyCloud` + `isSelfTarget` and passed `notifyCloud=false` on inbound peer sync paths (`LocationRepository`, `AvatarSyncEngine`, `MapActivity`).
+   - Eliminated `/profile/avatar_data` RTDB Permission Error & Triple Boot Upload: Added 20s cooldown, `FirebaseComm.isAuthenticated()` check, hash deduplication, and <45KB iterative JPEG clamp in `AvatarSyncEngine.ensureLocalAvatarSynchronized()`.
+   - Eliminated Firebase `EventRaiser$1` & `closedLoopAvatarCallback` UI Stalls: Offloaded `MapViewModel` mesh/filter runs to background coroutines (`Dispatchers.IO`/`Default`) with thread-safe collections, and scoped `MapActivity.closedLoopAvatarCallback` self-eviction strictly to self events.
+   - Eliminated Root `/devices` Permission Denied & Double `onMapReady`: Scoped `FirebaseComm.purgeLegacyAuthUidNodes()` to self UID/agent ID and `GroupViewModel` scans to parallel `.child(linkedId)` queries; reused existing `SupportMapFragment` with `isMapAsyncRequested` guard; clamped `avatar_data` thumbnail <7.5KB (`120x120`) with explicit failure diagnostics and moved `MapViewModel.syncLocalMeshIds()` off UI thread.
+
+
+---
+
+## Global UI Architect, Theme OS Sync, Stage-Invariant Avatar & Safe Dialog Addendum
+> **SSOT Specification:** `requirement/ui_config_architect.txt` (`BR1..BR2`) | **Master Coordinate Plan:** `requirement/APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt` (`[BR]₁₂`)
+
+- **Theme & Map JSON Style Sync (`BR12.1`)**: `UiArchitect.applyMapStyle()` MUST resolve active polarity via `ThemeManager.resolveThemeId(context)` (evaluating `pref_system_default_theme` -> `pref_aesthetic_os_shade_sync` -> `theme_id` + OS `UI_MODE_NIGHT_MASK`) rather than raw `prefs.getInt("theme_id", 0)`. Map Activity reacts live to `onConfigurationChanged(uiMode)`.
+- **Stage-Invariant Map Avatars vs Stage-Scaled HUD Icons (`BR2.1..2.2`)**: Floating device marker avatars and callout avatars rendered by `AvatarLoader` / `AvatarCalloutGenerator` MUST remain fixed at `getUniversalAvatarSize()` (`44dp` `dpToPx`) across all 5 `DesignStage` presets, while top bar / left-rail / radar action icons scale proportionally by stage via `IconTable` / `UiScalingMatrixTable`.
+- **Contrast, Edit Vector & Safe Dialogs (`BR2.3`)**: Action sheets, slide notification banners (`showSlideNotificationBanner`), and modal popups route through `BaseActivityJava.showSafeDialog()` / `applyDialogTheme()` and WCAG contrast rules (`>= 4.5:1`). Quarantined screens (`LiveMapDashboardActivity`, `MapActivity2`) remain un-linked from live launcher flows.

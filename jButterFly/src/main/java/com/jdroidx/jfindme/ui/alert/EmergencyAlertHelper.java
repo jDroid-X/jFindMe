@@ -74,10 +74,18 @@ public class EmergencyAlertHelper {
             }
         }
 
+        int resolvedTheme = ThemeManager.resolveThemeId(activity);
+        int bgColor = ThemeManager.getScreenBackgroundColor(resolvedTheme);
+        int cardColor = ThemeManager.getCardBackgroundColor(resolvedTheme);
+        int textPrimary = ThemeManager.getContrastTextColor(bgColor);
+        int textSecondary = ThemeManager.getContrastSecondaryColor(bgColor);
+        int cardTextPrimary = ThemeManager.getContrastTextColor(cardColor);
+        int accent = ThemeManager.getGradientStart(resolvedTheme);
+
         // Build Dialog View
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#0F172A")); // Deep Slate / Emergency Night
+        root.setBackgroundColor(bgColor);
         int pad = (int) (18 * activity.getResources().getDisplayMetrics().density);
         root.setPadding(pad, pad, pad, pad);
 
@@ -89,14 +97,13 @@ public class EmergencyAlertHelper {
         ImageView alertIcon = new ImageView(activity);
         alertIcon.setImageResource(android.R.drawable.ic_dialog_alert);
         alertIcon.setColorFilter(Color.parseColor("#EF4444")); // Crimson
-        int iconSize = (int) (32 * activity.getResources().getDisplayMetrics().density);
+        int iconSize = com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveIconSize(activity, "ICON_TINY");
         titleRow.addView(alertIcon, new LinearLayout.LayoutParams(iconSize, iconSize));
 
         TextView tvTitle = new TextView(activity);
         tvTitle.setText("🚨 EMERGENCY SOS BROADCAST");
-        // 🔧 THEME FIX: Use theme-aware overlay color instead of hardcoded WHITE
-        tvTitle.setTextColor(ThemeManager.getGradientOverlayColor(0));
-        tvTitle.setTextSize(17f);
+        tvTitle.setTextColor(textPrimary);
+        tvTitle.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(activity, "TEXT_TITLE"));
         tvTitle.setTypeface(null, Typeface.BOLD);
         tvTitle.setPadding((int) (10 * activity.getResources().getDisplayMetrics().density), 0, 0, 0);
         titleRow.addView(tvTitle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -104,16 +111,16 @@ public class EmergencyAlertHelper {
 
         TextView tvSub = new TextView(activity);
         tvSub.setText("Select connected devices to trigger high-priority acoustic siren (30s):");
-        tvSub.setTextColor(Color.parseColor("#94A3B8"));
-        tvSub.setTextSize(12f);
+        tvSub.setTextColor(textSecondary);
+        tvSub.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(activity, "TEXT_SUB"));
         tvSub.setPadding(0, (int) (8 * activity.getResources().getDisplayMetrics().density), 0, (int) (12 * activity.getResources().getDisplayMetrics().density));
         root.addView(tvSub);
 
         // Local Device Ring Checkbox
         CheckBox cbLocalDevice = new CheckBox(activity);
         cbLocalDevice.setText("🔊 Sound Siren on THIS Device Also");
-        cbLocalDevice.setTextColor(Color.parseColor("#FCD34D")); // Amber gold
-        cbLocalDevice.setTextSize(13f);
+        cbLocalDevice.setTextColor(ThemeManager.isDarkTheme(resolvedTheme) ? Color.parseColor("#FCD34D") : Color.parseColor("#B45309"));
+        cbLocalDevice.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(activity, "TEXT_BODY"));
         cbLocalDevice.setTypeface(null, Typeface.BOLD);
         cbLocalDevice.setChecked(true);
         cbLocalDevice.setPadding((int) (8 * activity.getResources().getDisplayMetrics().density), 0, 0, (int) (8 * activity.getResources().getDisplayMetrics().density));
@@ -121,7 +128,8 @@ public class EmergencyAlertHelper {
 
         // Separator
         View divider = new View(activity);
-        divider.setBackgroundColor(Color.parseColor("#334155"));
+        divider.setBackgroundColor(accent);
+        divider.setAlpha(0.25f);
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 2);
         divLp.setMargins(0, 4, 0, 8);
         root.addView(divider, divLp);
@@ -136,11 +144,12 @@ public class EmergencyAlertHelper {
         if (targets.isEmpty()) {
             TextView emptyNotice = new TextView(activity);
             emptyNotice.setText("No external connected family or friend devices discovered.\nYou can still trigger the acoustic siren locally on this hardware.");
-            emptyNotice.setTextColor(Color.parseColor("#CBD5E1"));
-            emptyNotice.setTextSize(12f);
+            emptyNotice.setTextColor(textSecondary);
+            emptyNotice.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(activity, "TEXT_SUB"));
             emptyNotice.setPadding(0, 16, 0, 16);
             deviceList.addView(emptyNotice);
         } else {
+            int aSize = com.jdroidx.jfindme.ui.base.UiArchitect.getUniversalAvatarSize(activity);
             for (ConnectedDeviceTarget target : targets) {
                 LinearLayout row = new LinearLayout(activity);
                 row.setOrientation(LinearLayout.HORIZONTAL);
@@ -148,16 +157,15 @@ public class EmergencyAlertHelper {
                 row.setPadding(0, 10, 0, 10);
 
                 GradientDrawable rowBg = new GradientDrawable();
-                rowBg.setColor(Color.parseColor("#1E293B"));
+                rowBg.setColor(cardColor);
                 rowBg.setCornerRadius(16);
+                rowBg.setStroke(1, Color.argb(60, Color.red(accent), Color.green(accent), Color.blue(accent)));
                 row.setBackground(rowBg);
                 row.setPadding(16, 12, 16, 12);
                 LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 rowLp.setMargins(0, 6, 0, 6);
 
                 ImageView av = new ImageView(activity);
-                int aSize = (int) (36 * activity.getResources().getDisplayMetrics().density);
-                // [Variables] target, av, activity | [Constants] None | [Dependencies] AvatarLoader | [Integration Points] SSOT Emergency Target Avatar
                 AvatarLoader.bindAvatar(activity, av, target.uid, target.avatarId);
                 row.addView(av, new LinearLayout.LayoutParams(aSize, aSize));
 
@@ -167,15 +175,15 @@ public class EmergencyAlertHelper {
 
                 TextView nameTv = new TextView(activity);
                 nameTv.setText(target.name);
-                nameTv.setTextColor(Color.WHITE);
-                nameTv.setTextSize(13f);
+                nameTv.setTextColor(cardTextPrimary);
+                nameTv.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(activity, "TEXT_BODY"));
                 nameTv.setTypeface(null, Typeface.BOLD);
                 meta.addView(nameTv);
 
                 TextView roleTv = new TextView(activity);
                 roleTv.setText(target.role + " • " + target.uid);
-                roleTv.setTextColor(Color.parseColor("#38BDF8")); // Sky Blue
-                roleTv.setTextSize(11f);
+                roleTv.setTextColor(accent);
+                roleTv.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(activity, "TEXT_MINI"));
                 meta.addView(roleTv);
 
                 row.addView(meta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
@@ -237,10 +245,23 @@ public class EmergencyAlertHelper {
 
                 dialog.dismiss();
             });
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Color.parseColor("#94A3B8"));
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(textSecondary);
         });
 
-        dialog.show();
+        if (activity instanceof com.jdroidx.jfindme.ui.base.BaseActivityJava) {
+            ((com.jdroidx.jfindme.ui.base.BaseActivityJava) activity).showSafeDialog((android.app.Dialog) dialog);
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            }
+            if (dialog.getButton(AlertDialog.BUTTON_POSITIVE) != null) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(Color.parseColor("#EF4444"));
+            }
+            if (dialog.getButton(AlertDialog.BUTTON_NEGATIVE) != null) {
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(textSecondary);
+            }
+        } else if (!activity.isFinishing() && !activity.isDestroyed()) {
+            dialog.show();
+        }
     }
 
     private static class ConnectedDeviceTarget {

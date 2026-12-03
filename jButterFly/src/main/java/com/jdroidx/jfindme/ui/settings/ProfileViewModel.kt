@@ -286,9 +286,9 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
                     "updated_at" to FirebaseComm.getForensicTimestamp()
                 ))
 
-                if (aclDossier != null) {
-                    profilePayload.putAll(aclDossier.toPayloadMap())
-                    _aclDossier.postValue(aclDossier)
+                aclDossier?.let { dossier ->
+                    profilePayload.putAll(dossier.toPayloadMap())
+                    _aclDossier.postValue(dossier)
                 }
 
                 // [Variables] | [Constants] | [Dependencies] | [Integration Points]
@@ -446,28 +446,28 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
         val dynIdx = com.jdroidx.jfindme.utils.AvatarLoader.getResolvedAvatarIndex(id)
         val resolvedAvatarId = if (dynIdx == -1) customAvatarTag else "avatar_custom_$dynIdx"
         val updates = mutableMapOf<String, Any>(
-                "equipped_avatar_id" to id,
-                "avatar_id" to resolvedAvatarId,
-                "updated_at" to FirebaseComm.getForensicTimestamp()
-            )
-            if (vrmPath != null) updates["equipped_vrm_string"] = vrmPath
-            
-            FirebaseComm.devicesRef.child(finalId).child("profile").updateChildren(updates)
-            FirebaseComm.devicesRef.child(finalId).child("device").child("live").child("avatar_id").setValue(resolvedAvatarId)
-            
-            try {
-                val db = DeviceRepository.getInstance(getApplication())
-                val nick = prefs.getString("user_nickname", "Active Tracker") ?: "Active Tracker"
-                db.updateDeviceIdentityAndAvatar(finalId, nick, resolvedAvatarId)
-            } catch (e: Exception) {}
+            "equipped_avatar_id" to id,
+            "avatar_id" to resolvedAvatarId,
+            "updated_at" to FirebaseComm.getForensicTimestamp()
+        )
+        if (vrmPath != null) updates["equipped_vrm_string"] = vrmPath
 
-            com.jdroidx.jfindme.utils.AvatarLoader.clearCache()
+        FirebaseComm.devicesRef.child(finalId).child("profile").updateChildren(updates)
+        FirebaseComm.devicesRef.child(finalId).child("device").child("live").child("avatar_id").setValue(resolvedAvatarId)
 
-            com.jdroidx.jfindme.engine.sync.AvatarSyncEngine.propagateAvatarUpdate(
-                finalId, 
-                resolvedAvatarId, 
-                prefs.getString("user_nickname", "Active Tracker") ?: "Active Tracker"
-            )
+        try {
+            val db = DeviceRepository.getInstance(getApplication())
+            val nick = prefs.getString("user_nickname", "Active Tracker") ?: "Active Tracker"
+            db.updateDeviceIdentityAndAvatar(finalId, nick, resolvedAvatarId)
+        } catch (e: Exception) {}
+
+        com.jdroidx.jfindme.utils.AvatarLoader.clearCache()
+
+        com.jdroidx.jfindme.engine.sync.AvatarSyncEngine.propagateAvatarUpdate(
+            finalId,
+            resolvedAvatarId,
+            prefs.getString("user_nickname", "Active Tracker") ?: "Active Tracker"
+        )
             FirebaseComm.logChange(finalId, FirebaseComm.LOG_ITEM_PROFILE, "AVATAR_EQUIP", finalId, updates)
     }
 

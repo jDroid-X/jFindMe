@@ -44,8 +44,9 @@ public class DatabaseManagementActivity extends BaseActivityJava {
         ImageView backBtn = new ImageView(this);
         backBtn.setImageResource(android.R.drawable.ic_menu_revert); 
         backBtn.setColorFilter(getGradientOverlayText());
-        int bSize = scale(120);
-        backBtn.setPadding(scale(20), scale(20), scale(20), scale(20));
+        int bSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int bPad = Math.max(4, bSize / 6);
+        backBtn.setPadding(bPad, bPad, bPad, bPad);
         backBtn.setOnClickListener(v -> finish());
         menuHeader.addView(backBtn, new LinearLayout.LayoutParams(bSize, bSize));
 

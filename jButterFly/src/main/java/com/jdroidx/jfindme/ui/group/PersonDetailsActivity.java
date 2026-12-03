@@ -86,16 +86,14 @@ public class PersonDetailsActivity extends BaseActivityJava {
 
     @Override
     protected View createLayout() {
-        targetUid = getIntent().getStringExtra("TARGET_UID");
-        if (targetUid == null) targetUid = getIntent().getStringExtra("target_uid");
+        targetUid = com.jdroidx.jfindme.ui.navigation.NavigationContracts.extractTargetUid(getIntent());
         if (targetUid == null || targetUid.trim().isEmpty()) {
             targetUid = com.google.firebase.auth.FirebaseAuth.getInstance().getUid();
             if (targetUid == null || targetUid.trim().isEmpty()) {
                 targetUid = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(this);
             }
         }
-        targetRoleTitle = getIntent().getStringExtra("TARGET_ROLE");
-        if (targetRoleTitle == null) targetRoleTitle = getIntent().getStringExtra("target_role");
+        targetRoleTitle = com.jdroidx.jfindme.ui.navigation.NavigationContracts.extractTargetRole(getIntent());
         // [Variables] prefs: SharedPreferences | [Constants] None | [Dependencies] RegistryManager | [Integration Points] Settings & profile reading
         prefs = RegistryManager.get(this);
         
@@ -119,11 +117,29 @@ public class PersonDetailsActivity extends BaseActivityJava {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         applyGlobalHeaderGeometry(header); // 🚀 Native QA Architecture Injection
+
+        // [Variables] topRow, backBtn, title, bPad | [Constants] None | [Dependencies] LinearLayout, ImageView, TextView | [Integration Points] PersonDetails Header Navigation SSOT
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageView backBtn = new ImageView(this);
+        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
+        backBtn.setColorFilter(getGradientOverlayText());
+        int bPad = scale(10);
+        backBtn.setPadding(0, bPad, bPad * 2, bPad);
+        backBtn.setContentDescription("Back");
+        backBtn.setClickable(true);
+        backBtn.setFocusable(true);
+        backBtn.setOnClickListener(v -> finish());
+        topRow.addView(backBtn);
+
         TextView title = new TextView(this);
         title.setText("PROFILE DETAILS");
         title.setTextColor(getGradientOverlayText());
         UiArchitect.applyText(this, title, "TEXT_HEADER");
-        header.addView(title);
+        topRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        header.addView(topRow);
 
         TextView subtitle = new TextView(this);
         subtitle.setText("Target Profile: " + (targetRoleTitle != null ? targetRoleTitle : "UNKNOWN"));
@@ -438,7 +454,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
         } else {
             LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             btnLp.setMargins(0, 0, 0, formPad);
-            View saveDossierBtn = createIconButton("Save Profile", android.R.drawable.ic_menu_edit, true, v -> saveCitizenData());
+            View saveDossierBtn = createIconButton("Save Profile", com.jdroidx.jfindme.R.drawable.ic_edit, true, v -> saveCitizenData());
             formBox.addView(saveDossierBtn, btnLp);
             
             if (targetAgentId != null && !targetAgentId.isEmpty()) {
@@ -557,7 +573,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
             TextView emptyTv = new TextView(this);
             emptyTv.setText("   └── 🔒 No direct isolated device connections configured for this profile.");
             emptyTv.setTextColor(getSecondaryTextColor());
-            emptyTv.setTextSize(13);
+            emptyTv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
             emptyTv.setPadding(30, 10, 10, 15);
             dynamicTaggingContainer.addView(emptyTv);
             return;
@@ -598,17 +614,18 @@ public class PersonDetailsActivity extends BaseActivityJava {
             peerRow.setOrientation(LinearLayout.VERTICAL);
             peerRow.setPadding(20, 8, 20, 8);
 
+            boolean isDarkPd = com.jdroidx.jfindme.ui.base.ThemeManager.isDarkTheme(getResolvedThemeId());
             TextView branchTv = new TextView(this);
             branchTv.setText("   └── 📱 " + peerName + " [" + peerId + "]");
-            branchTv.setTextColor(android.graphics.Color.parseColor("#4CAF50")); // Green locked
-            branchTv.setTextSize(14);
+            branchTv.setTextColor(isDarkPd ? Color.parseColor("#4ADE80") : Color.parseColor("#047857"));
+            branchTv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
             branchTv.setTypeface(null, android.graphics.Typeface.BOLD);
             branchTv.setPadding(40, 4, 10, 2);
 
             TextView roleTv = new TextView(this);
             roleTv.setText("         Role: " + peerRole + "  |  Status: ACTIVE_SCOPED_PAIR");
             roleTv.setTextColor(getTextColor());
-            roleTv.setTextSize(12);
+            roleTv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
             roleTv.setPadding(40, 0, 10, 6);
 
             peerRow.addView(branchTv);
@@ -666,10 +683,11 @@ public class PersonDetailsActivity extends BaseActivityJava {
         // 2. The File Explorer Branches
         for (String nodeUid : assignedNodes.keySet()) {
             String childName = assignedNodes.get(nodeUid);
+            boolean isDarkBranch = com.jdroidx.jfindme.ui.base.ThemeManager.isDarkTheme(getResolvedThemeId());
             TextView branch = new TextView(this);
             branch.setText("   └── 👤 " + childName + " (Tap Edit)");
-            branch.setTextColor(android.graphics.Color.parseColor("#4CAF50")); // Green locked
-            branch.setTextSize(14);
+            branch.setTextColor(isDarkBranch ? Color.parseColor("#4ADE80") : Color.parseColor("#047857"));
+            branch.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
             branch.setTypeface(null, android.graphics.Typeface.BOLD);
             branch.setPadding(90, 5, 0, 15); // Explicit physical tree indent
             
@@ -692,7 +710,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
                     "🚫  Unassign Role"
                 };
                 String[] rolesRaw = {"Father", "Mother", "Guardian", "Spouse", "Child", "Friend", "Unassign Role"};
-                new android.app.AlertDialog.Builder(this)
+                showSafeDialog(new android.app.AlertDialog.Builder(this)
                     .setTitle("🏷️ Reassign: " + childName)
                     .setItems(rolesDisplay, (dialog, which) -> {
                         String selected = rolesRaw[which];
@@ -739,7 +757,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
                         }
 
                         android.widget.Toast.makeText(this, "Network Array Re-Mapped! Role: " + selected, android.widget.Toast.LENGTH_SHORT).show();
-                    }).show();
+                    }));
             });
             categoryGroup.addView(branch);
         }
@@ -831,7 +849,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextColor(getGradientStart());
-        tv.setTextSize(14); // 🚀 QA Architecture Sync: Increased for high-contrast visibility
+        tv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
         tv.setTypeface(null, Typeface.BOLD);
         tv.setPadding(10, getResponsivePaddingQuota(), 0, getResponsivePaddingQuota() / 2);
         return tv;
@@ -846,7 +864,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
         row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         
         android.widget.ImageView editBtn = new android.widget.ImageView(this);
-        editBtn.setImageResource(android.R.drawable.ic_menu_edit);
+        editBtn.setImageResource(com.jdroidx.jfindme.R.drawable.ic_edit);
         editBtn.setColorFilter(getGradientStart()); // Fixed to Gradient Start for section level contrast
         int iSize = getResponsiveIconQuota();
         editBtn.setPadding(10, 10, 10, 10);
@@ -913,7 +931,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
         int verPad = scale(20); 
         et.setPadding(horPad, verPad, horPad, verPad);
         
-        et.setTextSize(16);
+        et.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
         et.setInputType(inputType);
         et.setSingleLine(true);
         
@@ -1120,7 +1138,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
         actv.setHint(android.text.Html.fromHtml(hintHtml));
         actv.setHintTextColor(getSecondaryTextColor());
         actv.setTextColor(getTextColor());
-        actv.setTextSize(16);
+        actv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
         actv.setFocusable(false);
         actv.setClickable(true);
         actv.setOnClickListener(v -> actv.showDropDown());
@@ -1211,8 +1229,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
         android.app.DatePickerDialog dp = new android.app.DatePickerDialog(this, (view, year, month, dayOfMonth) -> {
             target.setText(String.format(java.util.Locale.getDefault(), "%02d/%02d/%04d", dayOfMonth, month + 1, year));
         }, y, m, d);
-        dp.show();
-        applyDialogTheme(dp);
+        showSafeDialog(dp);
     }
 
     private void saveCitizenData() {
@@ -1430,13 +1447,13 @@ public class PersonDetailsActivity extends BaseActivityJava {
         android.widget.ImageView preview = new android.widget.ImageView(this);
         // [Variables] preview, targetAgentId, devAvatar | [Constants] None | [Dependencies] AvatarLoader | [Integration Points] SSOT Dialog Preview
         com.jdroidx.jfindme.utils.AvatarLoader.bindAvatar(this, preview, targetAgentId, devAvatar);
-        int aSize = (int)(UiArchitect.getUniversalAvatarSize(this) * 1.5f);
+        int aSize = UiArchitect.getUniversalAvatarSize(this);
         dialogView.addView(preview, new android.widget.LinearLayout.LayoutParams(aSize, aSize));
         
         android.widget.TextView nameTv = new android.widget.TextView(this);
         nameTv.setText(personName);
         nameTv.setTextColor(getTextColor());
-        nameTv.setTextSize(18);
+        nameTv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
         nameTv.setTypeface(null, Typeface.BOLD);
         nameTv.setGravity(Gravity.CENTER);
         nameTv.setPadding(0, 15, 0, 5);
@@ -1445,12 +1462,12 @@ public class PersonDetailsActivity extends BaseActivityJava {
         android.widget.TextView idTv = new android.widget.TextView(this);
         idTv.setText("Agent ID: " + (targetAgentId != null ? targetAgentId : "Unknown") + " • Role: " + (targetRoleTitle != null ? targetRoleTitle : "Peer"));
         idTv.setTextColor(getSecondaryTextColor());
-        idTv.setTextSize(12);
+        idTv.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
         idTv.setGravity(Gravity.CENTER);
         idTv.setPadding(0, 0, 0, 15);
         dialogView.addView(idTv);
         
-        new android.app.AlertDialog.Builder(this)
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("👤 Target Device Dossier")
             .setView(dialogView)
             .setPositiveButton("📍 TRACK ON MAP", (d, w) -> {
@@ -1465,7 +1482,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
                 Toast.makeText(this, "🔊 Acoustic Siren dispatched (" + sirenDur + "s)", Toast.LENGTH_SHORT).show();
             })
             .setNegativeButton("CLOSE", null)
-            .show();
+            );
     }
 
     // [Variables] category, changeType, entityId, senderId, prefs

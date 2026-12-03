@@ -15,6 +15,14 @@ import java.util.Map;
  * Standardizes diagnostic rows, history logs, and device listing nodes.
  * Follows the 10-property "Enterprise Matrix" and 5-stage Universal Design rules.
  */
+/**
+ * ============================================================================
+ * [Variables]          : context, state, payload
+ * [Constants]          : TAG = "ListItemTable"
+ * [Dependencies]       : Typeface, Gravity, View
+ * [Integration Points] : com.jdroidx.jfindme Architecture Subsystems
+ * ============================================================================
+ */
 public class ListItemTable {
 
     public static class ListRecord {
@@ -74,18 +82,10 @@ public class ListItemTable {
         row.setClickable(true);
         row.setBackground(activity.getSelectableItemBackground());
         
-        int pad = 30;
-        int iconSize = 100;
-        float mainSize = 14f;
-        float subSize = 11f;
-
-        switch (stage) {
-            case LIBERAL:   pad = 60; iconSize = 160; mainSize = 20f; subSize = 16f; break;
-            case STANDARD:  pad = 45; iconSize = 130; mainSize = 18f; subSize = 14f; break;
-            case COMPACT:   pad = 30; iconSize = 100; mainSize = 14f; subSize = 11f; break;
-            case SLIM:      pad = 20; iconSize = 80;  mainSize = 12f; subSize = 10f; break;
-            case ULTRA_SLIM:pad = 15; iconSize = 60;  mainSize = 10f; subSize = 9f;  break;
-        }
+        int pad = UiScalingMatrixTable.scalePadding(stage, 16);
+        int iconSize = UiArchitect.getResponsiveIconSize(activity, "ICON_STANDARD");
+        float mainSize = UiArchitect.getResponsiveTextSize(activity, "TEXT_LABEL");
+        float subSize = UiArchitect.getResponsiveTextSize(activity, "TEXT_MINI");
 
         row.setPadding(pad, pad, pad, pad);
         EnterpriseCardTable.applyCard(activity, row, "CARD_STANDARD");
