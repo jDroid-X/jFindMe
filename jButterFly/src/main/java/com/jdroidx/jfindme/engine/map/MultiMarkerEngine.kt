@@ -489,11 +489,14 @@ object MultiMarkerEngine {
             val dispersionRadiusPx = (calculateDispersionRadius(targetSpacingDp, count) * density).toFloat()
 
             val baseAngle = when (count) {
-                2 -> 0.0 // Symmetrical Line along horizontal axis
+                2 -> -Math.toRadians(15.0) // 15° diagonal tilt: right-side node 15° UP, left-side node 15° DOWN
                 3 -> -PI / 2.0 // Equilateral Triangle with top apex (Δ)
                 4 -> -PI / 2.0 // 💎 Diamond Formation (Rhombus: Top 12 o'clock, Right 3 o'clock, Bottom 6 o'clock, Left 9 o'clock) (◇)
                 else -> -PI / 2.0 // Regular N-gon starting at 12 o'clock converging into Circle
             }
+
+            // Deterministic ordering so 2-device left/right tilt never flips between renders
+            cluster.sortBy { it.deviceId }
 
             for (idx in cluster.indices) {
                 val node = cluster[idx]
@@ -524,10 +527,16 @@ object MultiMarkerEngine {
 
     private fun applyGeoOffsetFallback(center: LatLng, angle: Double, radiusPx: Float, density: Float): LatLng {
         val meters = radiusPx / density * 0.7
-        val deltaLat = (meters / 111111.0) * sin(angle)
+        // Screen-space angles have -Y as UP (North), so negate sin(angle) for latitude
+        val deltaLat = (meters / 111111.0) * (-sin(angle))
         val deltaLng = (meters / (111111.0 * cos(Math.toRadians(center.latitude)))) * cos(angle)
         return LatLng(center.latitude + deltaLat, center.longitude + deltaLng)
     }
+
+    private var lastSpiderSignature: String = ""
+    private val SPIDER_LINK_PATTERN = listOf(Dash(16f), Gap(10f))
+    private val CLUSTER_RADIAL_PATTERN = listOf(Dash(8f), Gap(6f))
+    private val CLUSTER_PERIMETER_PATTERN = listOf(Dash(14f), Gap(8f))
 
     /**
      * 🕸️ Geometric Polygon & Spiderweb Anchor Lines:
@@ -540,7 +549,33 @@ object MultiMarkerEngine {
      */
     // [Variables] activeSpiderLines, activeCentroidMarkers, prefs, showSpiderLines, hostCandidate, hostPos, clustersByCentroid, spiderLine, sortedNodes, polyPoints, geomPoly, linePoly, centerMarker | [Constants] DEFAULT_SPIDERWEB_ENABLED = true | [Dependencies] GoogleMap, SpatialCandidate, LatLng, PolylineOptions, Dash, Gap, MarkerOptions, BitmapDescriptorFactory, AvatarCalloutGenerator, RegistryManager | [Integration Points] processViewModelLocations, MapActivity Situational Awareness Spiderweb
     private fun renderSpiderwebAnchors(context: Context, map: GoogleMap, candidates: List<SpatialCandidate>) {
-        // Clear previous spider lines and centroids
+        val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+        val showSpiderLines = prefs.getBoolean("show_cluster_spiderweb", true) // 🚀 SSOT Default: ON (Host Situational Awareness Spiderweb)
+        if (!showSpiderLines) {
+            if (activeSpiderLines.isNotEmpty() || activeCentroidMarkers.isNotEmpty()) {
+                for (line in activeSpiderLines) { try { line.remove() } catch (ignored: Exception) {} }
+                activeSpiderLines.clear()
+                for (marker in activeCentroidMarkers) { try { marker.remove() } catch (ignored: Exception) {} }
+                activeCentroidMarkers.clear()
+                lastSpiderSignature = ""
+            }
+            return
+        }
+
+        val sigBuilder = StringBuilder(candidates.size * 32)
+        for (c in candidates) {
+            sigBuilder.append(c.deviceId).append(':')
+                .append(Math.round(c.dispersedLatLng.latitude * 1e6)).append(',')
+                .append(Math.round(c.dispersedLatLng.longitude * 1e6)).append(':')
+                .append(c.stackTotal).append('|')
+        }
+        val currentSig = sigBuilder.toString()
+        if (currentSig == lastSpiderSignature && activeSpiderLines.isNotEmpty()) {
+            return
+        }
+        lastSpiderSignature = currentSig
+
+        // Clear previous spider lines and centroids only when geometry actually changed
         for (line in activeSpiderLines) {
             try { line.remove() } catch (ignored: Exception) {}
         }
@@ -550,10 +585,6 @@ object MultiMarkerEngine {
             try { marker.remove() } catch (ignored: Exception) {}
         }
         activeCentroidMarkers.clear()
-
-        val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-        val showSpiderLines = prefs.getBoolean("show_cluster_spiderweb", true) // 🚀 SSOT Default: ON (Host Situational Awareness Spiderweb)
-        if (!showSpiderLines) return
 
         val myUid = FirebaseAuth.getInstance().currentUser?.uid ?: ""
         val selfAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
@@ -605,7 +636,7 @@ object MultiMarkerEngine {
                         .color(Color.argb(180, Color.red(roleColor), Color.green(roleColor), Color.blue(roleColor)))
                         .width(3.0f)
                         .geodesic(true)
-                        .pattern(listOf(Dash(16f), Gap(10f)))
+                        .pattern(SPIDER_LINK_PATTERN)
                 )
                 activeSpiderLines.add(spiderLine)
             }
@@ -643,7 +674,7 @@ object MultiMarkerEngine {
                         .color(Color.argb(140, 0, 229, 255))
                         .width(2.0f)
                         .geodesic(true)
-                        .pattern(listOf(Dash(8f), Gap(6f)))
+                        .pattern(CLUSTER_RADIAL_PATTERN)
                 )
                 activeSpiderLines.add(spiderLine)
             }
@@ -657,7 +688,7 @@ object MultiMarkerEngine {
                         .color(Color.argb(200, 0, 230, 118))
                         .width(2.5f)
                         .geodesic(true)
-                        .pattern(listOf(Dash(14f), Gap(8f)))
+                        .pattern(CLUSTER_PERIMETER_PATTERN)
                 )
                 activeSpiderLines.add(linePoly)
             } else if (sortedNodes.size >= 3) {
@@ -671,7 +702,7 @@ object MultiMarkerEngine {
                         .color(Color.argb(200, 0, 230, 118))
                         .width(2.5f)
                         .geodesic(true)
-                        .pattern(listOf(Dash(14f), Gap(8f)))
+                        .pattern(CLUSTER_PERIMETER_PATTERN)
                 )
                 activeSpiderLines.add(geomPoly)
             }
@@ -926,9 +957,9 @@ object MultiMarkerEngine {
 
         if (activeDeviceMarkerMap.containsKey(deviceId)) {
             val targetMarker = activeDeviceMarkerMap[deviceId]!!
-            targetMarker.tag = deviceId
-            targetMarker.title = markerTitle
-            targetMarker.alpha = targetAlpha
+            if (targetMarker.tag != deviceId) targetMarker.tag = deviceId
+            if (targetMarker.title != markerTitle) targetMarker.title = markerTitle
+            if (abs(targetMarker.alpha - targetAlpha) > 0.01f) targetMarker.alpha = targetAlpha
             if (iconChanged) {
                 targetMarker.setIcon(customIconConfig)
             }
@@ -1019,6 +1050,7 @@ object MultiMarkerEngine {
         activeSpiderLines.clear()
         for (m in activeCentroidMarkers) m.remove()
         activeCentroidMarkers.clear()
+        lastSpiderSignature = ""
         invalidateAllIconsOnly()
         userRoleCache.clear()
         ssotNameMemCache.clear()

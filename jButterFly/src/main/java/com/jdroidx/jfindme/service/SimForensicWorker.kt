@@ -248,7 +248,7 @@ class SimForensicWorker(
                     allowDependents = prefs.getBoolean("allow_dependents", true),
                     active_group = prefs.getString("active_group", "") ?: "",
                     isForensicAudit = true,
-                    userName = prefs.getString("user_nickname", "Active Tracker") ?: "Active Tracker",
+                    userName = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(context),
                     avatar_id = resolvedAvatarId
                 )
 

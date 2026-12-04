@@ -214,6 +214,40 @@ object RegistryManager {
         return null
     }
 
+    // [Variables] cleanObs, cleanTgt, cleanRole, entries, updated, found | [Constants] KEY_RELATIVE_ROLES_MAP | [Dependencies] DeviceIdentityHelper | [Integration Points] FirebasePairingManager, DatabaseHelper
+    @JvmStatic
+    fun upsertRelativeRole(context: Context, observerId: String, targetId: String, role: String) {
+        if (observerId.isBlank() || targetId.isBlank() || role.isBlank()) return
+        val cleanObs = DeviceIdentityHelper.toCanonicalAgentId(observerId)
+        val cleanTgt = DeviceIdentityHelper.toCanonicalAgentId(targetId)
+        val cleanRole = role.trim()
+        val rawMap = getRelativeRolesMap(context)
+        val updated = mutableListOf<String>()
+        var found = false
+        for (entry in rawMap.split(";")) {
+            val trimmed = entry.trim()
+            if (trimmed.isEmpty()) continue
+            val parts = trimmed.split(":")
+            if (parts.size == 2) {
+                val pair = parts[0].trim().split(">")
+                if (pair.size == 2) {
+                    val obsCandidate = DeviceIdentityHelper.toCanonicalAgentId(pair[0].trim())
+                    val tgtCandidate = DeviceIdentityHelper.toCanonicalAgentId(pair[1].trim())
+                    if (obsCandidate.equals(cleanObs, ignoreCase = true) && tgtCandidate.equals(cleanTgt, ignoreCase = true)) {
+                        updated.add("$cleanObs>$cleanTgt:$cleanRole")
+                        found = true
+                        continue
+                    }
+                }
+            }
+            updated.add(trimmed)
+        }
+        if (!found) {
+            updated.add("$cleanObs>$cleanTgt:$cleanRole")
+        }
+        setRelativeRolesMap(context, updated.joinToString(";"))
+    }
+
     // 🏃 Hardware Motion & Activity Recognition Sentinel
     const val KEY_ACTIVITY_RECOGNITION_ENABLED  = "pref_activity_recognition_enabled"
     const val KEY_IN_VEHICLE_HIGH_FREQUENCY      = "pref_in_vehicle_high_frequency_enabled"
@@ -277,7 +311,7 @@ const val DEFAULT_GUARDIAN_ROLE_KEYWORDS      = "Guardian,Parent,Father,Mother,C
 const val KEY_CHILD_ROLE_KEYWORDS             = "pref_child_role_keywords"
 const val DEFAULT_CHILD_ROLE_KEYWORDS         = "Child,Daughter,Son,Ward,Dependent,Kid"
 const val KEY_DEFAULT_SHARING_GPS             = "pref_default_sharing_gps"
-const val DEFAULT_SHARING_GPS                 = false
+const val DEFAULT_SHARING_GPS                 = true
 const val KEY_DEFAULT_SHARING_SOS             = "pref_default_sharing_sos"
 const val DEFAULT_SHARING_SOS                 = false
 const val KEY_UNLINK_GUARDIAN_PIN_REQUIRED    = "pref_unlink_guardian_pin_required"
@@ -437,7 +471,24 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
         }
         return DeviceIdentityHelper.getOrGenerateAgentId(context)
     }
-    @JvmStatic fun getUserNickname(context: Context): String = getString(context, KEY_USER_NICKNAME, "Active Tracker")
+    // [Variables] stored, osName | [Constants] KEY_USER_NICKNAME | [Dependencies] DeviceIdentityHelper, DevicePresentationResolver | [Integration Points] ProfileActivity, FirebasePairingManager, TrackingService
+    @JvmStatic fun getUserNickname(context: Context): String {
+        val stored = getString(context, KEY_USER_NICKNAME, "").trim()
+        if (stored.isNotEmpty() &&
+            !stored.equals("Active Tracker", ignoreCase = true) &&
+            !stored.equals("UNIDENTIFIED AGENT", ignoreCase = true) &&
+            !stored.equals("Target", ignoreCase = true) &&
+            !stored.equals("Target Node", ignoreCase = true)
+        ) {
+            return stored
+        }
+        val osName = DeviceIdentityHelper.resolveOsProfileName(context).trim()
+        if (osName.isNotEmpty()) {
+            putString(context, KEY_USER_NICKNAME, osName)
+            return osName
+        }
+        return DeviceIdentityHelper.getOrGenerateAgentId(context)
+    }
     @JvmStatic fun getThemeId(context: Context): Int = getInt(context, KEY_THEME_ID, com.jdroidx.jfindme.ui.base.ThemeManager.THEME_SILVER_SLATE)
     @JvmStatic fun getTrackingInterval(context: Context): Long = getLong(context, KEY_TRACKING_INTERVAL, 300000L)
     @JvmStatic fun isServiceHalted(context: Context): Boolean = getBoolean(context, KEY_SERVICE_HALTED, false)

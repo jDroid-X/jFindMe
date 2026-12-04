@@ -261,6 +261,10 @@ object MasterDataSyncSentinel {
                         if (category == CATEGORY_PROFILE && senderId.isNotEmpty()) {
                             val cleanSender = DeviceIdentityHelper.toCanonicalAgentId(senderId)
                             if (db.isDeviceDeleted(cleanSender) || db.isDeviceDeleted(senderId)) return@launch
+                            if (!com.jdroidx.jfindme.engine.security.PrivacyEngine.isCapabilityAllowedForPeer(appContext, cleanSender, com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GPS)) {
+                                SystemLogger.w(TAG, "Blocked inbox profile mutation from unpaired/unauthorized sender: $cleanSender")
+                                return@launch
+                            }
                             val payloadSnap = snapshot.child("payload")
 
                             // 1. Direct Payload Extraction (Immediate Zero-Latency Decode)

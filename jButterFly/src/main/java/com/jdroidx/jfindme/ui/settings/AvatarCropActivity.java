@@ -229,7 +229,7 @@ public class AvatarCropActivity extends BaseActivityJava {
                 android.content.SharedPreferences prefs = getContext().getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE);
                 prefs.edit().putInt("equipped_avatar_id", -1).apply();
                 
-                String nickname = prefs.getString("user_nickname", "Active Tracker");
+                String nickname = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(getContext());
                 
                 // 🎨 Institutionalized Naming Standard: AV_{DeviceID}_01 (increment for new photo)
                 int currentSeq = prefs.getInt("custom_avatar_seq", 0) + 1;

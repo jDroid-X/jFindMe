@@ -199,7 +199,7 @@ class FCMService : FirebaseMessagingService() {
                                     null,
                                     "PAIRED"
                                 )
-                                val isFriend = peerRole.contains("Friend", ignoreCase = true)
+                                val isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(peerRole)
                                 sLocalDb.saveRosterNode(peerId, peerName, peerRole, "ACTIVE", false, isFriend, activeGroupId = groupId)
                                 sLocalDb.saveRosterNode(selfId, "My Device", myRole, "ACTIVE", false, false, activeGroupId = groupId)
                                 sLocalDb.appendValidLinkedAgent(selfId, peerId)
@@ -322,9 +322,6 @@ class FCMService : FirebaseMessagingService() {
                         SystemLogger.i(TAG, "IMMEDIATE_GPS_FIX: Lat=${loc.latitude}, Lng=${loc.longitude}")
                         val agentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
                         val prefs = getSharedPreferences("system_registry", MODE_PRIVATE)
-                        val userName = prefs.getString("user_nickname", "Agent") ?: "Agent"
-                        val avatarId = prefs.getString("user_avatar_id", "butterfly") ?: "butterfly"
-
                         val liveMap = mapOf(
                             "latitude" to loc.latitude,
                             "longitude" to loc.longitude,
@@ -332,9 +329,7 @@ class FCMService : FirebaseMessagingService() {
                             "bearing" to loc.bearing,
                             "accuracy" to loc.accuracy,
                             "altitude" to loc.altitude,
-                            "updated_at" to FirebaseComm.getForensicTimestamp(),
-                            "userName" to userName,
-                            "avatar_id" to avatarId
+                            "updated_at" to FirebaseComm.getForensicTimestamp()
                         )
 
                         FirebaseComm.devicesRef.child(agentId).child("device").child("live").updateChildren(liveMap)

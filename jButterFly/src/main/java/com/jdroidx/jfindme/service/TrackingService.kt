@@ -243,10 +243,10 @@ class TrackingService : Service() {
             } else {
                 "butterfly"
             }
-            val resolvedUserName = if (ssotName.isNotEmpty() && !ssotName.startsWith("Agent_", true)) {
+            val resolvedUserName = if (ssotName.isNotEmpty() && !ssotName.startsWith("Agent_", true) && !ssotName.equals("Active Tracker", true)) {
                 ssotName
             } else {
-                p.getString("user_nickname", p.getString("fullName", "Active Tracker")) ?: "Active Tracker"
+                RegistryManager.getUserNickname(applicationContext)
             }
 
             // Cache Device Vitals in local SQLite for offline health inspection
@@ -481,6 +481,9 @@ class TrackingService : Service() {
         val localAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
         if (!FirebaseComm.isAgentIdValid(localAgentId)) return
 
+        // 🔄 Re-arm pending Device Sharing ACK sentinels across reboots / Schedule On-Off
+        com.jdroidx.jfindme.data.repository.PairingRepository.rearmPendingDeviceSharingSentinels(applicationContext)
+
         // 🛰️ MASTER DATA SYNC SENTINEL: Real-time peer inbox listener
         com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.startRealtimePeerSyncListener(applicationContext, localAgentId)
 
@@ -669,7 +672,7 @@ class TrackingService : Service() {
                                     pairingPin,
                                     "PAIRED"
                                 )
-                                val isFriend = peerRole.contains("Friend", ignoreCase = true)
+                                val isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(peerRole)
                                 sLocalDb.saveRosterNode(peerId, peerName, peerRole, "ACTIVE", false, isFriend, activeGroupId = groupId)
                                 sLocalDb.saveRosterNode(localAgentId, "My Device", myRole, "ACTIVE", false, false, activeGroupId = groupId)
                                 sLocalDb.appendValidLinkedAgent(localAgentId, peerId)
@@ -838,7 +841,7 @@ class TrackingService : Service() {
                                     pairingPin,
                                     "PAIRED"
                                 )
-                                val isFriend = peerRole.contains("Friend", ignoreCase = true)
+                                val isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(peerRole)
                                 sLocalDb.saveRosterNode(peerId, peerName, peerRole, "ACTIVE", false, isFriend, activeGroupId = groupId)
                                 sLocalDb.saveRosterNode(localAgentId, "My Device", myRole, "ACTIVE", false, false, activeGroupId = groupId)
                                 sLocalDb.appendValidLinkedAgent(localAgentId, peerId)
@@ -1250,7 +1253,9 @@ class TrackingService : Service() {
                     val role = snapshot.child("role").getValue(String::class.java) ?: "CO_GUARDIAN"
 
                     val repo = DeviceRepository.getInstance(this@TrackingService)
-                    repo.upsertDeviceSharing(shareId, sharerDevId, localAgentId, sharerDevId, role, 0xFF)
+                    val defaultMask = com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GPS or
+                        com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_SIREN
+                    repo.upsertDeviceSharing(shareId, sharerDevId, localAgentId, sharerDevId, role, defaultMask, "PENDING", false)
 
                     AlertManager.showDeviceSharingNotification(
                         context = applicationContext,
@@ -1539,7 +1544,7 @@ class TrackingService : Service() {
                                 allowDependents = prefs.getBoolean("allow_dependents", true),
                                 active_group = prefs.getString("active_group", "") ?: "",
                                 isForensicAudit = true,
-                                userName = prefs.getString("user_nickname", "Active Tracker") ?: "Active Tracker",
+                                userName = RegistryManager.getUserNickname(applicationContext),
                                 avatar_id = resolvedAvatarId
                             ).apply {
                                 this.isCharging = isCharging
@@ -2043,10 +2048,91 @@ class TrackingService : Service() {
     }
 
     companion object {
+        private const val TAG = "TrackingService"
         const val ACTION_START_TRACKING = "com.jdroidx.jfindme.ACTION_START_TRACKING"
         const val ACTION_STOP_TRACKING = "com.jdroidx.jfindme.ACTION_STOP_TRACKING"
         private const val CHANNEL_ID = "tracking_channel_v3"
         private const val SERVICE_NOTIFICATION_ID = 101
+
+        /**
+         * 🛡️ SSOT DEVICE_SYNC Processor: Shared by TrackingService (real-time) and StealthAlarmSentinelEngine (scheduled wakeups)
+         */
+        @JvmStatic
+        fun processIncomingDeviceSyncSnapshot(context: Context, localAgentId: String, snapshot: DataSnapshot): Boolean {
+            if (!snapshot.exists()) return false
+            val action = snapshot.child("action").getValue(String::class.java)
+                ?: snapshot.child("command").getValue(String::class.java)
+            if (action != "DEVICE_SYNC" && action != "DEVICE_SHARING_SYNC") return false
+
+            val peerId = snapshot.child("peer_id").getValue(String::class.java) ?: ""
+            val peerName = snapshot.child("peer_name").getValue(String::class.java) ?: peerId
+            val peerRole = snapshot.child("peer_role").getValue(String::class.java)
+                ?: snapshot.child("role").getValue(String::class.java) ?: "Member"
+            val myRole = snapshot.child("my_role").getValue(String::class.java)
+                ?: if (peerRole.contains("Child", ignoreCase = true)) "Parent / Guardian"
+                   else if (peerRole.contains("Guardian", ignoreCase = true) || peerRole.contains("Parent", ignoreCase = true)) "Child"
+                   else "Member"
+            val groupId = snapshot.child("group_id").getValue(String::class.java) ?: ""
+            val epochMs = FirebaseComm.safeLong(snapshot.child("epoch_ms")) ?: 0L
+            val expiresAt = FirebaseComm.safeLong(snapshot.child("expires_at")) ?: if (epochMs > 0L) epochMs + 259200000L else Long.MAX_VALUE
+            val syncSessionId = snapshot.child("sync_session_id").getValue(String::class.java)
+                ?: snapshot.child("epoch_ms").getValue()?.toString() ?: ""
+
+            if (System.currentTimeMillis() > expiresAt) {
+                SystemLogger.w(TAG, "⏱️ DEVICE_SYNC command expired. Discarding packet.")
+                snapshot.ref.removeValue()
+                FirebaseComm.getDeviceRef(localAgentId).child("commands_ack").child("device_sync").setValue(mapOf(
+                    "status" to "EXPIRED",
+                    "sync_session_id" to syncSessionId,
+                    "peer_id" to peerId,
+                    "role" to peerRole,
+                    "reason" to "Request exceeded acceptance window",
+                    "timestamp" to System.currentTimeMillis()
+                ))
+                return true
+            }
+
+            if (peerId.isNotBlank()) {
+                try {
+                    val sLocalDb = DeviceRepository.getInstance(context)
+                    val pairId = "PAIR_${localAgentId}_${peerId}"
+                    val pairingPin = snapshot.child("pairing_code").getValue(String::class.java)
+                    sLocalDb.logPairingWithRoles(pairId, localAgentId, peerId, myRole, peerRole, pairingPin, "PAIRED")
+                    val isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(peerRole)
+                    sLocalDb.saveRosterNode(peerId, peerName, peerRole, "ACTIVE", false, isFriend, activeGroupId = groupId)
+                    sLocalDb.saveRosterNode(localAgentId, "My Device", myRole, "ACTIVE", false, false, activeGroupId = groupId)
+                    sLocalDb.appendValidLinkedAgent(localAgentId, peerId)
+                    sLocalDb.appendValidLinkedAgent(peerId, localAgentId)
+                    sLocalDb.updateCitizenRole(peerId, if (isFriend) "None" else peerRole, if (isFriend) peerRole else "None", isFriend, groupId)
+
+                    val refreshIntent = android.content.Intent("com.jdroidx.jfindme.ACTION_MASTER_DATA_UPDATED").apply {
+                        setPackage(context.packageName)
+                        putExtra("category", "ROSTER")
+                        putExtra("EXTRA_CATEGORY", "ROSTER")
+                    }
+                    context.sendBroadcast(refreshIntent)
+
+                    com.jdroidx.jfindme.engine.alert.AlertManager.showDeviceSharingNotification(
+                        context,
+                        "Device Synchronized",
+                        "$peerName is now synced with your device as [$peerRole] in circle $groupId."
+                    )
+
+                    FirebaseComm.getDeviceRef(localAgentId).child("commands_ack").child("device_sync").setValue(mapOf(
+                        "status" to "ACKNOWLEDGED",
+                        "sync_session_id" to syncSessionId,
+                        "peer_id" to peerId,
+                        "role" to peerRole,
+                        "my_role" to myRole,
+                        "timestamp" to System.currentTimeMillis()
+                    ))
+                } catch (e: Exception) {
+                    SystemLogger.e(TAG, "Failed to process remote DEVICE_SYNC: ${e.message}")
+                }
+            }
+            snapshot.ref.removeValue()
+            return true
+        }
 
         @Volatile private var lastProcessedOtaBuild: Int = -1
         @Volatile private var lastProcessedOtaEpoch: Long = 0L

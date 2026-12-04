@@ -150,6 +150,7 @@ public class TacticalActionDispatcher {
         boolean isTargetParentNode = devRepo.isGuardianOrParent(activity, target.uid, tRole);
 
         List<UiArchitect.OptionItem> manageItems = new ArrayList<>();
+        manageItems.add(new UiArchitect.OptionItem("Device Sharing", "Connect this device with Family or Friends", android.R.drawable.ic_menu_share));
         manageItems.add(new UiArchitect.OptionItem("Member Details", "View dossier & roles", R.drawable.ic_user_profile));
         manageItems.add(new UiArchitect.OptionItem("Sync Profile", "Refresh avatar & cloud data", android.R.drawable.ic_popup_sync));
         if (!isCurrentDeviceChild || !isTargetParentNode) {

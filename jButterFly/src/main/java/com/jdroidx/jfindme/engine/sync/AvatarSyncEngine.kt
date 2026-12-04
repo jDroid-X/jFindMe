@@ -285,7 +285,7 @@ object AvatarSyncEngine {
                     try { agentCustom.copyTo(selfCustom, overwrite = true) } catch (_: Exception) {}
                 }
 
-                val nickname = prefs.getString("user_nickname", "Active Tracker") ?: "Active Tracker"
+                val nickname = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(context)
                 val db = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
 
                 if (equippedId == -1 || agentCustom.exists() || selfCustom.exists()) {
@@ -334,7 +334,7 @@ object AvatarSyncEngine {
                                         devRef.child("profile").child("equipped_avatar_id").setValue(-1)
                                         devRef.child("device").child("live").child("avatar_data").removeValue()
                                         devRef.child("device").child("live").child("avatar_id").removeValue()
-                                        devRef.child("Identity").child("avatar_id").setValue(customAvatarTag)
+                                        devRef.child("Identity").child("avatar_id").removeValue()
                                         SystemLogger.i(TAG, "Uploaded Base64 custom avatar thumbnail to RTDB for $agentId ($customAvatarTag, len=${b64.length})")
                                     }
                                 }

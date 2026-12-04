@@ -3,11 +3,13 @@
     ".read": false,
     ".write": false,
     "lookup_indices": {
-      ".read": "auth != null",
-      ".write": "auth != null",
+      ".read": false,
+      ".write": false,
       "auth_to_device": {
-        ".read": "auth != null",
-        ".write": "auth != null"
+        "$uid": {
+          ".read": "auth != null && auth.uid == $uid",
+          ".write": "auth != null && auth.uid == $uid"
+        }
       },
       "active_monitors": {
         ".read": "auth != null",
@@ -15,21 +17,35 @@
       }
     },
     "pairing_requests": {
-      ".read": "auth != null",
-      ".write": "auth != null",
-      ".indexOn": ["invite_code", "hostDeviceId", "targetDeviceId", "status", "childDeviceId", "parentDeviceId", "pairCode", "creator_device_id"]
+      ".read": false,
+      ".write": false,
+      ".indexOn": ["invite_code", "hostDeviceId", "targetDeviceId", "status", "childDeviceId", "parentDeviceId", "pairCode", "creator_device_id"],
+      "$requestId": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
     },
     "pairing_sessions": {
-      ".read": "auth != null",
-      ".write": "auth != null",
-      ".indexOn": ["pairCode", "sessionId", "userId", "primaryDevice", "status", "expiresAt"]
+      ".read": false,
+      ".write": false,
+      ".indexOn": ["pairCode", "sessionId", "userId", "primaryDevice", "status", "expiresAt"],
+      "$sessionId": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
     },
     "circle_invites": {
-      ".read": "auth != null",
-      ".write": "auth != null",
-      ".indexOn": ["code", "host_agent", "group_id", "status", "expires_at"]
+      ".read": false,
+      ".write": false,
+      ".indexOn": ["code", "host_agent", "group_id", "status", "expires_at"],
+      "$inviteId": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
     },
     "devices": {
+      ".read": false,
+      ".write": false,
       ".indexOn": [
         "Identity/auth_uid",
         "profile/active_group",
@@ -39,63 +55,74 @@
         "device/hardware_id"
       ],
       "$agentId": {
-        ".read": "auth != null",
-        ".write": "auth != null",
+        ".read": "auth != null && (data.child('Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || data.child('relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() || root.child('relationships/' + data.child('profile/active_group').val() + '/direct_pairs/' + $agentId + '/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).val() == true)",
+        ".write": "auth != null && (!data.exists() || data.child('Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
         ".validate": "!$agentId.matches(/^(UNKNOWN.*|B1108B1A.*)$/)",
         "Identity": {
-          ".read": "auth != null",
-          ".write": "auth != null"
+          ".read": "auth != null && (data.child('auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists())",
+          ".write": "auth != null && (!data.exists() || data.child('auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)"
         },
         "profile": {
-          ".read": "auth != null",
-          ".write": "auth != null",
+          ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() || root.child('relationships/' + data.child('active_group').val() + '/direct_pairs/' + $agentId + '/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).val() == true)",
+          ".write": "auth != null && (!data.exists() || root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
           "avatar_data": {
             ".validate": "!newData.exists() || (newData.isString() && newData.val().length < 50000)"
           }
         },
         "telemetry": {
-          ".read": "auth != null",
-          ".write": "auth != null",
+          ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists())",
+          ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
           ".indexOn": ["last_heartbeat", "last_seen", "battery_pct", "status"]
         },
         "device": {
-          ".read": "auth != null",
-          ".write": "auth != null",
+          ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists())",
+          ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
           "live": {
-            ".read": "auth != null",
-            ".write": "auth != null",
+            ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || (root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() && root.child('devices/' + $agentId + '/profile/acl_live_tracking').val() != 'DENIED' && (!root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/permissions_mask').exists() || root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/permissions_mask').val() != '0x00')))",
+            ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
             ".validate": "(newData.hasChildren(['latitude', 'longitude']) || newData.hasChildren(['lat', 'lng'])) && (!newData.hasChild('address') || newData.child('address').val().length <= 120)"
           }
         },
         "history": {
-          ".read": "auth != null",
-          ".write": "auth != null",
+          ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || (root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() && root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/permissions_mask').val() != '0x01' && root.child('devices/' + $agentId + '/profile/acl_history_audit').val() != 'DENIED'))",
+          ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
           ".indexOn": [".key", "timestamp", "t"]
         },
         "relationships": {
-          ".read": "auth != null",
-          ".write": "auth != null"
+          ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
+          "$peerId": {
+            ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $peerId)",
+            ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || (root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $peerId && root.child('relationships/' + root.child('devices/' + $peerId + '/profile/active_group').val() + '/direct_pairs/' + $peerId + '/' + $agentId).val() == true))"
+          }
+        },
+        "inbox": {
+          ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
+          ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists())"
         },
         "alerts": {
-          ".read": "auth != null",
-          ".write": "auth != null"
+          ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists())",
+          ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)"
         },
         "safe_zones": {
-          ".read": "auth != null",
-          ".write": "auth != null"
+          ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || (root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() && root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/permissions_mask').val() != '0x01' && root.child('devices/' + $agentId + '/profile/acl_geofence').val() != 'DENIED'))",
+          ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)"
         },
         "butterfly_invitations": {
-          ".read": "auth != null",
-          ".write": "auth != null",
+          ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists())",
+          ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
           ".indexOn": ["status", "rendezvous_timestamp"]
         },
         "Access": {
+          ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
+          ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)"
+        },
+        "commands_ack": {
           ".read": "auth != null",
-          ".write": "auth != null"
+          ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)"
         },
         "Change_Log": {
-          ".read": "auth != null",
-          ".write": "auth != null",
+          ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
+          ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
           "$category": {
             "$logId": {
               ".validate": "!newData.hasChild('avatar_data') && (!newData.hasChild('details') || newData.child('details').val().length < 2000)"
@@ -105,33 +132,37 @@
       }
     },
     "History": {
+      ".read": false,
+      ".write": false,
       "$agentId": {
-        ".read": "auth != null",
-        ".write": "auth != null",
+        ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || (root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() && root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/permissions_mask').val() != '0x01' && root.child('devices/' + $agentId + '/profile/acl_history_audit').val() != 'DENIED'))",
+        ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
         ".validate": "!$agentId.matches(/^(UNKNOWN.*|B1108B1A.*)$/)",
         "history": {
-          ".read": "auth != null",
-          ".write": "auth != null",
+          ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || (root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() && root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/permissions_mask').val() != '0x01' && root.child('devices/' + $agentId + '/profile/acl_history_audit').val() != 'DENIED'))",
+          ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
           ".indexOn": [".key", "timestamp", "t"]
         },
         ".indexOn": [".key", "timestamp", "t"]
       }
     },
     "History_Archive": {
+      ".read": false,
+      ".write": false,
       "$agentId": {
         "history": {
-          ".read": "auth != null",
-          ".write": "auth != null",
+          ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || (root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() && root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/permissions_mask').val() != '0x01' && root.child('devices/' + $agentId + '/profile/acl_history_audit').val() != 'DENIED'))",
+          ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)",
           ".indexOn": [".key", "timestamp", "t"]
         }
       }
     },
     "Geofencing": {
-      ".read": "auth != null",
-      ".write": "auth != null",
+      ".read": false,
+      ".write": false,
       "$creatorDeviceId": {
-        ".read": "auth != null",
-        ".write": "auth != null",
+        ".read": "auth != null && (root.child('devices/' + $creatorDeviceId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $creatorDeviceId || (root.child('devices/' + $creatorDeviceId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() && root.child('devices/' + $creatorDeviceId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/permissions_mask').val() != '0x01' && root.child('devices/' + $creatorDeviceId + '/profile/acl_geofence').val() != 'DENIED'))",
+        ".write": "auth != null && (root.child('devices/' + $creatorDeviceId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $creatorDeviceId)",
         "safe_zones": {
           ".indexOn": ["zone_id", "is_active", "updated_at"]
         }
@@ -162,25 +193,31 @@
       ".write": "auth != null"
     },
     "relationships": {
-      ".read": "auth != null",
-      ".write": "auth != null",
+      ".read": false,
+      ".write": false,
       "$groupId": {
-        ".read": "auth != null",
-        ".write": "auth != null",
-        ".validate": "!$groupId.matches(/^GRP_(HW_)?(UNKNOWN.*|B1108B1A.*)$/)"
+        ".read": "auth != null && (data.child('members/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() || data.child('devices/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() || root.child('devices/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/profile/active_group').val() == $groupId)",
+        ".write": "auth != null && (!data.exists() || data.child('members/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() || data.child('devices/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() || root.child('devices/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/profile/active_group').val() == $groupId)",
+        ".validate": "!$groupId.matches(/^GRP_(HW_)?(UNKNOWN.*|B1108B1A.*)$/)",
+        "geofences": {
+          ".read": "auth != null && (data.parent().child('members/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/permissions_mask').val() != '0x01' && data.parent().child('devices/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/membership/permissions_mask').val() != '0x01')"
+        },
+        "notifications": {
+          ".read": "auth != null && (data.parent().child('members/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/permissions_mask').val() != '0x01' && data.parent().child('devices/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/membership/permissions_mask').val() != '0x01')"
+        }
       }
     },
     "groups": {
-      ".read": "auth != null",
-      ".write": "auth != null",
+      ".read": false,
+      ".write": false,
       ".indexOn": ["invite_code"]
     },
     "users": {
-      ".read": "auth != null",
-      ".write": "auth != null",
+      ".read": false,
+      ".write": false,
       "$userId": {
-        ".read": "auth != null",
-        ".write": "auth != null"
+        ".read": "auth != null && (root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $userId || root.child('devices/' + $userId + '/Identity/auth_uid').val() == auth.uid)",
+        ".write": "auth != null && (!data.exists() || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $userId || root.child('devices/' + $userId + '/Identity/auth_uid').val() == auth.uid || root.child('devices/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/relationships/' + $userId).exists())"
       }
     },
     "locations": {

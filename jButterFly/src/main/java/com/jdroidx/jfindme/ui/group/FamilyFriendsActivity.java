@@ -1062,6 +1062,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                 new UiArchitect.OptionItem("Safe Zone", "Configure geofence boundary perimeter", com.jdroidx.jfindme.R.drawable.ic_safe_zone)
             }),
             new UiArchitect.OptionGroup("Manage", new UiArchitect.OptionItem[]{
+                new UiArchitect.OptionItem("Device Sharing", "Share " + node.getDisplayName() + " with Family or Friends", android.R.drawable.ic_menu_share),
                 new UiArchitect.OptionItem("Member Details", "Inspect full dossier, permissions & contacts", com.jdroidx.jfindme.R.drawable.ic_user_profile),
                 new UiArchitect.OptionItem("Rename Device", "Assign an identifiable custom callsign", com.jdroidx.jfindme.R.drawable.ic_edit),
                 new UiArchitect.OptionItem("Change Role", "Reclassify as Guardian, Spouse, Child, or Friend", com.jdroidx.jfindme.R.drawable.ic_family_friends),
@@ -1072,7 +1073,9 @@ public class FamilyFriendsActivity extends BaseActivityJava {
 
         UiArchitect.showGroupedOptionsDialog(this, node.getDisplayName() + " (" + node.getRoleTitle() + ")", groups, (which, label) -> {
             String actLabel = label != null ? label : "";
-            if (actLabel.contains("Unlink Peer")) {
+            if (actLabel.contains("Device Sharing")) {
+                showDeviceSharingHubForNode(node);
+            } else if (actLabel.contains("Unlink Peer")) {
                 showUnlinkPeerDialogForNode(node);
             } else if (actLabel.contains("Track Live")) {
                 FirebaseComm.triggerRemoteLocateDevice(node.getUid());
@@ -1117,8 +1120,12 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         String devBName = (node.getDisplayName() != null) ? node.getDisplayName() : "Device " + devBUid;
         String myGrp = RegistryManager.getEffectiveActiveGroup(this);
 
+        String selfAgentForUnlink = RegistryManager.getAgentId(this);
+        Set<String> excludedSet = new HashSet<>();
+        excludedSet.add(devBUid);
+        if (selfAgentForUnlink != null && !selfAgentForUnlink.isEmpty()) excludedSet.add(selfAgentForUnlink);
         List<Pair<String, String>> candidates = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this)
-                .resolveFleetCandidates(devBUid, false);
+                .resolveFleetCandidates(excludedSet, java.util.Collections.emptyList(), false, true, null);
 
         if (candidates.isEmpty()) {
             UiArchitect.showSlideNotificationBanner(this, com.jdroidx.jfindme.R.string.title_banner_no_peers_detected, com.jdroidx.jfindme.R.string.notif_banner_no_candidate_peers_found, true, 4000, null, null);
@@ -1221,8 +1228,12 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             }
         }
 
+        String selfAgentForUnlink = RegistryManager.getAgentId(this);
+        Set<String> excludedSet = new HashSet<>();
+        excludedSet.add(devBUid);
+        if (selfAgentForUnlink != null && !selfAgentForUnlink.isEmpty()) excludedSet.add(selfAgentForUnlink);
         List<Pair<String, String>> candidates = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this)
-                .resolveFleetCandidates(devBUid, false);
+                .resolveFleetCandidates(excludedSet, java.util.Collections.emptyList(), false, true, null);
 
         Set<String> connectedToB = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this).getConnectedDeviceIds(devBUid);
         List<String> displayList = new ArrayList<>();
@@ -1332,140 +1343,41 @@ public class FamilyFriendsActivity extends BaseActivityJava {
      * Step 2: Choose Family vs Friends relationship with role selection from SSOT DeviceRoleCatalog.
      */
     private void showRelationshipChoiceDialogForNode(String devBUid, String devBName, String devCUid, String devCName) {
-        String[] catOptions = new String[]{
-            "👨‍👩‍👧 Family Relationship (Guardian, Child, Spouse, Sibling)",
-            "🤝 Friends Relationship (Best Friend, Close Friend, Peer)"
-        };
-
-        android.app.AlertDialog catDialog = new android.app.AlertDialog.Builder(this)
-            .setTitle("Relationship: " + devBName + " ↔ " + devCName)
-            .setItems(catOptions, (dialog, which) -> {
-                dialog.dismiss();
-                if (!isSafe()) return;
-                if (which == 0) {
-                    // Family Selection from SSOT Catalog
-                    List<DeviceRoleEntry> familyEntries = DeviceRoleCatalog.INSTANCE.getFAMILY_ROLES();
-                    String[] familyRoles = new String[familyEntries.size()];
-                    for (int i = 0; i < familyEntries.size(); i++) {
-                        DeviceRoleEntry entry = familyEntries.get(i);
-                        familyRoles[i] = entry.getIcon() + " " + entry.getTitle() + "\n   " + entry.getDescription();
-                    }
-                    android.app.AlertDialog famDialog = new android.app.AlertDialog.Builder(this)
-                        .setTitle("👨‍👩‍👧 Family Role: " + devBName)
-                        .setItems(familyRoles, (fDialog, famWhich) -> {
-                            fDialog.dismiss();
-                            if (!isSafe()) return;
-                            DeviceRoleEntry chosenEntry = familyEntries.get(famWhich);
-                            String roleB;
-                            String roleC;
-                            if ("CO_PARENT".equalsIgnoreCase(chosenEntry.getId())) {
-                                roleB = "Guardian";
-                                roleC = "Child";
-                            } else if ("DEPENDENT_CHILD".equalsIgnoreCase(chosenEntry.getId())) {
-                                roleB = "Child";
-                                roleC = "Guardian";
-                            } else if ("SPOUSE".equalsIgnoreCase(chosenEntry.getId())) {
-                                roleB = "Spouse";
-                                roleC = "Spouse";
-                            } else if ("ELDER_CARE".equalsIgnoreCase(chosenEntry.getId())) {
-                                roleB = "Elder Care";
-                                roleC = "Guardian";
-                            } else {
-                                roleB = chosenEntry.getTitle();
-                                roleC = chosenEntry.getTitle();
-                            }
-                            showSharingPermissionsWizardForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, true, chosenEntry.getIcon(), chosenEntry.getDescription());
-                        })
-                        .setNegativeButton("BACK", (d, w) -> showRelationshipChoiceDialogForNode(devBUid, devBName, devCUid, devCName))
-                        .create();
-                    showSafeDialog(famDialog);
+        UiArchitect.showFamilyVsFriendsRoleDialog(this, "Step 2 of 3: " + devBName + " ↔ " + devCName, chosenEntry -> {
+            if (!isSafe()) return;
+            String roleB;
+            String roleC;
+            if (chosenEntry.isFamily()) {
+                if ("CO_PARENT".equalsIgnoreCase(chosenEntry.getId())) {
+                    roleB = "Guardian";
+                    roleC = "Child";
+                } else if ("DEPENDENT_CHILD".equalsIgnoreCase(chosenEntry.getId())) {
+                    roleB = "Child";
+                    roleC = "Guardian";
+                } else if ("SPOUSE".equalsIgnoreCase(chosenEntry.getId())) {
+                    roleB = "Spouse";
+                    roleC = "Spouse";
+                } else if ("ELDER_CARE".equalsIgnoreCase(chosenEntry.getId())) {
+                    roleB = "Elder Care";
+                    roleC = "Guardian";
                 } else {
-                    // Friends Selection from SSOT Catalog
-                    List<DeviceRoleEntry> friendEntries = DeviceRoleCatalog.INSTANCE.getFRIEND_ROLES();
-                    String[] friendRoles = new String[friendEntries.size()];
-                    for (int i = 0; i < friendEntries.size(); i++) {
-                        DeviceRoleEntry entry = friendEntries.get(i);
-                        friendRoles[i] = entry.getIcon() + " " + entry.getTitle() + "\n   " + entry.getDescription();
-                    }
-                    android.app.AlertDialog frDialog = new android.app.AlertDialog.Builder(this)
-                        .setTitle("🤝 Friends Role: " + devBName)
-                        .setItems(friendRoles, (fDialog, frWhich) -> {
-                            fDialog.dismiss();
-                            if (!isSafe()) return;
-                            DeviceRoleEntry chosenEntry = friendEntries.get(frWhich);
-                            String roleB = chosenEntry.getTitle();
-                            String roleC = chosenEntry.getTitle();
-                            showSharingPermissionsWizardForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, false, chosenEntry.getIcon(), chosenEntry.getDescription());
-                        })
-                        .setNegativeButton("BACK", (d, w) -> showRelationshipChoiceDialogForNode(devBUid, devBName, devCUid, devCName))
-                        .create();
-                    showSafeDialog(frDialog);
+                    roleB = chosenEntry.getTitle();
+                    roleC = chosenEntry.getTitle();
                 }
-            })
-            .setNegativeButton("CANCEL", null)
-            .create();
-        showSafeDialog(catDialog);
+            } else {
+                roleB = chosenEntry.getTitle();
+                roleC = chosenEntry.getTitle();
+            }
+            showSharingPermissionsWizardForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, chosenEntry.isFamily(), chosenEntry.getIcon(), chosenEntry.getDescription());
+        });
     }
 
-    /**
-     * [Variables] devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, icon, desc, container, pad, header, sub, lp, permissions, gpsSwitch, space, sosSwitch
-     * [Constants] None
-     * [Dependencies] UiArchitect, BaseActivityJava, AlertDialog
-     * [Integration Points] FamilyFriendsActivity, PairingRepository
-     * Step 3: Interactive Stepped Wizard UI Controls for Device Sharing & Permissions.
-     */
     private void showSharingPermissionsWizardForNode(String devBUid, String devBName, String devCUid, String devCName, String roleB, String roleC, boolean isFamily, String icon, String desc) {
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        int pad = scale(16);
-        container.setPadding(pad, pad, pad, pad);
-
-        TextView header = new TextView(this);
-        header.setText(icon + " " + roleB + " ↔ " + roleC);
-        header.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
-        header.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        header.setTextColor(getTextColor());
-        container.addView(header);
-
-        TextView sub = new TextView(this);
-        sub.setText("Connecting " + devBName + " with " + devCName + "\n" + desc);
-        sub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
-        sub.setTextColor(getSecondaryTextColor());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, scale(6), 0, scale(12));
-        sub.setLayoutParams(lp);
-        container.addView(sub);
-
-        // 🛡️ DYNAMIC PERMISSION BASELINE (Configurable in Settings, Deny-by-default SSOT)
-        boolean defGps = com.jdroidx.jfindme.utils.RegistryManager.getDefaultSharingGps(this);
-        boolean defSos = com.jdroidx.jfindme.utils.RegistryManager.getDefaultSharingSos(this);
-        final boolean[] permissions = new boolean[]{defGps, defSos};
-
-        View gpsSwitch = UiArchitect.createSwitchWithLabel(this, "🛰️ GPS Telemetry Sharing", "Live location tracking & history exchange", defGps, isChecked -> permissions[0] = isChecked);
-        container.addView(gpsSwitch);
-
-        View space = new View(this);
-        space.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, scale(8)));
-        container.addView(space);
-
-        View sosSwitch = UiArchitect.createSwitchWithLabel(this, "🚨 Emergency SOS Sharing", "Emergency siren override & distress broadcasts", defSos, isChecked -> permissions[1] = isChecked);
-        container.addView(sosSwitch);
-
-        android.app.AlertDialog permDialog = new android.app.AlertDialog.Builder(this)
-            .setTitle(getString(com.jdroidx.jfindme.R.string.title_familyfriends_share_permissions_step_3_of))
-            .setView(container)
-            .setPositiveButton("CONNECT NOW", (dialog, which) -> {
-                dialog.dismiss();
-                if (!isSafe()) return;
-                executeDirectBToCConnectionForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, permissions[0], permissions[1]);
-            })
-            .setNegativeButton("BACK", (dialog, which) -> {
-                dialog.dismiss();
-                if (!isSafe()) return;
-                showRelationshipChoiceDialogForNode(devBUid, devBName, devCUid, devCName);
-            })
-            .create();
-        showSafeDialog(permDialog);
+        UiArchitect.showStep3SharingPermissionsDialog(
+            this, devBName, devCName, roleB, roleC, isFamily, icon, desc,
+            (allowGps, allowSos) -> executeDirectBToCConnectionForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, allowGps, allowSos),
+            () -> showRelationshipChoiceDialogForNode(devBUid, devBName, devCUid, devCName)
+        );
     }
 
     // [Variables] devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, selfDevId, myGrp, STANDARD_SYNC_TIMEOUT_MS, startTime, isFinished, timeoutHandler, timeoutRunnable, latency, metaMsg, reasonMsg, failMsg
@@ -1498,9 +1410,10 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         repoLocal.saveRosterNode(devBUid, devBName, roleB, "LIVE", false, !isFamily);
         repoLocal.saveRosterNode(devCUid, devCName, roleC, "LIVE", false, !isFamily);
 
-        int permMask = (allowGps ? 0x01 : 0x00) | (allowSos ? 0x08 : 0x00);
+        int permMask = (allowGps ? com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GPS : 0x00)
+            | (allowSos ? com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_SIREN : 0x00);
         String shareId = "DSH_" + devBUid + "_" + devCUid;
-        repoLocal.upsertDeviceSharing(shareId, devBUid, devCUid, selfDevId, roleB, permMask);
+        repoLocal.upsertDeviceSharing(shareId, devBUid, devCUid, selfDevId, roleB, permMask, "REQUESTED", false);
         repoLocal.updateMemberPermissionsMask(devCUid, permMask);
 
         try {
@@ -1517,16 +1430,6 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             );
             sLocalDb.appendValidLinkedAgent(devBUid, devCUid);
             sLocalDb.appendValidLinkedAgent(devCUid, devBUid);
-            if (selfDevId != null && !selfDevId.isEmpty()) {
-                if (!selfDevId.equalsIgnoreCase(devBUid)) {
-                    sLocalDb.appendValidLinkedAgent(selfDevId, devBUid);
-                    sLocalDb.appendValidLinkedAgent(devBUid, selfDevId);
-                }
-                if (!selfDevId.equalsIgnoreCase(devCUid)) {
-                    sLocalDb.appendValidLinkedAgent(selfDevId, devCUid);
-                    sLocalDb.appendValidLinkedAgent(devCUid, selfDevId);
-                }
-            }
         } catch (Exception ex) {
             com.jdroidx.jfindme.utils.SystemLogger.e(TAG, "Local pairing log notice: " + ex.getMessage());
         }
@@ -1593,7 +1496,8 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                 public void onSyncFailed(String errorMessage) {
                     com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "Background sync failed: " + errorMessage);
                 }
-            }
+            },
+            permMask
         );
     }
 
@@ -1906,34 +1810,37 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         String hostAgentId = DeviceIdentityHelper.getOrGenerateAgentId(this);
         String hostGroup = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(this);
 
-        Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_familyfriends_generating_time_limited_circle), Toast.LENGTH_SHORT).show();
-        PairingRepository.createCircleInviteCode(hostAgentId, hostGroup, "MEMBER", code -> {
-            runOnUiThread(() -> {
-                if (code == null || code.trim().isEmpty()) {
-                    UiArchitect.showValidationDialog(this, "Generation Failed", "Could not generate circle invite code. Please check your internet connection.", null);
-                    return;
-                }
-                AlertDialog codeDialog = new AlertDialog.Builder(this)
-                    .setTitle("Circle Invite Code")
-                    .setMessage("Share this 6-character code with your family member or friend to instantly join your circle (Valid for 48 Hours):\n\n" +
-                                "🔑 CODE: " + code + "\n\n" +
-                                "They can enter this code in Network Gateway to pair without hardware conflicts.")
-                    .setPositiveButton("COPY CODE", (d, w) -> {
-                        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                        android.content.ClipData clip = android.content.ClipData.newPlainText("jFindMe Circle Code", code);
-                        clipboard.setPrimaryClip(clip);
-                        Toast.makeText(this, "Code " + code + " copied to clipboard!", Toast.LENGTH_SHORT).show();
-                    })
-                    .setNeutralButton("SHARE", (d, w) -> {
-                        Intent shareIntent = new Intent(Intent.ACTION_SEND);
-                        shareIntent.setType("text/plain");
-                        shareIntent.putExtra(Intent.EXTRA_SUBJECT, "Join my jFindMe Circle");
-                        shareIntent.putExtra(Intent.EXTRA_TEXT, "Join my private family/friend circle on jFindMe! Use this 6-character invite code: " + code);
-                        startActivity(Intent.createChooser(shareIntent, "Share Circle Invite Code"));
-                    })
-                    .setNegativeButton("Done", null)
-                    .create();
-                showSafeDialog(codeDialog);
+        UiArchitect.showFamilyVsFriendsRoleDialog(this, "Invite Scenario: Family or Friends?", roleEntry -> {
+            String selectedRole = roleEntry.getTitle();
+            Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_familyfriends_generating_time_limited_circle), Toast.LENGTH_SHORT).show();
+            PairingRepository.createCircleInviteCode(hostAgentId, hostGroup, selectedRole, code -> {
+                runOnUiThread(() -> {
+                    if (code == null || code.trim().isEmpty()) {
+                        UiArchitect.showValidationDialog(this, "Generation Failed", "Could not generate circle invite code. Please check your internet connection.", null);
+                        return;
+                    }
+                    AlertDialog codeDialog = new AlertDialog.Builder(this)
+                        .setTitle("Circle Invite Code (" + selectedRole + ")")
+                        .setMessage("Share this 6-character code with your " + (roleEntry.isFamily() ? "family member" : "friend") + " to join as [" + selectedRole + "] (Valid for 48 Hours):\n\n" +
+                                    "🔑 CODE: " + code + "\n\n" +
+                                    "They can enter this code in Network Gateway to pair without hardware conflicts.")
+                        .setPositiveButton("COPY CODE", (d, w) -> {
+                            android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                            android.content.ClipData clip = android.content.ClipData.newPlainText("jFindMe Circle Code", code);
+                            clipboard.setPrimaryClip(clip);
+                            Toast.makeText(this, "Code " + code + " copied to clipboard!", Toast.LENGTH_SHORT).show();
+                        })
+                        .setNeutralButton("SHARE", (d, w) -> {
+                            Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                            shareIntent.setType("text/plain");
+                            shareIntent.putExtra(Intent.EXTRA_SUBJECT, "Join my jFindMe Circle");
+                            shareIntent.putExtra(Intent.EXTRA_TEXT, "Join my private circle on jFindMe as [" + selectedRole + "]! Use this 6-character invite code: " + code);
+                            startActivity(Intent.createChooser(shareIntent, "Share Circle Invite Code"));
+                        })
+                        .setNegativeButton("Done", null)
+                        .create();
+                    showSafeDialog(codeDialog);
+                });
             });
         });
     }

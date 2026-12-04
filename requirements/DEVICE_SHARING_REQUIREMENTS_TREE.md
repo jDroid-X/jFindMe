@@ -240,6 +240,58 @@ ROOT: APPLICATION MASTER PLAN
      │    │         ├── 🗄️ [Master DB [Online]]₆․₁․₁․₁․₂: Firebase RTDB `/telemetry_failover/{deviceId}`
      │    │         ├── 🗄️ [Sub Master/Fact DB]₆․₁․₁․₁․₃: `change_log` (entity_type = 'SYNC_TIMEOUT_FALLBACK')
      │    │         └── 🗄️ [Transaction DB]₆․₁․₁․₁․₄: `sys_log.sync_watchdog_timeout`
+     │
+├── 💼 [BR]₇: Inbound Device Sharing Invitation & Explicit Consent Gate (Accept / Decline)
+│    ├── 🖱️ [EL]₇․₁: Inbound Invitation Notification & Deep-Link Action
+│    │    ├── 🖥️ [FE]₇․₁․₁: Consent Confirmation Dialog (`MapActivity.handleIncomingDeviceSharingInvitation`)
+│    │    │    ├── Validation & Conditional Rules:
+│    │    │    │    ├── FR₇․₁․₁․₁: Tapping a Device Sharing notification (`EXTRA_DEVICE_SHARING_ID`) opens an explicit Accept / Decline dialog showing sharer name, device ID, and requested role.
+│    │    │    │    └── FR₇․₁․₁․₂: Pending invitations NEVER activate telemetry sharing (`is_active = 0`) until the recipient taps ACCEPT.
+│    │    │    ├── Testing Scenarios:
+│    │    │    │    ├── Pass: Tapping ACCEPT marks `STAGE_ACCEPTED`, enables telemetry, and dispatches `ACKNOWLEDGED` ACK.
+│    │    │    │    └── Fail: Tapping DECLINE marks `STAGE_DECLINED`, keeps `is_active = 0`, and notifies sharer.
+│    │    │    └── ⚙️ [BE]₇․₁․₁․₁: Invitation Listener & Consent Dispatcher (`TrackingService.sharingListener`, `PairingRepository.acceptDeviceSharingInvitation`)
+│    │    │         ├── 🗄️ [Master DB [Offline]]₇․₁․₁․₁․₁: SQLite `device_sharing` (`status = 'PENDING'`, `is_active = 0`)
+│    │    │         ├── 🗄️ [Master DB [Online]]₇․₁․₁․₁․₂: Firebase RTDB `/devices/{recipient}/device_sharing_invitations/{shareId}`
+│    │    │         ├── 🗄️ [Sub Master/Fact DB]₇․₁․₁․₁․₃: `device_sharing_transactions` (`STAGE_ACCEPTED` / `STAGE_DECLINED`)
+│    │    │         └── 🗄️ [Transaction DB]₇․₁․₁․₁․₄: `sys_log.invitation_consent`
+│
+├── 💼 [BR]₈: Privacy Boundary & Pairwise Isolation Engine (Zero Non-Connected Leakage)
+│    ├── 🖱️ [EL]₈․₁: Pairwise Graph & Permissions Bitmask Enforcement
+│    │    ├── 🖥️ [FE]₈․₁․₁: Scoped Roster & Live Map Marker Filter (`FamilyFriendsViewModel`, `MapActivity`)
+│    │    │    ├── Validation & Conditional Rules:
+│    │    │    │    ├── FR₈․₁․₁․₁: Non-host devices only render and subscribe to peers with a verified direct pairing (`paired_with`, `direct_pairs`, or `isDevicePairedWith`).
+│    │    │    │    └── FR₈․₁․₁․₂: Friends (`DIRECT_PAIR_ONLY`) are strictly isolated from transitive family circle members.
+│    │    │    └── ⚙️ [BE]₈․₁․₁․₁: Pairwise Isolation & Bitmask Gate (`LocationRepository`, `PrivacyEngine`, `DatabaseHelper.getConnectedDeviceIds`, `database.rules.json`)
+│    │    │         ├── Logic & Business Rules:
+│    │    │         │    ├── BFR₈․₁․₁․₁․₁: `linkDevicesWithRoles` must never inject `selfDevId` into `B ↔ C` `valid_linked_agents` or `DevicePairingTable` when `selfDevId` is not an endpoint.
+│    │    │         │    ├── BFR₈․₁․₁․₁․₂: `DatabaseHelper.getConnectedDeviceIds(focal)` only reads `valid_linked_agents` where `uid_1 == focal`.
+│    │    │         │    └── BFR₈․₁․₁․₁․₃: Firebase RTDB `device/live/.read` blocks access when `permissions_mask == '0x00'`.
+│    │    │         ├── 🗄️ [Master DB [Offline]]₈․₁․₁․₁․₁: SQLite `device_sharing`, `device_pairings`
+│    │    │         ├── 🗄️ [Master DB [Online]]₈․₁․₁․₁․₂: Firebase RTDB `/devices/{id}/relationships/{peerId}/permissions_mask`
+│    │    │         ├── 🗄️ [Sub Master/Fact DB]₈․₁․₁․₁․₃: `change_log` (`PRIVACY_ISOLATION_GUARD`)
+│    │    │         └── 🗄️ [Transaction DB]₈․₁․₁․₁․₄: `sys_log.privacy_gate`
+│
+├── 💼 [BR]₉: Lifecycle Revocation, Unlink, 24h Expiry & Audit Ledger
+│    ├── 🖱️ [EL]₉․₁: Revoke / Unlink / Audit History Affordance
+│    │    ├── 🖥️ [FE]₉․₁․₁: Unlink Peer Dialog & Audit History Viewer (`FamilyFriendsActivity.showUnlinkPeerDialogForNode`, `NetworkGatewayActivity.showDeviceSharingHistoryDialog`)
+│    │    │    └── ⚙️ [BE]₉․₁․₁․₁: Revocation & 24h TTL Sentinel (`PairingRepository.unlinkPeerDevices`, `revokeDeviceSharingSession`, `armPersistent24hAckSentinel`)
+│    │    │         ├── 🗄️ [Master DB [Offline]]₉․₁․₁․₁․₁: SQLite `device_sharing` (`REVOKED` / `EXPIRED`, `is_active = 0`)
+│    │    │         ├── 🗄️ [Master DB [Online]]₉․₁․₁․₁․₂: Firebase RTDB `relationships/{peer}` & `direct_pairs` cleanup + `UNLINK` command
+│    │    │         ├── 🗄️ [Sub Master/Fact DB]₉․₁․₁․₁․₃: `device_sharing_transactions` (`STAGE_REVOKED` / `STAGE_EXPIRED`)
+│    │    │         └── 🗄️ [Transaction DB]₉․₁․₁․₁․₄: `sys_log.sharing_revoked`
+│
+└── 💼 [BR]₁₀: Unified Family vs Friends Scenario & Role Selector (SSOT `DeviceRoleCatalog`)
+     ├── 🖱️ [EL]₁₀․₁: Two-Tier Scenario Picker (`Family` vs `Friends`)
+     │    ├── 🖥️ [FE]₁₀․₁․₁: Unified Role Dialog (`UiArchitect.showFamilyVsFriendsRoleDialog`)
+     │    │    ├── Validation & Conditional Rules:
+     │    │    │    ├── FR₁₀․₁․₁․₁: Every sharing/pairing flow (`Share Device with Peer`, `Generate Pairing Code`, `Circle Invite Code`, `Network Gateway Join`) must present the 2-tier `Family` vs `Friends` selector instead of hardcoding `CO_GUARDIAN` or `MEMBER`.
+     │    │    │    └── FR₁₀․₁․₁․₂: Family roles (`Co-Parent`, `Dependent Child`, `Spouse`, `Elder Care`) and Friends roles (`Close Friend`, `Colleague`, `Neighbor`) are sourced from `DeviceRoleCatalog` SSOT.
+     │    │    └── ⚙️ [BE]₁₀․₁․₁․₁: Role-to-Mask & Scope Resolver (`PrivacyEngine.resolveDefaultPermissionsMaskForRole`, `isFriendOrRestrictedRole`)
+     │    │         ├── 🗄️ [Master DB [Offline]]₁₀․₁․₁․₁․₁: SQLite `group_members.permissions_mask`, `device_sharing.relationship_type`
+     │    │         ├── 🗄️ [Master DB [Online]]₁₀․₁․₁․₁․₂: Firebase RTDB `membership/permissions_mask` & `membership/scope`
+     │    │         ├── 🗄️ [Sub Master/Fact DB]₁₀․₁․₁․₁․₃: `change_log` (`ROLE_SCENARIO_ASSIGNED`)
+     │    │         └── 🗄️ [Transaction DB]₁₀․₁․₁․₁․₄: `sys_log.role_scenario`
 ```
 
 ---

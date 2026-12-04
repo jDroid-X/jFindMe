@@ -103,7 +103,7 @@ class LocationWatchdogWorker(context: Context, params: WorkerParameters) : Corou
                         accuracy = loc.accuracy,
                         altitude = loc.altitude,
                         timestamp = com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp(System.currentTimeMillis()),
-                        userName = prefs.getString("user_nickname", "Active Tracker") ?: "Active Tracker",
+                        userName = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(applicationContext),
                         avatar_id = resolvedAvatarId
                     )
                     repository.updateMyLocation(userLoc)

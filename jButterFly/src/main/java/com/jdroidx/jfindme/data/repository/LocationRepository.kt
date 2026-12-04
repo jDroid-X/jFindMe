@@ -383,6 +383,16 @@ class LocationRepository(internal val context: Context) {
             ))
             return
         }
+        if (!isSelf && !com.jdroidx.jfindme.engine.security.PrivacyEngine.isCapabilityAllowedForPeer(context, cleanId, com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GPS)) {
+            SystemLogger.w("LocationRepository", "Dropping telemetry packet for unauthorized/role-restricted peer: $cleanId")
+            latestLocations.remove(cleanId)
+            latestLocations.remove(resolvedId)
+            _userLocations.postValue(latestLocations.values.sortedWith(
+                compareByDescending<UserLocation> { it.isSosActive }
+                    .thenByDescending { it.getLongTimestamp() }
+            ))
+            return
+        }
 
         // 🛡️ GATE 1 MINOR PROTECTION: Mask raw GPS coordinates in logging for dynamic prime child target
         val primeTarget = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetDeviceId(context))
@@ -648,13 +658,15 @@ class LocationRepository(internal val context: Context) {
                 }
             }
 
-            // 🧸 PRIME OBJECTIVE: Dynamically anchor Child / Protected Ward target via RegistryManager
+            // 🧸 PRIME OBJECTIVE: Dynamically anchor Child / Protected Ward target ONLY if Host or explicitly paired
             val primeTarget = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetDeviceId(context)
-            if (primeTarget.isNotBlank() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, primeTarget)) {
+            if (primeTarget.isNotBlank() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, primeTarget) &&
+                (isHost || localDb.isDevicePairedWith(focalAgentId, primeTarget))) {
                 addTarget(primeTarget)
             }
             val circleHost = com.jdroidx.jfindme.utils.RegistryManager.getCircleHostDeviceId(context)
-            if (circleHost.isNotBlank() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, circleHost)) {
+            if (circleHost.isNotBlank() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, circleHost) &&
+                (isHost || localDb.isDevicePairedWith(focalAgentId, circleHost))) {
                 addTarget(circleHost)
             }
 
@@ -1203,12 +1215,21 @@ class LocationRepository(internal val context: Context) {
                                         }
                                     }
 
-                                    // 3. 🚀 CIRCLE MEMBERS & DEVICES SSOT: Include all active circle members and devices (filtering decommissioned and unlinked nodes)
+                                    // 3. 🚀 CIRCLE MEMBERS & DEVICES SSOT: Host sees non-restricted circle members; non-host peers ONLY see directly paired devices
+                                    val isHostNode = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, finalId)
                                     val membersSnap = relSnap.child("members")
                                     membersSnap.children.forEach { mSnap ->
                                         val mId = mSnap.key
                                         val cleanMId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(mId)
-                                        if (!mId.isNullOrEmpty() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanMId) && !localDb.isDeviceDeleted(cleanMId) && !localDb.isDeviceDeleted(mId) && !csv.contains("$mId,")) {
+                                        val mScope = mSnap.child("scope").getValue(String::class.java) ?: ""
+                                        val mRole = mSnap.child("role").getValue(String::class.java) ?: ""
+                                        val isRestrictedPeer = mScope.equals("DIRECT_PAIR_ONLY", true) ||
+                                            com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(mRole)
+                                        val isDirectlyPaired = (!isRestrictedPeer && isHostNode) ||
+                                            relSnap.child("devices").child(finalId).child("paired_with").hasChild(mId ?: "") ||
+                                            relSnap.child("direct_pairs").child(finalId).child(mId ?: "").getValue(Boolean::class.java) == true ||
+                                            localDb.isDevicePairedWith(finalId, cleanMId)
+                                        if (isDirectlyPaired && !mId.isNullOrEmpty() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanMId) && !localDb.isDeviceDeleted(cleanMId) && !localDb.isDeviceDeleted(mId) && !csv.contains("$mId,")) {
                                             csv.append(mId).append(",")
                                         }
                                     }
@@ -1216,7 +1237,15 @@ class LocationRepository(internal val context: Context) {
                                     devicesSnap.children.forEach { dSnap ->
                                         val dId = dSnap.key
                                         val cleanDId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(dId)
-                                        if (!dId.isNullOrEmpty() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanDId) && !localDb.isDeviceDeleted(cleanDId) && !localDb.isDeviceDeleted(dId) && !csv.contains("$dId,")) {
+                                        val dScope = dSnap.child("membership").child("scope").getValue(String::class.java) ?: ""
+                                        val dRole = dSnap.child("membership").child("role").getValue(String::class.java) ?: ""
+                                        val isRestrictedPeer = dScope.equals("DIRECT_PAIR_ONLY", true) ||
+                                            com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(dRole)
+                                        val isDirectlyPaired = (!isRestrictedPeer && isHostNode) ||
+                                            dSnap.child("paired_with").hasChild(finalId) ||
+                                            relSnap.child("direct_pairs").child(finalId).child(dId ?: "").getValue(Boolean::class.java) == true ||
+                                            localDb.isDevicePairedWith(finalId, cleanDId)
+                                        if (isDirectlyPaired && !dId.isNullOrEmpty() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanDId) && !localDb.isDeviceDeleted(cleanDId) && !localDb.isDeviceDeleted(dId) && !csv.contains("$dId,")) {
                                             csv.append(dId).append(",")
                                         }
                                     }
@@ -1408,6 +1437,13 @@ class LocationRepository(internal val context: Context) {
 
     fun fetchHistory(userId: String, startTs: Long, endTs: Long, callback: (List<UserLocation>) -> Unit) {
         val repo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
+        val selfId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+        val cleanTargetId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(userId)
+        if (cleanTargetId != selfId && !com.jdroidx.jfindme.engine.security.PrivacyEngine.isCapabilityAllowedForPeer(context, cleanTargetId, com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_HISTORY)) {
+            SystemLogger.w("LocationRepository", "Blocked history access for peer without PERM_HISTORY: $cleanTargetId")
+            Handler(Looper.getMainLooper()).post { callback(emptyList()) }
+            return
+        }
         val localPoints = repo.getRawHistoryPoints(userId, startTs, endTs)
 
         if (!FirebaseComm.isAuthenticated()) {

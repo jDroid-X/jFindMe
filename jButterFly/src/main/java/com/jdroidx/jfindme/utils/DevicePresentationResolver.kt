@@ -325,10 +325,6 @@ object DevicePresentationResolver {
                 return dynamicRole
             }
 
-            if (isHost && !isSelf) {
-                return "Master Guardian"
-            }
-
             try {
                 val db = DatabaseHelper.getInstance(context)
                 val dbRole = db.getRoleForDevice(deviceId) ?: db.getRoleForDevice(cleanDev)
@@ -346,6 +342,10 @@ object DevicePresentationResolver {
                     return if ((cRole.equals("ADMIN", true) || cRole.equals("CO_GUARDIAN", true) || cRole.equals("CO-GUARDIAN", true)) && !isHost) "Co-Guardian" else cRole
                 }
             } catch (ignored: Exception) {}
+
+            if (isHost && !isSelf) {
+                return "Master Guardian"
+            }
 
             if (isSelf) {
                 val famRole = RegistryManager.getRoleFamily(context, "")

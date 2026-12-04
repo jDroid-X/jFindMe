@@ -455,7 +455,7 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
 
         try {
             val db = DeviceRepository.getInstance(getApplication())
-            val nick = prefs.getString("user_nickname", "Active Tracker") ?: "Active Tracker"
+            val nick = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(getApplication())
             db.updateDeviceIdentityAndAvatar(finalId, nick, resolvedAvatarId)
         } catch (e: Exception) {}
 
@@ -464,7 +464,7 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
         com.jdroidx.jfindme.engine.sync.AvatarSyncEngine.propagateAvatarUpdate(
             finalId,
             resolvedAvatarId,
-            prefs.getString("user_nickname", "Active Tracker") ?: "Active Tracker"
+            com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(getApplication())
         )
             FirebaseComm.logChange(finalId, FirebaseComm.LOG_ITEM_PROFILE, "AVATAR_EQUIP", finalId, updates)
     }

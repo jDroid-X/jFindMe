@@ -310,8 +310,12 @@ object LocalPairingManager {
         val db = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
         val effectiveGroup = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context)
 
-        // 1. OFFLINE-FIRST RESILIENCE: Immediately persist bilateral pairing in local SQLite SSOT
+        // 1. OFFLINE-FIRST RESILIENCE: Revive any previously unlinked/decommissioned node & persist bilateral pairing in local SQLite SSOT
         try {
+            db.reviveRosterNode(hostDeviceId, effectiveGroup)
+            db.reviveRosterNode(childDeviceId, effectiveGroup)
+            db.appendValidLinkedAgent(hostDeviceId, childDeviceId)
+            db.appendValidLinkedAgent(childDeviceId, hostDeviceId)
             db.logDevicePairing(
                 hostDeviceId,
                 "Local Host",
@@ -322,7 +326,10 @@ object LocalPairingManager {
                 childRole,
                 effectiveGroup
             )
-            val isFriend = childRole.equals("Friends", ignoreCase = true)
+            val isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(childRole)
+            val maskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(
+                com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(childRole)
+            )
             db.saveRosterNode(
                 childDeviceId,
                 childName,
@@ -334,9 +341,11 @@ object LocalPairingManager {
                 uid2 = null,
                 connectedDeviceId = childDeviceId,
                 qrCode = null,
-                avatarId = "1"
+                avatarId = "1",
+                activeGroupId = effectiveGroup,
+                permissionsMask = maskHex
             )
-            db.updateCitizenRole(childDeviceId, childRole, if (isFriend) "Friends" else "None", isFriend)
+            db.updateCitizenRole(childDeviceId, childRole, if (isFriend) "Friends" else "None", isFriend, effectiveGroup)
             androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(context)
                 .sendBroadcast(android.content.Intent("ACTION_ROSTER_REFRESH"))
             SystemLogger.i("LocalPairingManager", "Offline-first SQLite pairing persisted for $childDeviceId ($childRole)")
@@ -344,21 +353,29 @@ object LocalPairingManager {
             SystemLogger.e("LocalPairingManager", "Failed local SQLite logDevicePairing", e)
         }
 
-        // 2. Opportunistic Cloud Mirroring (Non-blocking for pure offline P2P)
+        // 2. Opportunistic Cloud Mirroring (Non-blocking for pure offline P2P, aligned to canonical Group Mesh schema)
         val now = com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp()
+        val nowMs = System.currentTimeMillis()
+        val cleanGroup = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(effectiveGroup)
         val updates = hashMapOf<String, Any>(
             "${com.jdroidx.jfindme.data.remote.FirebaseComm.NODE_DEVICES}/$hostDeviceId/relationships/$childDeviceId" to mapOf(
                 "role" to childRole,
                 "name" to childName,
+                "group" to cleanGroup,
                 "linked_at" to now
             ),
             "${com.jdroidx.jfindme.data.remote.FirebaseComm.NODE_DEVICES}/$childDeviceId/relationships/$hostDeviceId" to mapOf(
                 "role" to hostRole,
                 "name" to "Host Admin",
+                "group" to cleanGroup,
                 "linked_at" to now
             ),
-            "${com.jdroidx.jfindme.data.remote.FirebaseComm.NODE_RELATIONSHIPS}/$hostDeviceId/$childDeviceId" to true,
-            "${com.jdroidx.jfindme.data.remote.FirebaseComm.NODE_RELATIONSHIPS}/$childDeviceId/$hostDeviceId" to hostRole
+            "${com.jdroidx.jfindme.data.remote.FirebaseComm.NODE_RELATIONSHIPS}/$cleanGroup/direct_pairs/$hostDeviceId/$childDeviceId" to true,
+            "${com.jdroidx.jfindme.data.remote.FirebaseComm.NODE_RELATIONSHIPS}/$cleanGroup/direct_pairs/$childDeviceId/$hostDeviceId" to true,
+            "${com.jdroidx.jfindme.data.remote.FirebaseComm.NODE_RELATIONSHIPS}/$cleanGroup/devices/$childDeviceId/identity/name" to childName,
+            "${com.jdroidx.jfindme.data.remote.FirebaseComm.NODE_RELATIONSHIPS}/$cleanGroup/devices/$childDeviceId/membership/role" to childRole,
+            "${com.jdroidx.jfindme.data.remote.FirebaseComm.NODE_RELATIONSHIPS}/$cleanGroup/devices/$childDeviceId/membership/status" to "Active",
+            "${com.jdroidx.jfindme.data.remote.FirebaseComm.NODE_RELATIONSHIPS}/$cleanGroup/signals/refresh_roster" to nowMs
         )
 
         com.jdroidx.jfindme.data.remote.FirebaseComm.database.reference.updateChildren(updates).addOnSuccessListener {

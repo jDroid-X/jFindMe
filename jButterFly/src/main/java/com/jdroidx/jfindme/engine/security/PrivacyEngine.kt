@@ -125,4 +125,97 @@ object PrivacyEngine {
         val mode = prefs.getString("current_visibility", VisibilityMode.PUBLIC.name)
         return mode == VisibilityMode.GHOST_MODE.name
     }
+
+    // 🛡️ SSOT Pairwise Role-Option Permission Bitmask Constants (0x01=GPS, 0x02=History, 0x04=Siren, 0x08=Geofence)
+    const val PERM_GPS = 0x01
+    const val PERM_HISTORY = 0x02
+    const val PERM_SIREN = 0x04
+    const val PERM_GEOFENCE = 0x08
+    const val PERM_ALL_FAMILY = PERM_GPS or PERM_HISTORY or PERM_SIREN or PERM_GEOFENCE
+    const val PERM_ADMIN = 0xFF
+
+    /**
+     * [Variables] roleNorm | [Constants] PERM_GPS, PERM_GEOFENCE, PERM_ALL_FAMILY | [Dependencies] None | [Integration Points] FirebasePairingManager, PairingRepository, LocalPairingManager, LocationRepository
+     * SSOT Role-to-Permission-Mask resolver: enforces least-privilege sharing based on the chosen pairing option.
+     */
+    @JvmStatic
+    fun resolveDefaultPermissionsMaskForRole(role: String?): Int {
+        val roleNorm = role?.trim()?.lowercase(java.util.Locale.US) ?: ""
+        return when {
+            roleNorm.contains("friend") || roleNorm.contains("guest") || roleNorm.contains("temp") -> PERM_GPS
+            roleNorm.contains("child") || roleNorm.contains("kid") || roleNorm.contains("dependent") -> PERM_GPS or PERM_GEOFENCE
+            roleNorm.contains("spouse") || roleNorm.contains("partner") || roleNorm.contains("guardian") ||
+                roleNorm.contains("parent") || roleNorm.contains("owner") || roleNorm.contains("admin") ||
+                roleNorm.contains("family") || roleNorm.contains("elder") -> PERM_ALL_FAMILY
+            else -> PERM_GPS
+        }
+    }
+
+    @JvmStatic
+    fun isFriendOrRestrictedRole(role: String?): Boolean {
+        val roleNorm = role?.trim()?.lowercase(java.util.Locale.US) ?: ""
+        return roleNorm.contains("friend") ||
+            roleNorm.contains("guest") ||
+            roleNorm.contains("temp") ||
+            roleNorm.contains("colleague") ||
+            roleNorm.contains("peer") ||
+            roleNorm.contains("neighbor") ||
+            roleNorm.contains("acquaintance")
+    }
+
+    @JvmStatic
+    fun formatPermissionsMask(mask: Int): String = String.format(java.util.Locale.US, "0x%02X", mask)
+
+    @JvmStatic
+    fun parsePermissionsMask(raw: Any?, fallbackRole: String? = null): Int {
+        val str = raw?.toString()?.trim()
+        if (!str.isNullOrEmpty()) {
+            try {
+                return if (str.startsWith("0x", ignoreCase = true)) {
+                    str.substring(2).toInt(16)
+                } else {
+                    str.toInt()
+                }
+            } catch (_: Exception) {}
+        }
+        return resolveDefaultPermissionsMaskForRole(fallbackRole)
+    }
+
+    /**
+     * [Variables] cleanPeerId, selfId, db, members, match, effectiveMask | [Constants] PERM_GPS | [Dependencies] DeviceIdentityHelper, RegistryManager, DeviceRepository | [Integration Points] LocationRepository, MasterDataSyncSentinel
+     * Verifies both active pairwise membership AND that the peer's granted permissions_mask permits the requested capability bit.
+     */
+    @JvmStatic
+    fun isCapabilityAllowedForPeer(context: Context, peerAgentId: String?, requiredBit: Int): Boolean {
+        if (peerAgentId.isNullOrBlank()) return false
+        val cleanPeerId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(peerAgentId)
+        val selfId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+        if (cleanPeerId == selfId) return true
+        if (com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanPeerId)) return false
+
+        val db = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
+        if (db.isDeviceDeleted(cleanPeerId) || db.isDeviceDeleted(peerAgentId)) return false
+
+        val activeGroup = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context)
+        val groupRoster = db.getOfflineRoster(activeGroup)
+        val roster = if (groupRoster.isNotEmpty()) groupRoster else db.getOfflineRoster(null)
+        val match = roster.firstOrNull { row ->
+            val rowU1 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["uid_1"]?.toString())
+            val rowU2 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["uid_2"]?.toString())
+            val rowConn = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["connected_id"]?.toString())
+            rowU1 == cleanPeerId || rowU2 == cleanPeerId || rowConn == cleanPeerId
+        } ?: db.getOfflineRoster(null).firstOrNull { row ->
+            val rowU1 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["uid_1"]?.toString())
+            val rowU2 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["uid_2"]?.toString())
+            val rowConn = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["connected_id"]?.toString())
+            rowU1 == cleanPeerId || rowU2 == cleanPeerId || rowConn == cleanPeerId
+        } ?: return false
+
+        val status = match["status"]?.toString() ?: ""
+        if (status.equals("DELETED", true) || status.equals("UNLINKED", true)) return false
+
+        val role = match["role_type"]?.toString() ?: match["role"]?.toString()
+        val effectiveMask = parsePermissionsMask(match["permissions_mask"], role)
+        return (effectiveMask and requiredBit) == requiredBit
+    }
 }

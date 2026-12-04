@@ -701,7 +701,7 @@ public class AvatarEditorActivity extends BaseActivityJava {
                         .setPositiveButton(isEquipped ? "EQUIPPED ✓" : "EQUIP AVATAR [✓]", (d, w) -> {
                             prefs.edit().putInt("equipped_avatar_id", baseId).apply();
                             
-                            String currentNick = prefs.getString("user_nickname", "Active Tracker");
+                            String currentNick = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
                             String agentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
                             
                             com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this)

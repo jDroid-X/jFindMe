@@ -228,21 +228,32 @@ class DeviceRepository private constructor(private val context: Context) {
     fun resolveFleetCandidates(
         excludedId: String,
         filterCoParentsOnly: Boolean = false
-    ): List<android.util.Pair<String, String>> = resolveFleetCandidates(setOf(excludedId), emptyList(), filterCoParentsOnly)
+    ): List<android.util.Pair<String, String>> = resolveFleetCandidates(setOf(excludedId), emptyList(), filterCoParentsOnly, false, null)
 
     @JvmOverloads
     fun resolveFleetCandidates(
         excludedIds: Set<String>,
         liveLocations: List<com.jdroidx.jfindme.data.model.UserLocation> = emptyList(),
-        filterCoParentsOnly: Boolean = false
+        filterCoParentsOnly: Boolean = false,
+        requireDirectPairWithSelf: Boolean = false,
+        excludeAlreadyPairedWithId: String? = null
     ): List<android.util.Pair<String, String>> {
         val candidates = mutableListOf<android.util.Pair<String, String>>()
+        val selfAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
         val seen = excludedIds.map { it.uppercase().trim() }.toMutableSet()
+        if (selfAgentId.isNotBlank()) seen.add(selfAgentId.uppercase().trim())
+
+        val isEligibleCandidate = { candidateUid: String ->
+            val clean = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(candidateUid)
+            val passSelfPair = !requireDirectPairWithSelf || db.isDevicePairedWith(selfAgentId, clean)
+            val passNotAlreadyPaired = excludeAlreadyPairedWithId.isNullOrBlank() || !db.isDevicePairedWith(excludeAlreadyPairedWithId, clean)
+            passSelfPair && passNotAlreadyPaired
+        }
 
         // 1. Live Locations
         for (ul in liveLocations) {
             val uid = ul.getResolvedUserId()
-            if (uid.isNotBlank() && !seen.contains(uid.uppercase())) {
+            if (uid.isNotBlank() && !seen.contains(uid.uppercase()) && isEligibleCandidate(uid)) {
                 if (filterCoParentsOnly) {
                     val r = (ul.role_family ?: "").lowercase()
                     if (!r.contains("guardian") && !r.contains("parent") && !r.contains("spouse") && !r.contains("admin")) {
@@ -261,7 +272,7 @@ class DeviceRepository private constructor(private val context: Context) {
         val offline = db.getOfflineRoster()
         for (node in offline) {
             val uid = node["uid_1"] as? String ?: node["connected_id"] as? String
-            if (!uid.isNullOrBlank() && !seen.contains(uid.uppercase())) {
+            if (!uid.isNullOrBlank() && !seen.contains(uid.uppercase()) && isEligibleCandidate(uid)) {
                 if (filterCoParentsOnly) {
                     val role = (node["role_type"] as? String ?: "").lowercase()
                     if (!role.contains("guardian") && !role.contains("parent") && !role.contains("spouse") && !role.contains("admin") && !role.contains("member")) {
@@ -282,7 +293,7 @@ class DeviceRepository private constructor(private val context: Context) {
         if (!filterCoParentsOnly) {
             val paired = db.getAllPairedDeviceIds()
             for (pid in paired) {
-                if (pid.isNotBlank() && !seen.contains(pid.uppercase())) {
+                if (pid.isNotBlank() && !seen.contains(pid.uppercase()) && isEligibleCandidate(pid)) {
                     seen.add(pid.uppercase())
                     var name = db.getDeviceCentricName(pid)
                     if (name.isBlank()) name = "Paired Device $pid"
@@ -389,8 +400,18 @@ class DeviceRepository private constructor(private val context: Context) {
         db.updateDeviceIdentityAndAvatar(deviceId, name, avatarId, notifyCloud)
     }
 
-    fun upsertDeviceSharing(shareId: String, sharerId: String, recipientId: String, senderId: String, role: String, permissionsMask: Int) {
-        db.upsertDeviceSharing(shareId, sharerId, recipientId, senderId, role, permissionsMask)
+    @JvmOverloads
+    fun upsertDeviceSharing(
+        shareId: String,
+        sharerId: String,
+        recipientId: String,
+        senderId: String,
+        role: String,
+        permissionsMask: Int,
+        status: String = "REQUESTED",
+        isActive: Boolean = false
+    ) {
+        db.upsertDeviceSharing(shareId, sharerId, recipientId, senderId, role, permissionsMask, status, isActive)
     }
 
     @JvmOverloads

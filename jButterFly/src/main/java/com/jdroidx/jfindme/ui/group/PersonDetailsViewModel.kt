@@ -329,32 +329,30 @@ class PersonDetailsViewModel : ViewModel() {
         if (payload["cloud_sync_enabled"] == "TRUE") mask = mask or 0x40
         localDb.updateMemberPermissionsMask(targetUid, mask)
         
-        // 🚀 Real-time Livemap Sync (Managed Target): Push identity override to the target's location node
+        // 🚀 Zero-Duplicity SSOT Sync: Write identity metadata ONCE to devices/{id}/profile, and ONLY device_ref + role to relationships/{grp}/members/{id}
         val targetName = crossValidatedPayload["fullName"] ?: "Asset Node"
         val targetAvatar = crossValidatedPayload["avatar_id"] ?: "butterfly"
-        val locSync = mapOf("userName" to targetName, "avatar_id" to targetAvatar)
+        val profileSync = mapOf(
+            "full_name" to targetName,
+            "display_name" to targetName,
+            "avatar_id" to targetAvatar,
+            "ts_modified" to System.currentTimeMillis()
+        )
         
         FirebaseComm.resolveHardwareIdentity(targetUid) { resolvedTargetAgent ->
             val finalTargetId = resolvedTargetAgent ?: targetUid
             if (FirebaseComm.isAgentIdValid(finalTargetId)) {
-                FirebaseComm.getLiveRef(finalTargetId).updateChildren(locSync)
+                FirebaseComm.getProfileRef(finalTargetId).updateChildren(profileSync)
                 
-                // Push to Group Roster if active
+                // Push lean reference + role/ACL to Group Roster if active
                 val myGrp = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE).getString("active_group", null)
                 if (myGrp != null) {
                     val rosterUpdate = mapOf(
-                        "name" to targetName,
-                        "avatar_id" to targetAvatar,
-                        "role" to (sRole ?: "Member")
+                        "device_ref" to "${FirebaseComm.NODE_DEVICES}/$finalTargetId",
+                        "role" to (sRole ?: "Member"),
+                        "permissions_mask" to String.format(java.util.Locale.US, "0x%02X", mask)
                     )
                     FirebaseComm.relationshipsRef.child(myGrp).child("members").child(finalTargetId).updateChildren(rosterUpdate)
-                    val deviceUpdate = mapOf(
-                        "identity/name" to targetName,
-                        "identity/avatar_id" to targetAvatar,
-                        "membership/role" to (sRole ?: "Member"),
-                        "membership/permissions_mask" to String.format(java.util.Locale.US, "0x%02X", mask)
-                    )
-                    FirebaseComm.relationshipsRef.child(myGrp).child("devices").child(finalTargetId).updateChildren(deviceUpdate)
                     // Send group signal
                     FirebaseComm.relationshipsRef.child(myGrp).child("signals").child("refresh_roster").setValue(System.currentTimeMillis())
                 }

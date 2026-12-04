@@ -2607,7 +2607,7 @@ public class SettingsActivity extends BaseActivityJava {
         } else if ("SUB_MOD_MESH".equals(subId)) {
             subTitle = "Circle Mesh & Pairing";
             content.addView(createScreenCard("NETWORK PAIRING GATEWAY", "Cloud PIN, QR Matrix Scanner & Nearby P2P Offline Discovery", "PAIRING", tv -> { badgeRosterTv = tv; if (cachedRosterCount >= 0) tv.setText(cachedRosterCount > 0 ? cachedRosterCount + " NODES" : "NO NODES"); }, com.jdroidx.jfindme.R.drawable.ic_pairing_matrix, v -> safeLaunch(NetworkGatewayActivity.class)));
-            content.addView(createScreenCard("DEVICE SHARING & MESH DELEGATION", "Delegate Access & Connect Peer Nodes via Master Orchestrator", "SHARING", null, com.jdroidx.jfindme.R.drawable.ic_pairing_matrix, v -> safeLaunch(FamilyFriendsActivity.class, intent -> intent.putExtra("OPEN_DEVICE_SHARING", true))));
+            content.addView(createScreenCard("DEVICE SHARING & MESH DELEGATION", "Open Device Sharing Hub: History, Metadata & Peer Sharing", "SHARING", null, com.jdroidx.jfindme.R.drawable.ic_pairing_matrix, v -> safeLaunch(com.jdroidx.jfindme.ui.group.DeviceSharingActivity.class, null)));
             content.addView(createScreenCard("FAMILY & FRIENDS ROSTER", "Multi-Tier Circle Management, Guardians & Social Circles", "CIRCLE", null, com.jdroidx.jfindme.R.drawable.ic_family_friends, v -> safeLaunch(FamilyFriendsActivity.class)));
             content.addView(createScreenCard("MEMBER DOSSIER & ACL", "Node Profile, Medical Notes & Granular Access Control List", "ACL", null, com.jdroidx.jfindme.R.drawable.ic_user_profile, v -> safeLaunch(PersonDetailsActivity.class)));
         } else if ("SUB_MOD_IDENTITY".equals(subId)) {

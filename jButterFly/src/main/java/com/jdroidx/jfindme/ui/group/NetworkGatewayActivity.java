@@ -2038,7 +2038,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                         if (batPctObj instanceof Number) batt = ((Number) batPctObj).intValue();
                     }
                     if (batt < 0) {
-                        Object telemBat = live.child("telemetry").child("battery_pct").getValue();
+                        Object telemBat = locSnap.child("telemetry").child("battery_pct").getValue();
                         if (telemBat instanceof Number) batt = ((Number) telemBat).intValue();
                     }
                     if (batt < 0 && liveLoc != null && liveLoc.getBatteryLevel() >= 0) {
@@ -2049,7 +2049,9 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                         if (prevBatt >= 0) batt = prevBatt;
                     }
 
-                    boolean isSos = Boolean.TRUE.equals(live.child("sos").getValue(Boolean.class)) || (liveLoc != null && liveLoc.isSosActive());
+                    boolean isSos = Boolean.TRUE.equals(locSnap.child("telemetry").child("is_sos").getValue(Boolean.class))
+                        || Boolean.TRUE.equals(live.child("sos").getValue(Boolean.class))
+                        || (liveLoc != null && liveLoc.isSosActive());
                     boolean curDeleted = db.isDeviceDeleted(finalUid);
                     boolean curPendingUnlink = db.isDevicePendingUnlink(finalUid);
 
@@ -2255,8 +2257,10 @@ public class NetworkGatewayActivity extends BaseActivityJava {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setPadding(scale(16), scale(12), scale(16), scale(12));
-            UiArchitect.applyCard(this, card, "CARD_STANDARD");
+            card.setPadding(scale(14), scale(12), scale(16), scale(14));
+            card.setClickable(true);
+            card.setFocusable(true);
+            UiArchitect.apply3DRoundedOptionCard(this, card, 0xFF10B981, false);
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.setMargins(0, 0, 0, scale(10));
@@ -2282,11 +2286,17 @@ public class NetworkGatewayActivity extends BaseActivityJava {
     }
 
     private void showRoleSelectionDialogBeforeJoin(String code) {
-        showRoleSelectionDialog(code, false);
+        final String cleaned = extractPairingCode(code);
+        UiArchitect.showFamilyVsFriendsRoleDialog(this, "🏷️ IDENTIFY YOUR ROLE (CLOUD)", roleEntry -> {
+            promptGdprConsentAndJoin(cleaned, roleEntry.getTitle(), false);
+        });
     }
 
     private void showRoleSelectionDialogForLocalJoin(String code) {
-        showRoleSelectionDialog(code, true);
+        final String cleaned = extractPairingCode(code);
+        UiArchitect.showFamilyVsFriendsRoleDialog(this, "🏷️ IDENTIFY YOUR ROLE (NEARBY)", roleEntry -> {
+            promptGdprConsentAndJoin(cleaned, roleEntry.getTitle(), true);
+        });
     }
 
     private void promptGdprConsentAndJoin(String cleanedCode, String selectedRole, boolean isLocal) {
@@ -2335,15 +2345,15 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         Button btnDecline = new Button(this);
         btnDecline.setText("❌ DECLINE");
-        btnDecline.setTextColor(Color.WHITE);
-        btnDecline.setBackgroundColor(Color.parseColor("#757575"));
+        float density = getResources().getDisplayMetrics().density;
+        UiArchitect.apply3DRoundedDialogButton(btnDecline, 0xFF64748B, 0xFF334155, 0xFF94A3B8, Color.WHITE, density);
         btnDecline.setOnClickListener(v -> dialog.dismiss());
         btnRow.addView(btnDecline, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
         Button btnAgree = new Button(this);
         btnAgree.setText(getString(com.jdroidx.jfindme.R.string.title_networkgateway_agree_connect));
-        btnAgree.setTextColor(Color.WHITE);
-        btnAgree.setBackgroundColor(getTacticalColor(com.jdroidx.jfindme.R.color.color_accent_green));
+        int greenColor = getTacticalColor(com.jdroidx.jfindme.R.color.color_accent_green);
+        UiArchitect.apply3DRoundedDialogButton(btnAgree, greenColor, 0xFF047857, 0xFF34D399, Color.WHITE, density);
         LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
         aLp.setMargins(scale(8), 0, 0, 0);
         btnAgree.setLayoutParams(aLp);
@@ -2380,6 +2390,8 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                         if (viewModel != null) {
                             viewModel.refreshLocalRoster();
                         }
+                        androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(NetworkGatewayActivity.this)
+                                .sendBroadcast(new Intent("ACTION_ROSTER_REFRESH"));
                         Toast.makeText(NetworkGatewayActivity.this, "🎉 Joined Circle! Opening Map...", Toast.LENGTH_LONG).show();
                         startActivity(new Intent(NetworkGatewayActivity.this, MapActivity.class));
                         finish();
@@ -2391,22 +2403,29 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                                     if (viewModel != null) {
                                         viewModel.refreshLocalRoster();
                                     }
+                                    androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(NetworkGatewayActivity.this)
+                                            .sendBroadcast(new Intent("ACTION_ROSTER_REFRESH"));
                                     Toast.makeText(NetworkGatewayActivity.this, "🎉 Multi-Device Close Attachment Complete! Opening Map...", Toast.LENGTH_LONG).show();
                                     startActivity(new Intent(NetworkGatewayActivity.this, MapActivity.class));
                                     finish();
                                 } else {
-                                    // Fallback to active pin session verification
+                                    // Fallback to active pin session verification (FirebasePairingManager SSOT)
                                     FirebasePairingManager.INSTANCE.requestJoinGroup(NetworkGatewayActivity.this, inputMatrix, selectedRole, (pinSuccess, pinMessage) -> {
                                         runOnUiThread(() -> {
                                             if (pinSuccess && "FULLY_SYNCED".equals(pinMessage)) {
+                                                if (viewModel != null) viewModel.refreshLocalRoster();
+                                                androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(NetworkGatewayActivity.this)
+                                                        .sendBroadcast(new Intent("ACTION_ROSTER_REFRESH"));
                                                 Toast.makeText(NetworkGatewayActivity.this, "Pairing Complete! Opening Map...", Toast.LENGTH_LONG).show();
                                                 startActivity(new Intent(NetworkGatewayActivity.this, MapActivity.class));
                                                 new Handler(Looper.getMainLooper()).postDelayed(NetworkGatewayActivity.this::finish, 1500);
                                             } else if (pinSuccess && "PENDING_HANDSHAKE".equals(pinMessage)) {
+                                                // FirebasePairingManager.listenForAcceptance is already active and will emit FULLY_SYNCED after persisting roster & active_group
                                                 Toast.makeText(NetworkGatewayActivity.this, "Handshake Sent! Waiting for Host Approval...", Toast.LENGTH_SHORT).show();
-                                                listenForHandshakeApproval(inputMatrix);
                                             } else {
-                                                Toast.makeText(NetworkGatewayActivity.this, message != null ? message : (pinMessage != null ? pinMessage : "Pairing Failed"), Toast.LENGTH_SHORT).show();
+                                                String errText = (pinMessage != null && !pinMessage.isEmpty()) ? pinMessage
+                                                        : ((message != null && !"INTERACTIVE_HANDSHAKE".equals(message)) ? message : "Pairing Failed");
+                                                Toast.makeText(NetworkGatewayActivity.this, errText, Toast.LENGTH_SHORT).show();
                                             }
                                         });
                                         return kotlin.Unit.INSTANCE;
@@ -2424,12 +2443,14 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         FirebasePairingManager.INSTANCE.requestJoinGroup(this, inputMatrix, selectedRole, (success, message) -> {
             runOnUiThread(() -> {
                 if (success && "FULLY_SYNCED".equals(message)) {
+                    if (viewModel != null) viewModel.refreshLocalRoster();
+                    androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(NetworkGatewayActivity.this)
+                            .sendBroadcast(new Intent("ACTION_ROSTER_REFRESH"));
                     Toast.makeText(this, "Pairing Complete! Opening Map...", Toast.LENGTH_LONG).show();
                     startActivity(new Intent(this, MapActivity.class));
                     new Handler(Looper.getMainLooper()).postDelayed(this::finish, 1500);
                 } else if (success && "PENDING_HANDSHAKE".equals(message)) {
                     Toast.makeText(this, "Handshake Sent! Waiting for Host Approval...", Toast.LENGTH_SHORT).show();
-                    listenForHandshakeApproval(inputMatrix);
                 } else {
                     Toast.makeText(this, message != null ? message : "Pairing Failed", Toast.LENGTH_SHORT).show();
                 }
@@ -2525,6 +2546,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         }
 
         AlertDialog dialog = new AlertDialog.Builder(this).create();
+        float density = getResources().getDisplayMetrics().density;
 
         for (String hostRole : validHostRoles) {
             String hUpper = hostRole.toUpperCase();
@@ -2534,24 +2556,24 @@ public class NetworkGatewayActivity extends BaseActivityJava {
             else if (hUpper.contains("CHILD") || hUpper.contains("SON") || hUpper.contains("DAUGHTER") || hUpper.contains("KID")) hIcon = "🧸";
             else if (hUpper.contains("FRIEND") || hUpper.contains("PEER") || hUpper.contains("COLLEAGUE")) hIcon = "🤝";
 
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.HORIZONTAL);
-            card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setPadding(scale(16), scale(12), scale(16), scale(12));
-            UiArchitect.applyCard(this, card, "CARD_STANDARD");
+            // [Variables] btnAccept, acceptLp | [Constants] 0xFF10B981, 0xFF047857, 0xFF34D399 | [Dependencies] UiArchitect, Button | [Integration Points] showRoleApprovalOptions, approveHandshake
+            Button btnAccept = new Button(this);
+            btnAccept.setText(hIcon + "  ACCEPT AS: " + hostRole.toUpperCase());
+            LinearLayout.LayoutParams acceptLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            acceptLp.setMargins(0, 0, 0, scale(10));
+            btnAccept.setLayoutParams(acceptLp);
+            UiArchitect.apply3DRoundedDialogButton(
+                    btnAccept,
+                    0xFF10B981,
+                    0xFF047857,
+                    0xFF34D399,
+                    Color.WHITE,
+                    density
+            );
 
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.setMargins(0, 0, 0, scale(10));
-            card.setLayoutParams(lp);
-
-            TextView rText = new TextView(this);
-            rText.setText(hIcon + "  ACCEPT AS: " + hostRole.toUpperCase());
-            rText.setTextColor(getGradientStart());
-            rText.setTypeface(null, Typeface.BOLD);
-            UiArchitect.applyText(this, rText, "TEXT_BODY");
-            card.addView(rText);
-
-            card.setOnClickListener(v -> {
+            btnAccept.setOnClickListener(v -> {
+                v.setEnabled(false);
                 dialog.dismiss();
                 String childRoleToSave = childPrelimRole;
                 String hostRoleToSave = hostRole;
@@ -2598,14 +2620,25 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                     return kotlin.Unit.INSTANCE;
                 });
             });
-            container.addView(card);
+            container.addView(btnAccept);
         }
 
         Button btnReject = new Button(this);
         btnReject.setText("🚫 REJECT REQUEST");
-        btnReject.setTextColor(Color.WHITE);
-        btnReject.setBackgroundColor(Color.parseColor("#FF5252"));
+        LinearLayout.LayoutParams rejectLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rejectLp.topMargin = scale(6);
+        btnReject.setLayoutParams(rejectLp);
+        UiArchitect.apply3DRoundedDialogButton(
+                btnReject,
+                0xFFEF4444,
+                0xFFB91C1C,
+                0xFFFCA5A5,
+                Color.WHITE,
+                density
+        );
         btnReject.setOnClickListener(v -> {
+            v.setEnabled(false);
             dialog.dismiss();
             FirebasePairingManager.INSTANCE.rejectHandshake(activeCode);
         });

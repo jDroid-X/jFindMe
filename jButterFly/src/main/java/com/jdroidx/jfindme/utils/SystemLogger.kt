@@ -74,56 +74,67 @@ object SystemLogger {
         }
     }
 
+    // [Variables] rateLimitMap, suppressedCountMap | [Constants] RATE_LIMIT_WINDOW_MS, MAX_RATE_CACHE_SIZE | [Dependencies] ConcurrentHashMap | [Integration Points] SystemLogger.emit
+    private const val RATE_LIMIT_WINDOW_MS = 10_000L
+    private const val MAX_RATE_CACHE_SIZE = 128
+    private val lastLogTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val suppressedCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
     private fun isLogcatEnabled(): Boolean {
         val ctx = appContext ?: return com.jdroidx.jfindme.BuildConfig.DEBUG
         return com.jdroidx.jfindme.BuildConfig.DEBUG || ctx.getSharedPreferences("system_registry", Context.MODE_PRIVATE).getBoolean("developer_logging_enabled", false)
     }
 
-    @JvmStatic
-    fun d(tag: String, msg: String) {
-        logExecutor.execute {
-            writeDiagnosticLine("D/$GLOBAL_TAG:$tag", msg)
-            appContext?.let { DatabaseHelper.getInstance(it).saveSysLog("D", tag, msg) }
+    private fun shouldEmit(level: String, tag: String, msg: String): String? {
+        val key = "$level|$tag|${msg.take(120)}"
+        val now = System.currentTimeMillis()
+        val prev = lastLogTimestamps[key]
+        if (prev != null && (now - prev) < RATE_LIMIT_WINDOW_MS) {
+            suppressedCounts[key] = (suppressedCounts[key] ?: 0) + 1
+            return null
         }
-        if (isLogcatEnabled()) {
-            Log.d("$GLOBAL_TAG:$tag", msg)
+        if (lastLogTimestamps.size >= MAX_RATE_CACHE_SIZE) {
+            lastLogTimestamps.clear()
+            suppressedCounts.clear()
+        }
+        lastLogTimestamps[key] = now
+        val dropped = suppressedCounts.remove(key) ?: 0
+        return if (dropped > 0) "$msg (suppressed $dropped repeats in ${RATE_LIMIT_WINDOW_MS / 1000}s)" else msg
+    }
+
+    private fun emit(level: String, tag: String, msg: String, throwable: Throwable? = null) {
+        val finalMsg = shouldEmit(level, tag, msg) ?: return
+        val logcatActive = isLogcatEnabled()
+        val isPersistentLevel = (level == "W" || level == "E")
+
+        if (logcatActive || isPersistentLevel) {
+            logExecutor.execute {
+                writeDiagnosticLine("$level/$GLOBAL_TAG:$tag", finalMsg, throwable)
+                // Avoid recursive writableDatabase access when logging from DB schema/table callbacks
+                if (tag != "DatabaseHelper" && tag != "SafeZoneTable") {
+                    val dbMsg = if (throwable != null) "$finalMsg \n ${Log.getStackTraceString(throwable)}" else finalMsg
+                    appContext?.let { DatabaseHelper.getInstance(it).saveSysLog(level, tag, dbMsg) }
+                }
+            }
+        }
+        if (logcatActive) {
+            val fullTag = "$GLOBAL_TAG:$tag"
+            when (level) {
+                "D" -> Log.d(fullTag, finalMsg)
+                "I" -> Log.i(fullTag, finalMsg)
+                "W" -> Log.w(fullTag, finalMsg)
+                "E" -> Log.e(fullTag, finalMsg, throwable)
+            }
         }
     }
 
-    @JvmStatic
-    fun i(tag: String, msg: String) {
-        logExecutor.execute {
-            writeDiagnosticLine("I/$GLOBAL_TAG:$tag", msg)
-            appContext?.let { DatabaseHelper.getInstance(it).saveSysLog("I", tag, msg) }
-        }
-        if (isLogcatEnabled()) {
-            Log.i("$GLOBAL_TAG:$tag", msg)
-        }
-    }
-
-    @JvmStatic
-    fun w(tag: String, msg: String) {
-        logExecutor.execute {
-            writeDiagnosticLine("W/$GLOBAL_TAG:$tag", msg)
-            appContext?.let { DatabaseHelper.getInstance(it).saveSysLog("W", tag, msg) }
-        }
-        if (isLogcatEnabled()) {
-            Log.w("$GLOBAL_TAG:$tag", msg)
-        }
-    }
+    @JvmStatic fun d(tag: String, msg: String) = emit("D", tag, msg)
+    @JvmStatic fun i(tag: String, msg: String) = emit("I", tag, msg)
+    @JvmStatic fun w(tag: String, msg: String) = emit("W", tag, msg)
 
     @JvmStatic
     @JvmOverloads
-    fun e(tag: String, msg: String, throwable: Throwable? = null) {
-        logExecutor.execute {
-            writeDiagnosticLine("E/$GLOBAL_TAG:$tag", msg, throwable)
-            val fullMsg = if (throwable != null) "$msg \n ${Log.getStackTraceString(throwable)}" else msg
-            appContext?.let { DatabaseHelper.getInstance(it).saveSysLog("E", tag, fullMsg) }
-        }
-        if (isLogcatEnabled()) {
-            Log.e("$GLOBAL_TAG:$tag", msg, throwable)
-        }
-    }
+    fun e(tag: String, msg: String, throwable: Throwable? = null) = emit("E", tag, msg, throwable)
 
     // --- 🚀 PHASE 5: ENTERPRISE PHYSICAL TEXT FILE PROTOCOL ---
     
@@ -164,7 +175,9 @@ object SystemLogger {
                 writer.flush()
                 writer.close()
                 
-                Log.i("DiskLogger", "Secured Trace to Archive: $fileName")
+                if (isLogcatEnabled()) {
+                    Log.i("DiskLogger", "Secured Trace to Archive: $fileName")
+                }
             } catch (e: Exception) {
                 e.printStackTrace()
             }
@@ -202,7 +215,9 @@ object SystemLogger {
         for (file in files) {
             if (file.lastModified() < cutoffTime) {
                 file.delete()
-                Log.w("DiskLogger", "Purged expired 7-Day Asset: ${file.name}")
+                if (isLogcatEnabled()) {
+                    Log.w("DiskLogger", "Purged expired 7-Day Asset: ${file.name}")
+                }
             }
         }
     }

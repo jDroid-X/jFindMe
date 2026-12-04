@@ -162,7 +162,7 @@ public class ProfileActivity extends BaseActivityJava {
         backBtn.setOnClickListener(v -> onBackPressed());
         topRow.addView(backBtn);
 
-        // 🛡️ OOPS MVC Model Rehydration: Retrieve authoritative profile name from SQLite Model
+        // 🛡️ OOPS MVC Model Rehydration: Retrieve authoritative profile name from SQLite Model or OS Profile
         String initialNick = prefs.getString("user_nickname", "");
         if (initialNick.isEmpty() || initialNick.equalsIgnoreCase("UNIDENTIFIED AGENT") || initialNick.equalsIgnoreCase("Active Tracker")) {
             try {
@@ -175,8 +175,12 @@ public class ProfileActivity extends BaseActivityJava {
                 if (dbName != null && !com.jdroidx.jfindme.utils.DevicePresentationResolver.isPlaceholderName(dbName, false)) {
                     initialNick = dbName.trim();
                     prefs.edit().putString("user_nickname", initialNick).apply();
+                } else {
+                    initialNick = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                initialNick = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
+            }
         }
 
         titleView = new TextView(this);
@@ -398,8 +402,8 @@ public class ProfileActivity extends BaseActivityJava {
         nameField = new android.widget.EditText(this);
         nameField.setHint(android.text.Html.fromHtml("Name <font color='#D32F2F'>(*)</font>"));
         String existingPrefName = prefs.getString("user_nickname", "");
-        if (existingPrefName.isEmpty() && initialNick != null && !initialNick.isEmpty()) {
-            existingPrefName = initialNick;
+        if (existingPrefName.isEmpty() || existingPrefName.equalsIgnoreCase("Active Tracker") || existingPrefName.equalsIgnoreCase("UNIDENTIFIED AGENT")) {
+            existingPrefName = (initialNick != null && !initialNick.isEmpty()) ? initialNick : com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
         }
         nameField.setText(existingPrefName.toUpperCase());
         nameField.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PERSON_NAME | android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS);

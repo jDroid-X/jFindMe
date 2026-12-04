@@ -149,7 +149,7 @@ object SafeZoneTable {
                     db.insert(TABLE_NAME, null, v)
                 }
             } catch (ex: Exception) {
-                android.util.Log.e("SafeZoneTable", "SafeZoneTable save error: ${ex.message}")
+                com.jdroidx.jfindme.utils.SystemLogger.e("SafeZoneTable", "SafeZoneTable save error: ${ex.message}")
             }
         }
     }

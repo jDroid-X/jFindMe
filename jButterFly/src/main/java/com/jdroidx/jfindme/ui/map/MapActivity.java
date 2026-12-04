@@ -380,6 +380,14 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
      */
     private void handleDeepLinkLaunchPanel(Intent intent, long delayMs) {
         if (intent == null) return;
+        String shareInvId = intent.getStringExtra("EXTRA_DEVICE_SHARING_ID");
+        if (shareInvId != null && !shareInvId.isEmpty()) {
+            intent.removeExtra("EXTRA_DEVICE_SHARING_ID");
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                handleIncomingDeviceSharingInvitation(shareInvId);
+            }, delayMs);
+        }
         String panel = intent.getStringExtra("LAUNCH_PANEL");
         if (panel == null || panel.isEmpty()) return;
         intent.removeExtra("LAUNCH_PANEL");
@@ -720,11 +728,14 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             }
         }
 
-        // 1. Re-Target and Re-Sync Map Fragment only if uninitialized and not already requested
-        SupportMapFragment mapFragment = (SupportMapFragment) getSupportFragmentManager().findFragmentById(com.jdroidx.jfindme.R.id.map_container);
-        if (mapFragment != null && googleMap == null && !isMapAsyncRequested) {
-            isMapAsyncRequested = true;
-            mapFragment.getMapAsync(this);
+        // 1. Re-Target and Re-Sync Map Fragment cleanly (handles screen-off/on & rotation container rebuilds)
+        bindOrRebindMapFragment();
+        if (googleMap != null) {
+            googleMap.setBuildingsEnabled(true);
+            UiArchitect.applyMapStyle(this, googleMap);
+            if (pathPoints.size() > 1 && movementTrail == null) {
+                movementTrail = googleMap.addPolyline(new PolylineOptions().addAll(pathPoints).color(getAccentColor()).width(4).geodesic(true));
+            }
         }
 
         // 2. Immediate Data Restoration (Bypass Sync Wait)
@@ -809,23 +820,51 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
 
 
     // [Variables] pairedIds, selfDevId, options, i | [Constants] None | [Dependencies] DeviceRepository, UiArchitect, FamilyFriendsActivity, avatarDbExecutor | [Integration Points] ACTION_DEVICE_SHARING click, Navigation Drawer Device Sharing
+    private void handleIncomingDeviceSharingInvitation(String shareId) {
+        com.jdroidx.jfindme.data.local.DatabaseHelper db = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this);
+        com.jdroidx.jfindme.data.model.DeviceSharingRecord rec = db.getDeviceSharingRecord(shareId);
+        if (rec == null) return;
+        String selfDevId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+        String sharerName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, rec.getMasterDeviceId(), null);
+        UiArchitect.showConfirmationDialog(
+            this,
+            "📲 Device Sharing Invitation",
+            sharerName + " (" + rec.getMasterDeviceId() + ") wants to share device telemetry with you as [" + rec.getRelationshipType() + "].\n\nAccepting will enable mutual synchronization.",
+            "ACCEPT",
+            "DECLINE",
+            () -> {
+                com.jdroidx.jfindme.data.repository.PairingRepository.acceptDeviceSharingInvitation(this, shareId, selfDevId, "Accepted by recipient");
+                if (viewModel != null) viewModel.refreshAllData();
+                UiArchitect.showSlideNotificationBanner(this, "DEVICE SHARING ACCEPTED", "Synced with " + sharerName, false, 3500, null, null);
+            },
+            () -> {
+                com.jdroidx.jfindme.data.repository.PairingRepository.declineDeviceSharingInvitation(this, shareId, selfDevId, "Declined by recipient");
+                UiArchitect.showSlideNotificationBanner(this, "INVITATION DECLINED", "Sharing request from " + sharerName + " was declined.", false, 3000, null, null);
+            }
+        );
+    }
+
+
+
     private void showDeviceSharingHubDialog() {
         avatarDbExecutor.execute(() -> {
-            Set<String> pairedIds = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this).getAllPairedDeviceIds();
             String selfDevId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+            Set<String> connectedIds = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this).getConnectedDeviceIds(selfDevId);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 List<UiArchitect.OptionItem> options = new ArrayList<>();
-                options.add(new UiArchitect.OptionItem("📲 Share Device with Peer", "Delegate device access to a connected family member or co-guardian", android.R.drawable.ic_menu_share));
-                options.add(new UiArchitect.OptionItem("🔗 Connect B to C (Triadic Sharing)", "Open Fleet Roster to link two peer devices with custom roles", com.jdroidx.jfindme.R.drawable.ic_family_friends));
+                options.add(new UiArchitect.OptionItem("🔗 Share Device (Family / Friends)", "Connect this device or Device B with Device C using Family/Friends roles & permissions", com.jdroidx.jfindme.R.drawable.ic_family_friends));
+                options.add(new UiArchitect.OptionItem("📱 Device Sharing Page & History", "Open full Device Sharing screen: metadata, history ledger, acknowledge & revoke", android.R.drawable.ic_menu_recent_history));
+                options.add(new UiArchitect.OptionItem("🤝 Handshake Explorer & Acknowledge", "Quick popup tree of shared devices, roles & confirm pending handshakes", android.R.drawable.ic_menu_info_details));
                 options.add(new UiArchitect.OptionItem("🗺️ Fit All Devices in Viewport", "Frame all network devices within map view (Frame All)", com.jdroidx.jfindme.R.drawable.ic_nav_map));
 
                 UiArchitect.showRichOptionsDialog(this, "Device Sharing & Mesh Hub", options.toArray(new UiArchitect.OptionItem[0]), (index, label) -> {
                     if (index == 0) {
-                        showShareDevicePicker(pairedIds, selfDevId);
+                        showPickDeviceBForTriadicSharing(connectedIds, selfDevId);
                     } else if (index == 1) {
-                        Intent i = new Intent(this, com.jdroidx.jfindme.ui.group.FamilyFriendsActivity.class);
-                        startActivity(i);
+                        startActivity(new Intent(this, com.jdroidx.jfindme.ui.group.DeviceSharingActivity.class));
+                    } else if (index == 2) {
+                        showHandshakeExplorerTreeDialog();
                     } else {
                         frameAllDevices();
                     }
@@ -834,66 +873,123 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         });
     }
 
-    private void showShareDevicePicker(Set<String> pairedIds, String selfDevId) {
-        if (pairedIds.isEmpty()) {
-            Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_map_no_connected_peers_found_pair), Toast.LENGTH_LONG).show();
-            return;
-        }
+    private void showHandshakeExplorerTreeDialog() {
+        avatarDbExecutor.execute(() -> {
+            com.jdroidx.jfindme.data.local.DatabaseHelper db = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this);
+            List<com.jdroidx.jfindme.data.model.DeviceSharingRecord> records = db.getAllDeviceSharingRecords();
+            String selfDevId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (records.isEmpty()) {
+                    UiArchitect.showSlideNotificationBanner(this, "NO SHARING HANDSHAKES", "No device sharing records found yet.", false, 3500, null, null);
+                    Toast.makeText(this, "No device sharing records found yet.", Toast.LENGTH_SHORT).show();
+                    return;
+                }
 
-        List<String> peerList = new ArrayList<>();
-        for (String p : pairedIds) {
-            if (!p.equalsIgnoreCase(selfDevId)) peerList.add(p);
-        }
+                android.widget.ScrollView sv = new android.widget.ScrollView(this);
+                LinearLayout treeRoot = new LinearLayout(this);
+                treeRoot.setOrientation(LinearLayout.VERTICAL);
+                int pad = scale(14);
+                treeRoot.setPadding(pad, pad, pad, pad);
+                sv.addView(treeRoot);
 
-        if (peerList.isEmpty()) {
-            Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_map_no_other_connected_devices_to), Toast.LENGTH_SHORT).show();
-            return;
-        }
+                final AlertDialog[] dlgHolder = new AlertDialog[1];
 
-        String[] peerDisplay = new String[peerList.size()];
-        for (int i = 0; i < peerList.size(); i++) {
-            peerDisplay[i] = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, peerList.get(i), null);
-        }
+                for (com.jdroidx.jfindme.data.model.DeviceSharingRecord rec : records) {
+                    LinearLayout card = new LinearLayout(this);
+                    card.setOrientation(LinearLayout.VERTICAL);
+                    card.setPadding(scale(14), scale(12), scale(14), scale(12));
+                    UiArchitect.apply3DRoundedOptionCard(this, card, UiArchitect.resolveOptionIndicatorColor(this, rec.getCurrentStatus(), false), false);
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    clp.bottomMargin = scale(10);
+                    card.setLayoutParams(clp);
 
-        com.jdroidx.jfindme.ui.base.UiArchitect.showOptionsDialog(this, "Select Recipient Co-Guardian", peerDisplay, -1, (which, label) -> {
-            if (which < 0 || which >= peerList.size()) return;
-            String recipientId = peerList.get(which);
-            String recipientName = peerDisplay[which];
+                    String nameM = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, rec.getMasterDeviceId(), null);
+                    String nameB = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, rec.getSubmasterDeviceId(), null);
+                    String nameC = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, rec.getTargetDeviceId(), null);
+                    boolean isFr = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(rec.getRelationshipType());
+                    String catLabel = isFr ? "🤝 Friends (Direct Pair)" : "👨‍👩‍👧 Family";
+                    int mask = rec.getPermissionsMask();
+                    String permsStr = ((mask & 0x01) != 0 ? "GPS✓ " : "GPS✗ ")
+                        + ((mask & 0x04) != 0 ? "SOS✓ " : "SOS✗ ")
+                        + ((mask & 0x02) != 0 ? "History✓ " : "")
+                        + ((mask & 0x08) != 0 ? "Geofence✓" : "");
 
-                UiArchitect.showConfirmationDialog(
-                    this,
-                    "Confirm Device Sharing",
-                    "Share live telemetry and tracking of your device with " + recipientName + " as Co-Guardian?",
-                    "SHARE DEVICE",
-                    "CANCEL",
-                    () -> {
-                        String shareId = "SH_" + System.currentTimeMillis();
-                        String sharerName = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
-                        com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this)
-                            .upsertDeviceSharing(shareId, selfDevId, recipientId, selfDevId, "CO_GUARDIAN", 0xFF);
+                    String statusBadge = com.jdroidx.jfindme.engine.action.DeviceSharingOrchestrator.isActiveStatus(rec.getCurrentStatus())
+                        ? "🟢 " + rec.getCurrentStatus()
+                        : (com.jdroidx.jfindme.engine.action.DeviceSharingOrchestrator.isTerminalStatus(rec.getCurrentStatus())
+                            ? "🔴 " + rec.getCurrentStatus()
+                            : "⏳ " + rec.getCurrentStatus());
 
-                        // 🛰️ Cross-Device Cloud Dispatch: Push sharing invitation to recipient's inbox
-                        java.util.Map<String, Object> sharePayload = new java.util.HashMap<>();
-                        sharePayload.put("share_id", shareId);
-                        sharePayload.put("sharer_device_id", selfDevId);
-                        sharePayload.put("sharer_name", sharerName);
-                        sharePayload.put("recipient_device_id", recipientId);
-                        sharePayload.put("role", "CO_GUARDIAN");
-                        sharePayload.put("status", "PENDING");
-                        sharePayload.put("timestamp", System.currentTimeMillis());
+                    TextView tvTitle = new TextView(this);
+                    tvTitle.setText("📁 " + rec.getShareId() + "   " + statusBadge);
+                    tvTitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
+                    tvTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                    tvTitle.setTextColor(getTextColor());
+                    card.addView(tvTitle);
 
-                        String canonicalRecipient = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(recipientId);
-                        com.jdroidx.jfindme.data.remote.FirebaseComm.getDeviceRef(canonicalRecipient)
-                            .child("device_sharing_invitations").child(shareId).setValue(sharePayload);
+                    TextView tvTree = new TextView(this);
+                    tvTree.setText(
+                        "├─ Initiator (A): " + nameM + " (" + rec.getMasterDeviceId() + ")\n" +
+                        "├─ Device B: " + nameB + " (" + rec.getSubmasterDeviceId() + ")\n" +
+                        "├─ Device C: " + nameC + " (" + rec.getTargetDeviceId() + ")\n" +
+                        "├─ Scenario & Role: " + catLabel + " • [" + rec.getRelationshipType() + "]\n" +
+                        "├─ Permissions: " + permsStr.trim() + " (0x" + Integer.toHexString(mask).toUpperCase() + ")\n" +
+                        "└─ Updated: " + rec.getUpdatedAt()
+                    );
+                    tvTree.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
+                    tvTree.setTextColor(getSecondaryTextColor());
+                    tvTree.setPadding(0, scale(6), 0, scale(8));
+                    card.addView(tvTree);
 
-                        com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.notifyMasterDataChanged(
-                            this, "ROSTER", com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.TYPE_UPSERT, shareId, java.util.Collections.emptyMap()
-                        );
-                        UiArchitect.showSlideNotificationBanner(this, "DEVICE SHARING DISPATCHED", "Invitation sent to " + recipientName, false, 3500, null, null);
-                    },
-                    null
-                );
+                    boolean isPending = com.jdroidx.jfindme.engine.action.DeviceSharingOrchestrator.isPendingStatus(rec.getCurrentStatus());
+
+                    if (isPending) {
+                        android.widget.Button btnAck = new android.widget.Button(this);
+                        btnAck.setText("✅ ACKNOWLEDGE & CONFIRM HANDSHAKE");
+                        btnAck.setTextColor(android.graphics.Color.WHITE);
+                        btnAck.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+                        bg.setColor(0xFF10B981);
+                        bg.setCornerRadius(scale(12));
+                        btnAck.setBackground(bg);
+                        btnAck.setOnClickListener(v -> {
+                            com.jdroidx.jfindme.engine.action.DeviceSharingOrchestrator.acknowledgeDeviceSharing(
+                                this, rec, selfDevId, "Confirmed via Handshake Explorer", () -> {
+                                    if (viewModel != null) viewModel.refreshAllData();
+                                    UiArchitect.showSlideNotificationBanner(this, "HANDSHAKE CONFIRMED", nameB + " ↔ " + nameC + " [" + rec.getRelationshipType() + "] is now ACTIVE.", false, 4000, null, null);
+                                    Toast.makeText(this, "✅ Handshake confirmed for " + nameB + " ↔ " + nameC, Toast.LENGTH_LONG).show();
+                                    if (dlgHolder[0] != null) dlgHolder[0].dismiss();
+                                    showHandshakeExplorerTreeDialog();
+                                }
+                            );
+                        });
+                        card.addView(btnAck);
+                    }
+
+                    treeRoot.addView(card);
+                }
+
+                AlertDialog explorerDialog = new AlertDialog.Builder(this)
+                    .setTitle("🤝 Handshake Explorer Tree (" + records.size() + ")")
+                    .setView(sv)
+                    .setNegativeButton("CLOSE", null)
+                    .create();
+                dlgHolder[0] = explorerDialog;
+                showSafeDialog(explorerDialog);
             });
+        });
+    }
+
+    // [Variables] connectedIds, selfDevId, allLocations | [Constants] None | [Dependencies] DeviceSharingOrchestrator | [Integration Points] MapActivity, DeviceSharingActivity
+    private void showPickDeviceBForTriadicSharing(Set<String> connectedIds, String selfDevId) {
+        List<UserLocation> allLocations = (viewModel != null && viewModel.getUserLocations().getValue() != null)
+            ? viewModel.getUserLocations().getValue() : new ArrayList<>();
+        com.jdroidx.jfindme.engine.action.DeviceSharingOrchestrator.startShareFlow(
+            this,
+            allLocations,
+            () -> { if (viewModel != null) viewModel.refreshAllData(); }
+        );
     }
 
     // [Variables] locs, builder, validCount, myLoc, bounds, padding | [Constants] scale(70) | [Dependencies] LatLngBounds, CameraUpdateFactory, GoogleMap | [Integration Points] sideActionPanel, dashboardDeviceHubContainer
@@ -1599,370 +1695,22 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         });
     }
 
-    // [Variables] devBUid, devBName, devB, candidates, seenIds, displayList, items, chosen | [Constants] None | [Dependencies] DatabaseHelper, UiArchitect, AlertDialog, UserLocation | [Integration Points] MapActivity, PairingRepository
+    // [Variables] devBUid, devBName, devB, allLocations | [Constants] None | [Dependencies] DeviceSharingOrchestrator, UserLocation | [Integration Points] MapActivity, DeviceSharingActivity, PairingRepository
     /**
-     * 🔗 Connect Device B to Device C:
-     * Step 1: Select Device C from other fleet devices.
-     * Step 2: Choose Family vs Friends relationship.
-     * Step 3: Auto-connect both devices bidirectionally across SQLite and Firebase RTDB.
+     * 🔗 Connect Device B to Device C via unified OOPS MVC DeviceSharingOrchestrator (Steps 1-3 + closed-loop commit).
      */
     private void showConnectBToCDialog(String devBUid, String devBName, UserLocation devB) {
-        String selfAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
-        String selfUid = FirebaseAuth.getInstance().getUid();
-        // 🛡️ OOPS MVC SSOT: Query SQLite DeviceRepository directly (offline-first discovery)
-        List<Pair<String, String>> candidates = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this)
-            .resolveFleetCandidates(devBUid, false);
-
-        if (candidates.isEmpty()) {
-            UiArchitect.showInputPromptDialog(this, "Connect to Device C", "Enter Device C Agent ID to pair with " + devBName + ":", "", manualId -> {
-                if (manualId != null && !manualId.trim().isEmpty()) {
-                    String cleanCId = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(manualId);
-                    if (com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(cleanCId)) {
-                        showRelationshipChoiceDialog(devBUid, devBName, cleanCId, "Device " + cleanCId);
-                    } else {
-                        UiArchitect.showValidationDialog(this, "Invalid ID", "Please enter a valid 8-character Agent ID.", null);
-                    }
-                }
-            });
-            return;
-        }
-
-        List<String> displayList = new ArrayList<>();
-        for (Pair<String, String> c : candidates) {
-            displayList.add("📱 " + c.second + " (" + c.first + ")");
-        }
-        displayList.add("⌨️ Enter Device C ID Manually...");
-
-        String[] items = displayList.toArray(new String[0]);
-        showSafeDialog(new android.app.AlertDialog.Builder(this)
-            .setTitle("🔗 Select Device C to Connect with " + devBName)
-            .setItems(items, (dialog, which) -> {
-                dialog.dismiss();
-                if (which == items.length - 1) {
-                    UiArchitect.showInputPromptDialog(this, "Manual Device C Entry", "Enter Device C Agent ID:", "", manualId -> {
-                        if (manualId != null && !manualId.trim().isEmpty()) {
-                            String cleanCId = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(manualId);
-                            if (com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(cleanCId)) {
-                                showRelationshipChoiceDialog(devBUid, devBName, cleanCId, "Device " + cleanCId);
-                            } else {
-                                UiArchitect.showValidationDialog(this, "Invalid ID", "Please enter a valid 8-character Agent ID.", null);
-                            }
-                        }
-                    });
-                } else {
-                    Pair<String, String> chosen = candidates.get(which);
-                    showRelationshipChoiceDialog(devBUid, devBName, chosen.first, chosen.second);
-                }
-            })
-            .setNegativeButton("CANCEL", null));
-    }
-
-    /**
-     * [Variables] devBUid, devBName, devCUid, devCName, catOptions, familyRoles, friendRoles, roleB, roleC, confirmMsg | [Constants] None | [Dependencies] UiArchitect, AlertDialog | [Integration Points] MapActivity, PairingRepository
-     * Step 2: Choose Family vs Friends relationship with role selection.
-     */
-    private void showRelationshipChoiceDialog(String devBUid, String devBName, String devCUid, String devCName) {
-        String[] catOptions = new String[]{
-            "👨‍👩‍👧 Family Relationship (Guardian, Child, Spouse, Sibling)",
-            "🤝 Friends Relationship (Best Friend, Close Friend, Peer)"
-        };
-
-        AlertDialog catDialog = new android.app.AlertDialog.Builder(this)
-            .setTitle("Relationship: " + devBName + " ↔ " + devCName)
-            .setItems(catOptions, (dialog, which) -> {
-                dialog.dismiss();
-                if (isFinishing() || isDestroyed()) return;
-                if (which == 0) {
-                    // Family Selection via SSOT Catalog
-                    List<com.jdroidx.jfindme.data.model.DeviceRoleEntry> familyEntries = DeviceRoleCatalog.INSTANCE.getFAMILY_ROLES();
-                    String[] familyRoles = new String[familyEntries.size()];
-                    for (int i = 0; i < familyEntries.size(); i++) {
-                        com.jdroidx.jfindme.data.model.DeviceRoleEntry entry = familyEntries.get(i);
-                        familyRoles[i] = entry.getIcon() + " " + entry.getTitle() + "\n   " + entry.getDescription();
-                    }
-                    AlertDialog famDialog = new android.app.AlertDialog.Builder(this)
-                        .setTitle("👨‍👩‍👧 Family Role: " + devBName)
-                        .setItems(familyRoles, (famDialogInst, famWhich) -> {
-                            famDialogInst.dismiss();
-                            if (isFinishing() || isDestroyed()) return;
-                            com.jdroidx.jfindme.data.model.DeviceRoleEntry chosenEntry = familyEntries.get(famWhich);
-                            String roleB;
-                            String roleC;
-                            if ("CO_PARENT".equalsIgnoreCase(chosenEntry.getId())) {
-                                roleB = "Guardian"; roleC = "Child";
-                            } else if ("DEPENDENT_CHILD".equalsIgnoreCase(chosenEntry.getId())) {
-                                roleB = "Child"; roleC = "Guardian";
-                            } else if ("SPOUSE".equalsIgnoreCase(chosenEntry.getId())) {
-                                roleB = "Spouse"; roleC = "Spouse";
-                            } else if ("ELDER_CARE".equalsIgnoreCase(chosenEntry.getId())) {
-                                roleB = "Elder Care"; roleC = "Guardian";
-                            } else {
-                                roleB = chosenEntry.getTitle(); roleC = chosenEntry.getTitle();
-                            }
-                            showSharingPermissionsWizard(devBUid, devBName, devCUid, devCName, roleB, roleC, true, chosenEntry.getIcon(), chosenEntry.getDescription());
-                        })
-                        .setNegativeButton("BACK", (d, w) -> showRelationshipChoiceDialog(devBUid, devBName, devCUid, devCName))
-                        .create();
-                    showSafeDialog(famDialog);
-                } else {
-                    // Friends Selection via SSOT Catalog
-                    List<com.jdroidx.jfindme.data.model.DeviceRoleEntry> friendEntries = DeviceRoleCatalog.INSTANCE.getFRIEND_ROLES();
-                    String[] friendRoles = new String[friendEntries.size()];
-                    for (int i = 0; i < friendEntries.size(); i++) {
-                        com.jdroidx.jfindme.data.model.DeviceRoleEntry entry = friendEntries.get(i);
-                        friendRoles[i] = entry.getIcon() + " " + entry.getTitle() + "\n   " + entry.getDescription();
-                    }
-                    AlertDialog frDialog = new android.app.AlertDialog.Builder(this)
-                        .setTitle("🤝 Friends Role: " + devBName)
-                        .setItems(friendRoles, (frDialogInst, frWhich) -> {
-                            frDialogInst.dismiss();
-                            if (isFinishing() || isDestroyed()) return;
-                            com.jdroidx.jfindme.data.model.DeviceRoleEntry chosenEntry = friendEntries.get(frWhich);
-                            String roleB = chosenEntry.getTitle();
-                            String roleC = chosenEntry.getTitle();
-                            showSharingPermissionsWizard(devBUid, devBName, devCUid, devCName, roleB, roleC, false, chosenEntry.getIcon(), chosenEntry.getDescription());
-                        })
-                        .setNegativeButton("BACK", (d, w) -> showRelationshipChoiceDialog(devBUid, devBName, devCUid, devCName))
-                        .create();
-                    showSafeDialog(frDialog);
-                }
-            })
-            .setNegativeButton("CANCEL", null)
-            .create();
-        showSafeDialog(catDialog);
-    }
-
-    /**
-     * 🛡️ Step 3: Granular Deny-by-Default (0x00) Consent Matrix for MapActivity
-     */
-    private void showSharingPermissionsWizard(String devBUid, String devBName, String devCUid, String devCName, String roleB, String roleC, boolean isFamily, String icon, String desc) {
-        if (isFinishing() || isDestroyed()) return;
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        int pad = scale(16);
-        container.setPadding(pad, pad, pad, pad);
-
-        TextView header = new TextView(this);
-        header.setText(icon + " " + roleB + " ↔ " + roleC);
-        header.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
-        header.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        header.setTextColor(getTextColor());
-        container.addView(header);
-
-        TextView sub = new TextView(this);
-        sub.setText("Connecting " + devBName + " with " + devCName + "\n" + desc);
-        sub.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
-        sub.setTextColor(getSecondaryTextColor());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, scale(6), 0, scale(12));
-        sub.setLayoutParams(lp);
-        container.addView(sub);
-
-        // 🛡️ DYNAMIC PERMISSION BASELINE (Configurable in Settings, Deny-by-default SSOT)
-        boolean defGps = com.jdroidx.jfindme.utils.RegistryManager.getDefaultSharingGps(this);
-        boolean defSos = com.jdroidx.jfindme.utils.RegistryManager.getDefaultSharingSos(this);
-        final boolean[] permissions = new boolean[]{defGps, defSos};
-
-        View gpsSwitch = UiArchitect.createSwitchWithLabel(this, "🛰️ GPS Telemetry Sharing", "Live location tracking & history exchange", defGps, isChecked -> permissions[0] = isChecked);
-        container.addView(gpsSwitch);
-
-        View space = new View(this);
-        space.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, scale(8)));
-        container.addView(space);
-
-        View sosSwitch = UiArchitect.createSwitchWithLabel(this, "🚨 Emergency SOS Sharing", "Emergency siren override & distress broadcasts", defSos, isChecked -> permissions[1] = isChecked);
-        container.addView(sosSwitch);
-
-        AlertDialog permDialog = new android.app.AlertDialog.Builder(this)
-            .setTitle("Step 3 of 3: Sharing Permissions")
-            .setView(container)
-            .setPositiveButton("CONNECT NOW", (dialog, which) -> {
-                dialog.dismiss();
-                if (isFinishing() || isDestroyed()) return;
-                executeDirectBToCConnection(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, permissions[0], permissions[1]);
-            })
-            .setNegativeButton("BACK", (dialog, which) -> {
-                dialog.dismiss();
-                if (isFinishing() || isDestroyed()) return;
-                showRelationshipChoiceDialog(devBUid, devBName, devCUid, devCName);
-            })
-            .create();
-        showSafeDialog(permDialog);
-    }
-
-    /**
-     * [Variables] devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, selfDevId, myGrp, famRoleB, frRoleB, famRoleC, frRoleC, profUpdateB, profUpdateC, msg | [Constants] None | [Dependencies] PairingRepository, DatabaseHelper, FirebaseComm, UiArchitect, AngelLoader | [Integration Points] MapActivity, FamilyFriendsActivity, PersonDetailsActivity
-     * Step 3: Establish bidirectional connection in Firebase and SQLite with role metadata.
-     */
-    // [Variables] devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, selfDevId, myGrp, msg, cm, netInfo, isOnline | [Constants] None | [Dependencies] PairingRepository, DatabaseHelper, FirebaseComm, UiArchitect, AngelLoader | [Integration Points] MapActivity, FamilyFriendsActivity, TrackingService
-    private void executeDirectBToCConnection(String devBUid, String devBName, String devCUid, String devCName, String roleB, String roleC, boolean isFamily) {
-        executeDirectBToCConnection(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, true, true);
-    }
-
-    private void executeDirectBToCConnection(String devBUid, String devBName, String devCUid, String devCName, String roleB, String roleC, boolean isFamily, boolean allowGps, boolean allowSos) {
-        if (isFinishing() || isDestroyed()) return;
-        // 📡 Zero-Connectivity Auto-Failover Sentinel
-        android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        android.net.NetworkInfo netInfo = (cm != null) ? cm.getActiveNetworkInfo() : null;
-        boolean isOnline = (netInfo != null && netInfo.isConnected());
-        if (!isOnline) {
-            com.jdroidx.jfindme.utils.AngelLoader.hide(this);
-            UiArchitect.showConfirmationDialog(
-                this,
-                "📡 No Internet Connection Detected",
-                "Cloud Device Sharing requires an active internet connection.\n\nWould you like to switch to Offline P2P Gateway (Wi-Fi Direct / Local PIN) to connect " + devBName + " directly without internet?",
-                "Open P2P Gateway",
-                "Cancel",
-                () -> {
-                    Intent p2pIntent = new Intent(this, com.jdroidx.jfindme.ui.group.NetworkGatewayActivity.class);
-                    p2pIntent.putExtra("SELECT_TAB", com.jdroidx.jfindme.ui.group.NetworkGatewayActivity.TAB_NEARBY_P2P);
-                    startActivity(p2pIntent);
-                },
-                null
-            );
-            return;
-        }
-
-        String selfDevId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
-        String myGrp = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(this);
-        com.jdroidx.jfindme.utils.AngelLoader.show(this);
-        com.jdroidx.jfindme.utils.AngelLoader.setStatus(this, "Auto-connecting " + devBName + " ↔ " + devCName + "...");
-
-        // 🛡️ Dynamic watchdog timer (Configurable via Settings) to guarantee AngelLoader never hangs
-        final long watchdogTimeoutMs = com.jdroidx.jfindme.utils.RegistryManager.getDeviceSharingTimeoutMs(this);
-        final long watchdogSec = watchdogTimeoutMs / 1000L;
-        final android.os.Handler watchdog = new android.os.Handler(android.os.Looper.getMainLooper());
-        final Runnable timeoutTask = () -> {
-            if (isFinishing() || isDestroyed()) return;
-            com.jdroidx.jfindme.utils.AngelLoader.hide(MapActivity.this);
-            UiArchitect.showConfirmationDialog(
-                MapActivity.this,
-                "⚠️ Device Sharing: Sync Timeout",
-                "Synchronization with " + devCName + " timed out after " + watchdogSec + " seconds.\n\nWould you like to retry or queue for background offline sync?",
-                "RETRY",
-                "QUEUE (TRY LATER)",
-                () -> executeDirectBToCConnection(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, allowGps, allowSos),
-                null
-            );
-        };
-        watchdog.postDelayed(timeoutTask, watchdogTimeoutMs);
-
-        com.jdroidx.jfindme.data.repository.PairingRepository.executeClosedLoopDeviceSharing(
+        List<UserLocation> allLocations = (viewModel != null && viewModel.getUserLocations().getValue() != null)
+            ? viewModel.getUserLocations().getValue() : new ArrayList<>();
+        com.jdroidx.jfindme.engine.action.DeviceSharingOrchestrator.openStep1PickDeviceC(
             this,
-            myGrp,
             devBUid,
-            devCUid,
-            roleB,
-            roleC,
-            new com.jdroidx.jfindme.data.repository.PairingRepository.DeviceSharingSyncCallback() {
-                @Override
-                public void onSyncDispatched(String syncSessionId) {
-                    runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        com.jdroidx.jfindme.utils.AngelLoader.setStatus(MapActivity.this, "Handshake dispatched... Awaiting peer ACK...");
-                    });
-                }
-
-                @Override
-                public void onSyncComplete(String devAId, String devBId, long latencyMs) {
-                    watchdog.removeCallbacks(timeoutTask);
-                    runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        com.jdroidx.jfindme.utils.AngelLoader.hide(MapActivity.this);
-                        com.jdroidx.jfindme.data.repository.DeviceRepository repoLocal = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(MapActivity.this);
-
-                        String famRoleB = isFamily ? roleB : "None";
-                        String frRoleB = isFamily ? "None" : roleB;
-                        String famRoleC = isFamily ? roleC : "None";
-                        String frRoleC = isFamily ? "None" : roleC;
-
-                        repoLocal.updateCitizenRole(devBUid, famRoleB, frRoleB, !isFamily, myGrp);
-                        repoLocal.updateCitizenRole(devCUid, famRoleC, frRoleC, !isFamily, myGrp);
-
-                        repoLocal.saveRosterNode(devBUid, devBName, roleB, "LIVE", false, !isFamily);
-                        repoLocal.saveRosterNode(devCUid, devCName, roleC, "LIVE", false, !isFamily);
-
-                        // 🛡️ Commit Granular Permission Bitmask to SQLite
-                        int permMask = (allowGps ? 0x01 : 0x00) | (allowSos ? 0x08 : 0x00);
-                        String shareId = "DSH_" + devBUid + "_" + devCUid;
-                        repoLocal.upsertDeviceSharing(shareId, devBUid, devCUid, selfDevId, roleB, permMask);
-                        repoLocal.updateMemberPermissionsMask(devCUid, permMask);
-
-                        java.util.Map<String, Object> profUpdateB = new java.util.HashMap<>();
-                        profUpdateB.put("role_family", famRoleB);
-                        profUpdateB.put("role_friend", frRoleB);
-                        profUpdateB.put("role_title", roleB);
-                        profUpdateB.put("is_friend", !isFamily);
-                        com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(devBUid).updateChildren(profUpdateB);
-
-                        java.util.Map<String, Object> profUpdateC = new java.util.HashMap<>();
-                        profUpdateC.put("role_family", famRoleC);
-                        profUpdateC.put("role_friend", frRoleC);
-                        profUpdateC.put("role_title", roleC);
-                        profUpdateC.put("is_friend", !isFamily);
-                        com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(devCUid).updateChildren(profUpdateC);
-
-                        com.jdroidx.jfindme.data.remote.FirebaseComm.getRelationshipsRef().child(myGrp).child("signals").child("refresh_roster").setValue(System.currentTimeMillis());
-
-                        if (viewModel != null) {
-                            viewModel.refreshAllData();
-                        }
-                        String msg = devBName + " and " + devCName + " are now paired & synchronized (" + latencyMs + "ms).";
-                        UiArchitect.showSlideNotificationBanner(MapActivity.this, "DEVICE SHARING COMPLETE", msg, false, 4500, null, null);
-                        Toast.makeText(MapActivity.this, "✅ " + msg, Toast.LENGTH_LONG).show();
-                    });
-                }
-
-                @Override
-                public void onSyncTimeout(String diagnosticReason) {
-                    watchdog.removeCallbacks(timeoutTask);
-                    runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        com.jdroidx.jfindme.utils.AngelLoader.hide(MapActivity.this);
-                        if (viewModel != null) {
-                            viewModel.refreshAllData();
-                        }
-                        String msg = "Command delivered to Cloud SSOT. Remote peer is offline; 24-hour background sync armed.\n\n" + diagnosticReason;
-                        UiArchitect.showSlideNotificationBanner(MapActivity.this, "QUEUED FOR 24H BACKGROUND SYNC", msg, false, 5500, null, null);
-                        Toast.makeText(MapActivity.this, "⏳ Device offline: 24h background sync armed", Toast.LENGTH_LONG).show();
-                    });
-                }
-
-                @Override
-                public void onSyncFailed(String errorMessage) {
-                    watchdog.removeCallbacks(timeoutTask);
-                    runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        com.jdroidx.jfindme.utils.AngelLoader.hide(MapActivity.this);
-                        UiArchitect.showValidationDialog(MapActivity.this, "Device Sharing Failed", errorMessage, null);
-                    });
-                }
-            }
+            devBName,
+            allLocations,
+            () -> { if (viewModel != null) viewModel.refreshAllData(); }
         );
     }
 
-    /**
-     * [Variables] selfAgentId, allLocations, localDb, candidates, seenIds, roles, roleJoined, confirmMsg
-     * [Constants] None
-     * [Dependencies] UiArchitect, DatabaseHelper, PairingRepository, AngelLoader, UserLocation
-     * [Integration Points] MapActivity, PairingRepository, DatabaseHelper, DevicePairingTable
-     * 🔗 Displays Compound Device & Role Connector Modal Dialog:
-     * - Header: Selected Device 1
-     * - To Connect Device List (Tickboxes)
-     * - Role List (Tickboxes)
-     * On Confirm: Establishes bidirectional connections in SQLite & Firebase SSOT.
-     */
-    // [Variables] selfAgentId, allLocations, localDb, candidates, seenIds, roles, roleJoined, confirmMsg, pairedIds
-    // [Constants] None
-    // [Dependencies] UiArchitect, DatabaseHelper, PairingRepository, AngelLoader, UserLocation
-    // [Integration Points] MapActivity, PairingRepository, DatabaseHelper, DevicePairingTable
-    /**
-     * 🔗 Displays Compound Device & Role Connector Modal Dialog:
-     * - Header: Selected Device 1
-     * - To Connect Device List (Tickboxes)
-     * - Role List (Tickboxes)
-     * On Confirm: Establishes bidirectional connections in SQLite & Firebase SSOT.
-     */
     private void showConnectAnotherDeviceDialog(String targetUid, String targetName, UserLocation target) {
         String selfAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
         List<UserLocation> allLocations = (viewModel != null && viewModel.getUserLocations().getValue() != null) ? viewModel.getUserLocations().getValue() : new ArrayList<>();
@@ -2091,35 +1839,40 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         );
     }
 
+
+
     // [Variables] selfAgentId, myGrp, code, msg | [Constants] None | [Dependencies] PairingRepository, AngelLoader, UiArchitect | [Integration Points] MapActivity, NetworkGatewayActivity
     private void generateMultiDevicePairingCode(String targetUid, String targetName) {
         String selfAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
         String myGrp = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(this);
-        com.jdroidx.jfindme.utils.AngelLoader.show(this);
-        com.jdroidx.jfindme.utils.AngelLoader.setStatus(this, "Generating Multi-Device Pairing Code...");
+        UiArchitect.showFamilyVsFriendsRoleDialog(this, "Pairing Code Scenario: Family or Friends?", roleEntry -> {
+            String selectedRole = roleEntry.getTitle();
+            com.jdroidx.jfindme.utils.AngelLoader.show(this);
+            com.jdroidx.jfindme.utils.AngelLoader.setStatus(this, "Generating " + selectedRole + " Pairing Code...");
 
-        com.jdroidx.jfindme.data.repository.PairingRepository.startMultiDevicePairingSession(
-            selfAgentId,
-            targetUid,
-            myGrp,
-            "MEMBER",
-            5,
-            code -> {
-                runOnUiThread(() -> {
-                    com.jdroidx.jfindme.utils.AngelLoader.hide(this);
-                    if (code == null || code.trim().isEmpty()) {
-                        UiArchitect.showValidationDialog(this, "Generation Failed", "Unable to generate pairing code. Please check network connection.", null);
-                        return;
-                    }
-                    String msg = "6-Digit Pairing Code: " + code + "\n\nAll 3/4/5 devices can enter this exact same code simultaneously in Network Gateway to attach closely to " + targetName + " in circle [" + myGrp + "].\n\nCode valid for 30 minutes.";
-                    UiArchitect.showConfirmationDialog(this, "Multi-Device Pairing Code", msg, "Copy Code", "Done", () -> {
-                        android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Pairing Code", code));
-                        Toast.makeText(this, "📋 Code Copied: " + code, Toast.LENGTH_SHORT).show();
-                    }, null);
-                });
-            }
-        );
+            com.jdroidx.jfindme.data.repository.PairingRepository.startMultiDevicePairingSession(
+                selfAgentId,
+                targetUid,
+                myGrp,
+                selectedRole,
+                5,
+                code -> {
+                    runOnUiThread(() -> {
+                        com.jdroidx.jfindme.utils.AngelLoader.hide(this);
+                        if (code == null || code.trim().isEmpty()) {
+                            UiArchitect.showValidationDialog(this, "Generation Failed", "Unable to generate pairing code. Please check network connection.", null);
+                            return;
+                        }
+                        String msg = "6-Digit Pairing Code: " + code + "\nRole: " + roleEntry.getIcon() + " " + selectedRole + "\n\nAll 3/4/5 devices can enter this exact same code simultaneously in Network Gateway to attach closely to " + targetName + " in circle [" + myGrp + "].\n\nCode valid for 30 minutes.";
+                        UiArchitect.showConfirmationDialog(this, "Multi-Device Pairing Code", msg, "Copy Code", "Done", () -> {
+                            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("Pairing Code", code));
+                            Toast.makeText(this, "📋 Code Copied: " + code, Toast.LENGTH_SHORT).show();
+                        }, null);
+                    });
+                }
+            );
+        });
     }
 
     /**
@@ -2214,6 +1967,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             }
         );
     }
+
+
 
     private void generateAndShowCoParentInviteDialog(String targetName) {
         String hostAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
@@ -2364,6 +2119,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             }
         );
     }
+
+
 
     private void navigateToTarget(double lat, double lng, String targetName) {
         if (lat == 0.0 && lng == 0.0) {
@@ -2720,7 +2477,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             getOnBackPressedDispatcher().addCallback(this, backPressedCallback);
         }
         
-        // 🗺️ Re-attach SupportMapFragment cleanly to fresh container
+        // 🗺️ Re-attach SupportMapFragment cleanly to fresh container (handles orientation & screen on/off rebuilds)
         boolean hasGms = com.jdroidx.jfindme.engine.location.TacticalSensorEngine.checkGmsAvailability(this);
         if (!hasGms) {
             SystemLogger.w(TAG, "Google Play Services is not available on this device (Huawei/AOSP mode). Map rendering falling back.");
@@ -2729,20 +2486,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             } catch (Exception ignored) {}
         }
 
-        SupportMapFragment existingFragment = (SupportMapFragment) getSupportFragmentManager().findFragmentById(ID_MAP_CONTAINER);
-        SupportMapFragment mapFragment;
-        if (existingFragment != null) {
-            mapFragment = existingFragment;
-        } else {
-            mapFragment = SupportMapFragment.newInstance();
-            getSupportFragmentManager().beginTransaction()
-                    .add(ID_MAP_CONTAINER, mapFragment)
-                    .commitNowAllowingStateLoss();
-        }
-        if (googleMap == null && !isMapAsyncRequested) {
-            isMapAsyncRequested = true;
-            mapFragment.getMapAsync(this);
-        }
+        bindOrRebindMapFragment();
 
         locationEngine = new LocationEngine(this, location -> {
             viewModel.updateMyLocation(this, location);
@@ -3101,8 +2845,56 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
 
         // 🚀 CRITICAL FIX: Immediate Map Initialization Render
         // Guarantees all seeded & live peer avatars are scheduled and drawn as soon as GoogleMap is physically bound natively
+        if (pathPoints.size() > 1) {
+            if (movementTrail != null) movementTrail.remove();
+            movementTrail = googleMap.addPolyline(new PolylineOptions().addAll(pathPoints).color(getAccentColor()).width(4).geodesic(true));
+        }
         if (viewModel != null && viewModel.getUserLocations() != null && viewModel.getUserLocations().getValue() != null) {
             scheduleThrottledMarkerRender(viewModel.getUserLocations().getValue());
+        }
+    }
+
+    // [Variables] currentContainer, existingFragment, fragView, isDetached, mapFragment | [Constants] ID_MAP_CONTAINER | [Dependencies] SupportMapFragment, MultiMarkerEngine, MapsInitializer | [Integration Points] setupLogic, onUiRebuilt, BaseActivityJava.onConfigurationChanged
+    private void bindOrRebindMapFragment() {
+        try {
+            com.google.android.gms.maps.MapsInitializer.initialize(getApplicationContext());
+        } catch (Exception ignored) {}
+        View currentContainer = findViewById(ID_MAP_CONTAINER);
+        if (currentContainer == null) return;
+
+        SupportMapFragment existingFragment = (SupportMapFragment) getSupportFragmentManager().findFragmentById(ID_MAP_CONTAINER);
+        if (existingFragment != null) {
+            View fragView = existingFragment.getView();
+            boolean isDetached = (fragView == null || fragView.getParent() != currentContainer);
+            if (isDetached) {
+                SystemLogger.w(TAG, "MapActivity: Detected detached SupportMapFragment after rotation/rebuild. Re-binding fresh map surface.");
+                try {
+                    getSupportFragmentManager().beginTransaction()
+                            .remove(existingFragment)
+                            .commitNowAllowingStateLoss();
+                } catch (Exception ignored) {}
+                this.googleMap = null;
+                this.isMapAsyncRequested = false;
+                this.movementTrail = null;
+                this.userAvatar = null;
+                this.interactionRadius = null;
+                com.jdroidx.jfindme.engine.map.MultiMarkerEngine.INSTANCE.resetEngineState();
+                existingFragment = null;
+            }
+        }
+
+        SupportMapFragment mapFragment;
+        if (existingFragment != null) {
+            mapFragment = existingFragment;
+        } else {
+            mapFragment = SupportMapFragment.newInstance();
+            getSupportFragmentManager().beginTransaction()
+                    .add(ID_MAP_CONTAINER, mapFragment)
+                    .commitNowAllowingStateLoss();
+        }
+        if (googleMap == null && !isMapAsyncRequested) {
+            isMapAsyncRequested = true;
+            mapFragment.getMapAsync(this);
         }
     }
 
@@ -3139,6 +2931,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             }
         );
     }
+
+
 
     private void handleMapPickedLocation(LatLng latLng, MapLocationPickedCallback cb) {
         UiArchitect.showSlideNotificationBanner(this, "📍 COORDINATES LOCKED", String.format(java.util.Locale.US, "%.5f, %.5f - Resolving location...", latLng.latitude, latLng.longitude), false, 2500, null, null);
@@ -3323,13 +3117,9 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             
             if (locationEngine != null) locationEngine.startTracking();
             
-            // QA Fix: Structural Boot Integration. Force Foreground Service to engage natively!
+            // QA Fix: Structural Boot Integration. Force Foreground Service to engage natively via PlatformCompatibilityGateway!
             Intent serviceIntent = new Intent(this, com.jdroidx.jfindme.service.TrackingService.class);
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent);
-            } else {
-                startService(serviceIntent);
-            }
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.startForegroundServiceCompat(this, serviceIntent);
             
         } catch (Exception e) { SystemLogger.e(TAG, "GPS Boot OS Protection Handled: ", e); }
     }
@@ -3464,6 +3254,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             this, displayName, bmp, showName, true, 0, "DEFAULT", speed, bearing, battery, false, System.currentTimeMillis()
         );
     }
+
+
     
     private void triggerCalloutRefresh() {
         com.jdroidx.jfindme.utils.RegistryManager.putLong(this, "callout_revealed_at", System.currentTimeMillis());
@@ -3490,6 +3282,14 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             binding.headerFlipper.startFlipping();
         }
         checkPendingSilentUpdateNotification();
+        bindOrRebindMapFragment();
+        if (googleMap != null) {
+            googleMap.setBuildingsEnabled(true);
+            UiArchitect.applyMapStyle(this, googleMap);
+            if (pathPoints.size() > 1 && movementTrail == null) {
+                movementTrail = googleMap.addPolyline(new PolylineOptions().addAll(pathPoints).color(getAccentColor()).width(4).geodesic(true));
+            }
+        }
         
         String currentSsot = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
         if (binding != null && binding.tvNickName != null) {

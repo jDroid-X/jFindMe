@@ -473,6 +473,22 @@ class FamilyFriendsViewModel : ViewModel() {
                 continue
             }
 
+            val myAgentIdEarly = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+            val isHostEarly = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, myAgentIdEarly)
+            val nodeScope = nodeSnap.child("membership").child("scope").getValue(String::class.java)
+                ?: nodeSnap.child("scope").getValue(String::class.java) ?: ""
+            val nodeRoleEarly = nodeSnap.child("membership").child("role").getValue(String::class.java)
+                ?: nodeSnap.child("role").getValue(String::class.java) ?: ""
+            val isRestrictedEarly = nodeScope.equals("DIRECT_PAIR_ONLY", true) ||
+                com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(nodeRoleEarly)
+            val isDirectlyPairedEarly = nodeSnap.child("paired_with").hasChild(myAgentIdEarly) ||
+                localDb.isDevicePairedWith(myAgentIdEarly, canonicalAgentId)
+            if (canonicalAgentId != myAgentIdEarly &&
+                (isRestrictedEarly || !isHostEarly) &&
+                !isDirectlyPairedEarly) {
+                continue
+            }
+
             val ssotName = localDb.getDeviceCentricName(canonicalAgentId)
             val ssotAvatar = localDb.getDeviceCentricAvatar(canonicalAgentId)
 
@@ -832,6 +848,55 @@ class FamilyFriendsViewModel : ViewModel() {
                 ))
             }
         }
+
+        // 🛡️ Cross-Group Direct Relationships Hydration: Ensure B ↔ C peers from other circles also appear
+        try {
+            val myAgentForRel = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+            if (myAgentForRel.isNotBlank()) {
+                val relOwnSnap = Tasks.await(
+                    com.jdroidx.jfindme.data.remote.FirebaseComm.devicesRef.child(myAgentForRel).child("relationships").get(),
+                    3L,
+                    java.util.concurrent.TimeUnit.SECONDS
+                )
+                for (peerRelSnap in relOwnSnap.children) {
+                    val peerId = peerRelSnap.key ?: continue
+                    val cleanPeer = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(peerId)
+                    if (cleanPeer == myAgentForRel || seenAgentIds.contains(cleanPeer) ||
+                        localDb.isDeviceDeleted(cleanPeer) ||
+                        com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanPeer)) {
+                        continue
+                    }
+                    seenAgentIds.add(cleanPeer)
+                    val rRole = peerRelSnap.child("role").getValue(String::class.java) ?: "Member"
+                    val rName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(
+                        context, cleanPeer, peerRelSnap.child("name").getValue(String::class.java)
+                    )
+                    val isFr = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(rRole)
+                    val rMask = com.jdroidx.jfindme.engine.security.PrivacyEngine.parsePermissionsMask(
+                        peerRelSnap.child("permissions_mask").getValue(String::class.java), rRole
+                    )
+                    val locRepo = com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context)
+                    val cachedLocR = locRepo.getLatestLocationFor(cleanPeer)
+                    val lastTsR = cachedLocR?.getLongTimestamp() ?: 0L
+                    val batR = cachedLocR?.batteryLevel ?: -1
+                    val ragR = com.jdroidx.jfindme.utils.DeviceRagEngine.evaluate(lastTsR, batR, cachedLocR?.isSosActive ?: false)
+                    resolvedNodes.add(RosterNode(
+                        uid = cleanPeer,
+                        displayName = rName,
+                        roleTitle = rRole,
+                        statusText = ragR.statusText,
+                        isAdministrator = false,
+                        isFriend = isFr,
+                        avatarId = localDb.getDeviceCentricAvatar(cleanPeer).ifBlank { "butterfly" },
+                        category = classifyCategory(rRole, false, isFr),
+                        isOnline = (ragR.status == com.jdroidx.jfindme.utils.DeviceRagEngine.RagStatus.GREEN),
+                        batteryPercent = batR,
+                        lastSeenTimestamp = lastTsR,
+                        permissionsMask = rMask
+                    ))
+                }
+            }
+        } catch (_: Exception) {}
 
         // [Variables] sortedNodes, existing | [Constants] None | [Dependencies] rosterUnifiedMap, isChildOrPrimeTarget | [Integration Points] FamilyFriendsActivity, _rosterLiveData
         // GAP-07: Unify roster nodes into concurrent map to prevent clobbering between /members and /devices

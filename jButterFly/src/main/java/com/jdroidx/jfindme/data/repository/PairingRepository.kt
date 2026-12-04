@@ -204,8 +204,13 @@ class PairingRepository {
                     val nowEpoch = System.currentTimeMillis()
                     val hostNickname = JFindMeApplication.getContext()?.let { RegistryManager.getUserNickname(it) } ?: cleanHost
 
+                    val maskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(
+                        com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(roleFam)
+                    )
+                    val isFriendRole = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(roleFam)
+                    val scopeLabel = if (isFriendRole) "DIRECT_PAIR_ONLY" else "CIRCLE"
+
                     val updates = hashMapOf<String, Any>(
-                        "${FirebaseComm.NODE_DEVICES}/$cleanTarget/Identity/active_group" to hostGroupId,
                         "${FirebaseComm.NODE_DEVICES}/$cleanHost/Identity/valid_linked_agents" to newSecureCsvHost,
                         "${FirebaseComm.NODE_DEVICES}/$cleanTarget/Identity/valid_linked_agents" to newSecureCsvTarget,
                     
@@ -214,6 +219,8 @@ class PairingRepository {
                         "device_ref" to "${FirebaseComm.NODE_DEVICES}/$cleanTarget",
                         "role" to roleFam,
                         "group" to hostGroupId,
+                        "permissions_mask" to maskHex,
+                        "scope" to scopeLabel,
                         "linked_at" to nowForensic
                     ),
                     "${FirebaseComm.NODE_DEVICES}/$cleanTarget/relationships/$cleanHost" to mapOf(
@@ -268,10 +275,12 @@ class PairingRepository {
                                     "PAIRED"
                                 )
 
-                                // Save roster nodes locally for offline and immediate rendering
-                                val isFriend = roleFam.contains("Friend", ignoreCase = true)
-                                localDb.saveRosterNode(cleanTarget, cleanTarget, roleFam, "ACTIVE", false, isFriend, activeGroupId = hostGroupId)
-                                localDb.saveRosterNode(cleanHost, hostNickname, "ADMIN", "ACTIVE", true, false, activeGroupId = hostGroupId)
+                                // Revive previously unlinked/decommissioned nodes before saving roster nodes locally
+                                localDb.reviveRosterNode(cleanTarget, hostGroupId)
+                                localDb.reviveRosterNode(cleanHost, hostGroupId)
+                                val isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(roleFam)
+                                localDb.saveRosterNode(cleanTarget, cleanTarget, roleFam, "ACTIVE", false, isFriend, activeGroupId = hostGroupId, permissionsMask = maskHex)
+                                localDb.saveRosterNode(cleanHost, hostNickname, "ADMIN", "ACTIVE", true, false, activeGroupId = hostGroupId, permissionsMask = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_ALL_FAMILY))
                                 localDb.appendValidLinkedAgent(cleanHost, cleanTarget)
                                 localDb.appendValidLinkedAgent(cleanTarget, cleanHost)
                                 localDb.updateCitizenRole(cleanTarget, if (isFriend) "None" else roleFam, if (isFriend) roleFam else "None", isFriend, hostGroupId)
@@ -464,7 +473,7 @@ class PairingRepository {
                             "group_id" to effectiveGroup,
                             "epoch_ms" to System.currentTimeMillis(),
                             "expires_at" to System.currentTimeMillis() + 86400000L,
-                            "ttl_hours" to 24
+                            "ttl_hours" to 72
                         ),
                         "${FirebaseComm.NODE_DEVICES}/$cleanChild/commands" to mapOf(
                             "action" to "DEVICE_SYNC",
@@ -476,7 +485,7 @@ class PairingRepository {
                             "group_id" to effectiveGroup,
                             "epoch_ms" to System.currentTimeMillis(),
                             "expires_at" to System.currentTimeMillis() + 86400000L,
-                            "ttl_hours" to 24
+                            "ttl_hours" to 72
                         )
                     )
 
@@ -623,7 +632,13 @@ class PairingRepository {
             })
         }
 
+        // [Variables] snapshot, cleanCode, joiningAgentId, onResult, status, expiresAt, hostAgent, groupId, role | [Constants] None | [Dependencies] FirebaseComm, SystemLogger | [Integration Points] NetworkGatewayActivity, PairingRepository
         private fun processInviteSnapshot(snapshot: DataSnapshot, cleanCode: String, joiningAgentId: String, onResult: (Boolean, String?) -> Unit) {
+            // Interactive FirebasePairingManager handshakes use parentDeviceId; do not intercept them as circle_invites
+            if (snapshot.hasChild("parentDeviceId") && !snapshot.hasChild("group_id")) {
+                onResult(false, "INTERACTIVE_HANDSHAKE")
+                return
+            }
             val status = snapshot.child("status").getValue(String::class.java) ?: "EXPIRED"
             val expiresAt = FirebaseComm.safeLong(snapshot.child("expires_at")) ?: 0L
             val hostAgent = snapshot.child("host_agent").getValue(String::class.java)
@@ -668,7 +683,8 @@ class PairingRepository {
             roleA: String,
             roleB: String? = null,
             pairingCode: String? = null,
-            callback: ResultCallback? = null
+            callback: ResultCallback? = null,
+            permissionsMask: Int? = null
         ) {
             val cleanDevA = FirebaseComm.sanitizeAgentId(devAId)
             val cleanDevB = FirebaseComm.sanitizeAgentId(devBId)
@@ -711,14 +727,13 @@ class PairingRepository {
                 }
             }
 
-            // 1. Fetch Dev A's and Dev B's valid_linked_agents reciprocally
+            // 1. Fetch Dev A's and Dev B's valid_linked_agents reciprocally (Strict Pairwise Isolation: never inject unrequested 3rd party selfDevId)
             db.child(FirebaseComm.NODE_DEVICES).child(cleanDevA).child("Identity").child("valid_linked_agents").get()
                 .addOnCompleteListener { taskA ->
                     val snapshotA = if (taskA.isSuccessful) taskA.result else null
                     val currentCsvA = snapshotA?.getValue(String::class.java) ?: ""
                     val approvedA = currentCsvA.split(",", ";", "|").map { it.trim().uppercase() }.filter { it.isNotEmpty() }.toMutableSet()
                     approvedA.add(cleanDevB)
-                    if (selfDevId.isNotBlank() && selfDevId != cleanDevA) approvedA.add(selfDevId)
 
                     db.child(FirebaseComm.NODE_DEVICES).child(cleanDevB).child("Identity").child("valid_linked_agents").get()
                         .addOnCompleteListener { taskB ->
@@ -726,38 +741,40 @@ class PairingRepository {
                             val currentCsvB = snapshotB?.getValue(String::class.java) ?: ""
                             val approvedB = currentCsvB.split(",", ";", "|").map { it.trim().uppercase() }.filter { it.isNotEmpty() }.toMutableSet()
                             approvedB.add(cleanDevA)
-                            if (selfDevId.isNotBlank() && selfDevId != cleanDevB) approvedB.add(selfDevId)
 
                             val localDb = resolvedCtx?.let { com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(it) }
-                            if (localDb != null) {
-                                try {
-                                    approvedA.addAll(localDb.getConnectedDeviceIds(cleanDevA))
-                                    approvedB.addAll(localDb.getConnectedDeviceIds(cleanDevB))
-                                } catch (ignored: Exception) {}
-                            }
-
                             val newSecureCsvA = approvedA.joinToString(",")
                             val newSecureCsvB = approvedB.joinToString(",")
+
+                            val resolvedMaskInt = permissionsMask ?: com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(roleA)
+                            val maskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(resolvedMaskInt)
+                            val isRestrictedPair = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(roleA) ||
+                                com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(computedRoleB)
+                            val scopeLabel = if (isRestrictedPair) "DIRECT_PAIR_ONLY" else "CIRCLE"
 
                             val nameA = localDb?.getDeviceCentricName(cleanDevA)?.ifEmpty { cleanDevA } ?: cleanDevA
                             val nameB = localDb?.getDeviceCentricName(cleanDevB)?.ifEmpty { cleanDevB } ?: cleanDevB
                             val effectiveSyncSessionId = if (!pairingCode.isNullOrBlank()) pairingCode else "SYNC_${System.currentTimeMillis()}_${(1000..9999).random()}"
 
                             val nowMs = System.currentTimeMillis()
-                            val expiresAtMs = nowMs + 86400000L // 24 Hours TTL
+                            val expiresAtMs = nowMs + 259200000L // 72 Hours TTL for Schedule On/Off devices
 
                             val updates = hashMapOf<String, Any>(
-                                // Device-Centric Relationships Mesh
+                                // Device-Centric Relationships Mesh (with explicit permissions_mask & scope)
                                 "${FirebaseComm.NODE_DEVICES}/$cleanDevA/relationships/$cleanDevB" to mapOf(
                                     "role" to roleA,
                                     "name" to nameB,
                                     "group" to effectiveGroup,
+                                    "permissions_mask" to maskHex,
+                                    "scope" to scopeLabel,
                                     "linked_at" to now
                                 ),
                                 "${FirebaseComm.NODE_DEVICES}/$cleanDevB/relationships/$cleanDevA" to mapOf(
                                     "role" to computedRoleB,
                                     "name" to nameA,
                                     "group" to effectiveGroup,
+                                    "permissions_mask" to maskHex,
+                                    "scope" to scopeLabel,
                                     "linked_at" to now
                                 ),
                                 "${FirebaseComm.NODE_DEVICES}/$cleanDevA/Identity/valid_linked_agents" to newSecureCsvA,
@@ -769,6 +786,8 @@ class PairingRepository {
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevA/identity/name" to nameA,
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevA/identity/full_name" to nameA,
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevA/membership/role" to roleA,
+                        "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevA/membership/permissions_mask" to maskHex,
+                        "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevA/membership/scope" to scopeLabel,
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevA/membership/status" to "Active",
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevA/membership/ts_joined" to now,
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevA/paired_with/$cleanDevB" to true,
@@ -776,6 +795,8 @@ class PairingRepository {
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevB/identity/name" to nameB,
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevB/identity/full_name" to nameB,
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevB/membership/role" to computedRoleB,
+                        "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevB/membership/permissions_mask" to maskHex,
+                        "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevB/membership/scope" to scopeLabel,
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevB/membership/status" to "Active",
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevB/membership/ts_joined" to now,
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/devices/$cleanDevB/paired_with/$cleanDevA" to true,
@@ -799,7 +820,7 @@ class PairingRepository {
                             "group_id" to effectiveGroup,
                             "epoch_ms" to nowMs,
                             "expires_at" to expiresAtMs,
-                            "ttl_hours" to 24
+                            "ttl_hours" to 72
                         ),
                         "${FirebaseComm.NODE_DEVICES}/$cleanDevA/device/remote_command" to mapOf(
                             "action" to "DEVICE_SYNC",
@@ -814,7 +835,7 @@ class PairingRepository {
                             "group_id" to effectiveGroup,
                             "epoch_ms" to nowMs,
                             "expires_at" to expiresAtMs,
-                            "ttl_hours" to 24
+                            "ttl_hours" to 72
                         ),
                         "${FirebaseComm.NODE_DEVICES}/$cleanDevB/commands" to mapOf(
                             "action" to "DEVICE_SYNC",
@@ -829,7 +850,7 @@ class PairingRepository {
                             "group_id" to effectiveGroup,
                             "epoch_ms" to nowMs,
                             "expires_at" to expiresAtMs,
-                            "ttl_hours" to 24
+                            "ttl_hours" to 72
                         ),
                         "${FirebaseComm.NODE_DEVICES}/$cleanDevB/device/remote_command" to mapOf(
                             "action" to "DEVICE_SYNC",
@@ -844,7 +865,7 @@ class PairingRepository {
                             "group_id" to effectiveGroup,
                             "epoch_ms" to nowMs,
                             "expires_at" to expiresAtMs,
-                            "ttl_hours" to 24
+                            "ttl_hours" to 72
                         )
                     )
 
@@ -877,8 +898,10 @@ class PairingRepository {
                                         "PAIRED"
                                     )
 
-                                    val isDevAFriend = roleA.contains("Friend", ignoreCase = true)
-                                    val isDevBFriend = computedRoleB.contains("Friend", ignoreCase = true)
+                                    sLocalDb.reviveRosterNode(cleanDevA, effectiveGroup)
+                                    sLocalDb.reviveRosterNode(cleanDevB, effectiveGroup)
+                                    val isDevAFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(roleA)
+                                    val isDevBFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(computedRoleB)
                                     sLocalDb.saveRosterNode(cleanDevA, nameA, roleA, "ACTIVE", false, isDevAFriend, activeGroupId = effectiveGroup)
                                     sLocalDb.saveRosterNode(cleanDevB, nameB, computedRoleB, "ACTIVE", false, isDevBFriend, activeGroupId = effectiveGroup)
                                     sLocalDb.appendValidLinkedAgent(cleanDevA, cleanDevB)
@@ -886,38 +909,6 @@ class PairingRepository {
 
                                     sLocalDb.updateCitizenRole(cleanDevA, if (isDevAFriend) "None" else roleA, if (isDevAFriend) roleA else "None", isDevAFriend, effectiveGroup)
                                     sLocalDb.updateCitizenRole(cleanDevB, if (isDevBFriend) "None" else computedRoleB, if (isDevBFriend) computedRoleB else "None", isDevBFriend, effectiveGroup)
-
-                                    // 🛡️ TRIADIC PAIRING SSOT: If initiating device (A) is linking B <-> C, ensure bidirectional pairs (A <-> B) and (A <-> C) exist in SQLite
-                                    if (selfDevId.isNotBlank()) {
-                                        if (selfDevId != cleanDevA) {
-                                            com.jdroidx.jfindme.data.local.tables.DevicePairingTable.logPairingWithRoles(
-                                                sLocalDb.writableDatabase,
-                                                "PAIR_${selfDevId}_${cleanDevA}",
-                                                selfDevId,
-                                                cleanDevA,
-                                                "Member",
-                                                roleA,
-                                                pairingCode,
-                                                "PAIRED"
-                                            )
-                                            sLocalDb.appendValidLinkedAgent(selfDevId, cleanDevA)
-                                            sLocalDb.appendValidLinkedAgent(cleanDevA, selfDevId)
-                                        }
-                                        if (selfDevId != cleanDevB) {
-                                            com.jdroidx.jfindme.data.local.tables.DevicePairingTable.logPairingWithRoles(
-                                                sLocalDb.writableDatabase,
-                                                "PAIR_${selfDevId}_${cleanDevB}",
-                                                selfDevId,
-                                                cleanDevB,
-                                                "Member",
-                                                computedRoleB,
-                                                pairingCode,
-                                                "PAIRED"
-                                            )
-                                            sLocalDb.appendValidLinkedAgent(selfDevId, cleanDevB)
-                                            sLocalDb.appendValidLinkedAgent(cleanDevB, selfDevId)
-                                        }
-                                    }
 
                                     com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.notifyMasterDataChanged(
                                         ctx,
@@ -954,6 +945,7 @@ class PairingRepository {
          * Angel Butterfly progress remains active until remote peers physically acknowledge, or watchdog fires timeout feedback.
          */
         @JvmStatic
+        @JvmOverloads
         fun executeClosedLoopDeviceSharing(
             context: android.content.Context,
             hostGroupId: String,
@@ -961,7 +953,8 @@ class PairingRepository {
             devBId: String,
             roleA: String,
             roleB: String? = null,
-            callback: DeviceSharingSyncCallback
+            callback: DeviceSharingSyncCallback,
+            permissionsMask: Int? = null
         ) {
             val cleanDevA = FirebaseComm.sanitizeAgentId(devAId)
             val cleanDevB = FirebaseComm.sanitizeAgentId(devBId)
@@ -987,7 +980,8 @@ class PairingRepository {
                 FirebaseComm.database.getReference("pairing_sessions").child(pairCode).setValue(pSession)
             } catch (_: Exception) {}
 
-            // 🛡️ V83 Sub-Master State Initialization
+            // 🛡️ V83 Sub-Master State Initialization (User-Scoped or Role-Scoped Least-Privilege Mask)
+            val resolvedMask = permissionsMask ?: com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(roleA)
             val localDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
             localDb.upsertDeviceSharing(
                 shareId = shareId,
@@ -995,7 +989,7 @@ class PairingRepository {
                 submasterDev = cleanDevA,
                 targetDev = cleanDevB,
                 relType = roleA,
-                mask = 0xFF,
+                mask = resolvedMask,
                 status = com.jdroidx.jfindme.data.local.tables.DeviceSharingTransactionTable.STAGE_REQUESTED,
                 isActive = false,
                 retryCount = 0
@@ -1080,7 +1074,7 @@ class PairingRepository {
                         val status = snapshot.child("status").getValue(String::class.java)
                         val incomingSession = snapshot.child("sync_session_id").getValue(String::class.java)
                         if ("ACKNOWLEDGED".equals(status, ignoreCase = true) &&
-                            (incomingSession == null || incomingSession == syncSessionId || incomingSession.startsWith("SYNC_"))) {
+                            (incomingSession == null || incomingSession == syncSessionId || incomingSession == pairCode || incomingSession.startsWith("SYNC_"))) {
                             ackReceivedA.set(true)
                             checkCompletion()
                         }
@@ -1096,7 +1090,7 @@ class PairingRepository {
                         val status = snapshot.child("status").getValue(String::class.java)
                         val incomingSession = snapshot.child("sync_session_id").getValue(String::class.java)
                         if ("ACKNOWLEDGED".equals(status, ignoreCase = true) &&
-                            (incomingSession == null || incomingSession == syncSessionId || incomingSession.startsWith("SYNC_"))) {
+                            (incomingSession == null || incomingSession == syncSessionId || incomingSession == pairCode || incomingSession.startsWith("SYNC_"))) {
                             ackReceivedB.set(true)
                             checkCompletion()
                         }
@@ -1106,33 +1100,21 @@ class PairingRepository {
                 refB.addValueEventListener(listenerB!!)
             }
 
-            // Dispatch mutations to Firebase RTDB
+            // Dispatch mutations to Firebase RTDB (pass syncSessionId so peer ACK matches SYNC_ session)
             linkDevicesWithRoles(
                 hostGroupId,
                 cleanDevA,
                 cleanDevB,
                 roleA,
                 roleB,
-                pairingCode = pairCode,
+                pairingCode = syncSessionId,
                 callback = object : ResultCallback {
                     override fun onResult(success: Boolean, errorMessage: String?) {
                         if (success) {
                             mainHandler.post { callback.onSyncDispatched(syncSessionId) }
-                            // 🚀 OOPS MVC Direct Completion: Master has written the bidirectional cloud pairing
-                            // and dispatched commands. If either device is an offline node (e.g. Device C / Pushpa),
-                            // we do not stall for 45s on socket ACK. We complete immediately and keep background sentinel armed.
-                            if (isResolved.compareAndSet(false, true)) {
-                                mainHandler.removeCallbacks(timeoutRunnable)
-                                val latencyMs = System.currentTimeMillis() - startTime
-                                localDb.updateDeviceSharingStage(
-                                    shareId,
-                                    com.jdroidx.jfindme.data.local.tables.DeviceSharingTransactionTable.STAGE_ACTIVE,
-                                    cleanDevA,
-                                    "Cloud device sharing established and committed (Latency: ${latencyMs}ms)"
-                                )
-                                mainHandler.post { callback.onSyncComplete(cleanDevA, cleanDevB, latencyMs) }
-                            }
-                            armPersistent24hAckSentinel(context, cleanDevA, cleanDevB, syncSessionId, roleA, roleB)
+                            // 🛡️ CLOSED-LOOP INVARIANT: Do NOT mark STAGE_ACTIVE prematurely!
+                            // Wait for real peer ACK listeners (ackReceivedA && ackReceivedB) or timeoutRunnable + 24h sentinel.
+                            checkCompletion()
                         } else {
                             if (isResolved.compareAndSet(false, true)) {
                                 mainHandler.removeCallbacks(timeoutRunnable)
@@ -1143,7 +1125,8 @@ class PairingRepository {
                             }
                         }
                     }
-                }
+                },
+                permissionsMask = resolvedMask
             )
         }
 
@@ -1295,6 +1278,7 @@ class PairingRepository {
             val listeners = mutableListOf<Pair<com.google.firebase.database.DatabaseReference, ValueEventListener>>()
             val primaryRole = if (roles.isNotEmpty()) roles[0].replace(Regex("[^a-zA-Z /]"), "").trim() else "Member"
 
+            val primaryMask = com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(primaryRole)
             val localDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
             for (tId in targetDevIds) {
                 val cleanT = FirebaseComm.sanitizeAgentId(tId)
@@ -1305,7 +1289,7 @@ class PairingRepository {
                     submasterDev = cleanSource,
                     targetDev = cleanT,
                     relType = primaryRole,
-                    mask = 0xFF,
+                    mask = primaryMask,
                     status = com.jdroidx.jfindme.data.local.tables.DeviceSharingTransactionTable.STAGE_REQUESTED,
                     isActive = false,
                     retryCount = 0
@@ -1547,8 +1531,17 @@ class PairingRepository {
                         FirebaseComm.database.getReference("pairing_requests").child(cleanCode).addListenerForSingleValueEvent(object : ValueEventListener {
                             override fun onDataChange(reqSnap: DataSnapshot) {
                                 if (reqSnap.exists()) {
+                                    // Interactive FirebasePairingManager handshakes use parentDeviceId; route back to requestJoinGroup
+                                    if (reqSnap.hasChild("parentDeviceId") && !reqSnap.hasChild("hostDeviceId") && !reqSnap.hasChild("creator_device_id")) {
+                                        onResult(false, "INTERACTIVE_HANDSHAKE")
+                                        return
+                                    }
                                     val primaryDev = reqSnap.child("hostDeviceId").getValue(String::class.java)
                                         ?: reqSnap.child("creator_device_id").getValue(String::class.java) ?: ""
+                                    if (primaryDev.isBlank()) {
+                                        onResult(false, "Invalid Pair Code")
+                                        return
+                                    }
                                     val grp = reqSnap.child("group_id").getValue(String::class.java) ?: "GRP_$primaryDev"
                                     val r = reqSnap.child("role").getValue(String::class.java) ?: "MEMBER"
                                     
@@ -1597,7 +1590,7 @@ class PairingRepository {
                 onResult(false, "Corrupted Pairing Session")
                 return
             }
-            if (session.expiresAt < System.currentTimeMillis() || (session.status != "ACTIVE" && session.status != "pending")) {
+            if ((session.expiresAt > 0L && session.expiresAt < System.currentTimeMillis()) || (session.status != "ACTIVE" && session.status != "pending")) {
                 onResult(false, "Pairing code has expired or session is sealed.")
                 return
             }
@@ -1666,14 +1659,19 @@ class PairingRepository {
             JFindMeApplication.getContext()?.let { ctx ->
                 try {
                     val localDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(ctx)
-                    val prefs = ctx.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
-                    prefs.edit().putString("active_group", hostGrp).apply()
+                    val isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(requestedRole)
+                    if (!isFriend) {
+                        val prefs = ctx.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
+                        prefs.edit().putString("active_group", hostGrp).apply()
+                    }
+                    val maskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(
+                        com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(requestedRole)
+                    )
 
-                    val isFriend = requestedRole.contains("Friend", ignoreCase = true)
                     localDb.reviveRosterNode(primaryDev, hostGrp)
                     localDb.reviveRosterNode(cleanJoiner, hostGrp)
-                    localDb.saveRosterNode(primaryDev, "Primary Hub ($primaryDev)", "ADMIN", "ACTIVE", true, false, activeGroupId = hostGrp)
-                    localDb.saveRosterNode(cleanJoiner, cleanJoiner, requestedRole, "ACTIVE", false, isFriend, activeGroupId = hostGrp)
+                    localDb.saveRosterNode(primaryDev, "Primary Hub ($primaryDev)", "ADMIN", "ACTIVE", true, false, activeGroupId = hostGrp, permissionsMask = maskHex)
+                    localDb.saveRosterNode(cleanJoiner, cleanJoiner, requestedRole, "ACTIVE", false, isFriend, activeGroupId = hostGrp, permissionsMask = maskHex)
                     localDb.appendValidLinkedAgent(primaryDev, cleanJoiner)
                     localDb.appendValidLinkedAgent(cleanJoiner, primaryDev)
                     localDb.updateCitizenRole(cleanJoiner, if (isFriend) "None" else requestedRole, if (isFriend) requestedRole else "None", isFriend, hostGrp)
@@ -1700,6 +1698,37 @@ class PairingRepository {
         // [Dependencies] FirebaseComm, DatabaseHelper, SystemLogger, AlertManager
         // [Integration Points] PairingRepository, TrackingService, FCMService
         /**
+         * 🛡️ Re-arm persistent ACK sentinels on Boot / Service Restart for any pending/timed-out Device Sharing rows
+         * so Schedule On/Off hosts still receive confirmation when offline peers come back online.
+         */
+        @JvmStatic
+        fun rearmPendingDeviceSharingSentinels(context: android.content.Context) {
+            try {
+                val localDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
+                val db = localDb.readableDatabase
+                val sql = """
+                    SELECT ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_SHARE_ID},
+                           ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_SUBMASTER_DEVICE_ID},
+                           ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_TARGET_DEVICE_ID},
+                           ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_RELATIONSHIP_TYPE}
+                    FROM ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.TABLE_NAME}
+                    WHERE ${com.jdroidx.jfindme.data.local.tables.DeviceSharingTable.COL_CURRENT_STATUS} IN ('REQUESTED', 'TIMED_OUT')
+                """.trimIndent()
+                db.rawQuery(sql, null).use { c ->
+                    while (c.moveToNext()) {
+                        val shareId = c.getString(0) ?: continue
+                        val devA = c.getString(1) ?: continue
+                        val devB = c.getString(2) ?: continue
+                        val role = c.getString(3) ?: "Member"
+                        armPersistent24hAckSentinel(context, devA, devB, shareId, role, null)
+                    }
+                }
+            } catch (e: Exception) {
+                SystemLogger.w("PairingRepo", "rearmPendingDeviceSharingSentinels note: ${e.message}")
+            }
+        }
+
+        /**
          * 🛡️ Persistent 24-Hour ACK Sentinel:
          * Maintains passive background listeners for unreached/offline nodes up to 24 hours.
          * When target boots and posts ACK, updates SQLite, dispatches broadcast, and displays confirmation notification.
@@ -1717,13 +1746,18 @@ class PairingRepository {
             val targets = listOf(devAId, devBId).filter { it.isNotBlank() && it != selfDevId }
 
             for (targetId in targets) {
+                val expectedPeer = if (targetId.equals(devAId, ignoreCase = true)) devBId else devAId
                 val ackRef = FirebaseComm.getDeviceRef(targetId).child("commands_ack").child("device_sync")
                 val sentinelListener = object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
                         if (!snapshot.exists()) return
                         val status = snapshot.child("status").getValue(String::class.java)
                         val incomingSession = snapshot.child("sync_session_id").getValue(String::class.java)
-                        if (incomingSession != null && (incomingSession == syncSessionId || incomingSession.startsWith("SYNC_"))) {
+                        val incomingPeer = snapshot.child("peer_id").getValue(String::class.java)
+                        val peerMatches = incomingPeer.isNullOrBlank() ||
+                            incomingPeer.equals(expectedPeer, ignoreCase = true) ||
+                            incomingPeer.equals(selfDevId, ignoreCase = true)
+                        if (peerMatches && incomingSession != null && (incomingSession == syncSessionId || incomingSession.startsWith("SYNC_"))) {
                             if ("ACKNOWLEDGED".equals(status, ignoreCase = true)) {
                                 ackRef.removeEventListener(this)
                                 SystemLogger.i("PairingRepo", "🟢 Persistent 24h ACK Received from $targetId for session $syncSessionId")
@@ -1777,6 +1811,37 @@ class PairingRepository {
                     override fun onCancelled(error: DatabaseError) {}
                 }
                 ackRef.addValueEventListener(sentinelListener)
+            }
+        }
+
+        // [Variables] shareId: String, actorDeviceId: String, reason: String | [Constants] STAGE_ACCEPTED | [Dependencies] DatabaseHelper, FirebaseComm | [Integration Points] PairingRepository, MapActivity
+        @JvmStatic
+        @JvmOverloads
+        fun acceptDeviceSharingInvitation(
+            context: android.content.Context,
+            shareId: String,
+            actorDeviceId: String,
+            reason: String = "Invitee accepted device sharing invitation"
+        ) {
+            val localDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
+            localDb.updateDeviceSharingStage(
+                shareId,
+                com.jdroidx.jfindme.data.local.tables.DeviceSharingTransactionTable.STAGE_ACCEPTED,
+                actorDeviceId,
+                reason
+            )
+            val record = localDb.getDeviceSharingRecord(shareId)
+            if (record != null) {
+                FirebaseComm.getDeviceRef(record.masterDeviceId).child("device_sharing").child(shareId)
+                    .updateChildren(mapOf("status" to "ACCEPTED", "is_active" to true, "reason" to reason))
+                FirebaseComm.getDeviceRef(actorDeviceId).child("device_sharing_invitations").child(shareId).removeValue()
+                FirebaseComm.getDeviceRef(actorDeviceId).child("commands_ack").child("device_sync").setValue(mapOf(
+                    "status" to "ACKNOWLEDGED",
+                    "sync_session_id" to shareId,
+                    "peer_id" to record.masterDeviceId,
+                    "role" to record.relationshipType,
+                    "timestamp" to System.currentTimeMillis()
+                ))
             }
         }
 

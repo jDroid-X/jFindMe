@@ -31,6 +31,8 @@ object FirebasePairingManager {
     // The Active Host Listener Reference (Kept in memory for garbage collection during Activity pause)
     private var activeHostListener: ValueEventListener? = null
     var activePairingCode: String? = null
+    @Volatile
+    private var approvingInviteCode: String? = null
 
     // [Variables] | [Constants] | [Dependencies] | [Integration Points]
     // Persistent SharedPreferences Brute-Force Lockout (survives process kills and app restarts)
@@ -78,6 +80,21 @@ object FirebasePairingManager {
 
 
 
+    // [Variables] auth, onReady | [Constants] None | [Dependencies] FirebaseAuth, SystemLogger | [Integration Points] startHostPairingSession, requestJoinGroup
+    private fun ensureAuthReady(onReady: (Boolean) -> Unit) {
+        val auth = FirebaseAuth.getInstance()
+        if (auth.currentUser != null) {
+            onReady(true)
+            return
+        }
+        auth.signInAnonymously()
+            .addOnSuccessListener { onReady(true) }
+            .addOnFailureListener { ex ->
+                SystemLogger.e(TAG, "Anonymous FirebaseAuth failed for pairing: ${ex.message}")
+                onReady(false)
+            }
+    }
+
     /**
      * 🔗 FIX #1: Removed 'assignedRoles' parameter — the role is negotiated AFTER the child knocks,
      * not at token-generation time. The old "AWAITING_ROLE" dead-write has been eliminated.
@@ -86,53 +103,69 @@ object FirebasePairingManager {
      * arrive as null (defaulting to "Friends") before the write fully propagated.
      */
     fun startHostPairingSession(context: android.content.Context, onCodeGenerated: (Bitmap?, String) -> Unit, onChildRequestReceived: (String, String, String) -> Unit) {
-        val finalHostId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
-        val inviteCode = generateSecureToken()
-        activePairingCode = inviteCode
-        
-        val dbHelper = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
-        val myDos = dbHelper.getLocalDossier(finalHostId)
-        val hostName = myDos?.get("fullName") ?: com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(context)
+        ensureAuthReady { authed ->
+            if (!authed) {
+                onCodeGenerated(null, "")
+                return@ensureAuthReady
+            }
+            val finalHostId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+            val inviteCode = generateSecureToken()
+            activePairingCode = inviteCode
 
-        val payload = mapOf(
-            "parentDeviceId" to finalHostId,
-            "host_name"      to hostName,
-            "childDeviceId"  to "",
-            "status"         to "waiting"
-        )
+            val dbHelper = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
+            val myDos = dbHelper.getLocalDossier(finalHostId)
+            val dosName = myDos?.get("fullName")?.trim()
+            val hostName = if (!dosName.isNullOrBlank() && !com.jdroidx.jfindme.utils.DevicePresentationResolver.isPlaceholderName(dosName, false)) {
+                dosName
+            } else {
+                com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(context)
+            }
 
-        pairingRequestsEndpoint.child(inviteCode).setValue(payload).addOnSuccessListener {
-            val qr = constructQrGraphic(inviteCode)
-            onCodeGenerated(qr, inviteCode)
+            val payload = mapOf(
+                "parentDeviceId" to finalHostId,
+                "host_name"      to hostName,
+                "childDeviceId"  to "",
+                "status"         to "waiting"
+            )
 
-            activeHostListener = object : ValueEventListener {
-                override fun onDataChange(snapshot: DataSnapshot) {
-                    val status  = snapshot.child("status").getValue(String::class.java)
-                    val childId = snapshot.child("childDeviceId").getValue(String::class.java)
+            var lastPendingChildId: String? = null
+            pairingRequestsEndpoint.child(inviteCode).setValue(payload).addOnSuccessListener {
+                val qr = constructQrGraphic(inviteCode)
+                onCodeGenerated(qr, inviteCode)
 
-                    if (status == "pending" && !childId.isNullOrEmpty()) {
-                        pairingRequestsEndpoint.child(inviteCode).get().addOnSuccessListener { freshSnap ->
-                            val freshChildId   = freshSnap.child("childDeviceId").getValue(String::class.java) ?: ""
-                            val childName      = freshSnap.child("child_name").getValue(String::class.java) ?: "Target"
-                            val childRoleRaw   = freshSnap.child("child_role_preliminary").getValue(String::class.java)
-                            val childRole      = if (!childRoleRaw.isNullOrBlank()) childRoleRaw else "Member"
+                activeHostListener = object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        val status  = snapshot.child("status").getValue(String::class.java)
+                        val childId = snapshot.child("childDeviceId").getValue(String::class.java)
 
-                            if (freshChildId.isNotEmpty()) {
-                                SystemLogger.i(TAG, "Child Knock (Server-Fresh): $freshChildId ($childName) as $childRole")
-                                onChildRequestReceived(freshChildId, childName, childRole)
+                        if (status == "pending" && !childId.isNullOrEmpty() && childId != lastPendingChildId) {
+                            lastPendingChildId = childId
+                            pairingRequestsEndpoint.child(inviteCode).get().addOnSuccessListener { freshSnap ->
+                                val freshChildId   = freshSnap.child("childDeviceId").getValue(String::class.java) ?: ""
+                                val childName      = freshSnap.child("child_name").getValue(String::class.java) ?: "Target"
+                                val childRoleRaw   = freshSnap.child("child_role_preliminary").getValue(String::class.java)
+                                val childRole      = if (!childRoleRaw.isNullOrBlank()) childRoleRaw else "Member"
+
+                                if (freshChildId.isNotEmpty()) {
+                                    SystemLogger.i(TAG, "Child Knock (Server-Fresh): $freshChildId ($childName) as $childRole")
+                                    onChildRequestReceived(freshChildId, childName, childRole)
+                                }
+                            }.addOnFailureListener { ex ->
+                                lastPendingChildId = null
+                                SystemLogger.e(TAG, "Fresh fetch failed for knock: ${ex.message}")
                             }
-                        }.addOnFailureListener { ex ->
-                            SystemLogger.e(TAG, "Fresh fetch failed for knock: ${ex.message}")
+                        } else if (status == "waiting") {
+                            lastPendingChildId = null
                         }
                     }
+                    override fun onCancelled(error: DatabaseError) {
+                        SystemLogger.e(TAG, "Host listener collapsed", error.toException())
+                    }
                 }
-                override fun onCancelled(error: DatabaseError) {
-                    SystemLogger.e(TAG, "Host listener collapsed", error.toException())
-                }
+                pairingRequestsEndpoint.child(inviteCode).addValueEventListener(activeHostListener!!)
+            }.addOnFailureListener {
+                onCodeGenerated(null, "")
             }
-            pairingRequestsEndpoint.child(inviteCode).addValueEventListener(activeHostListener!!)
-        }.addOnFailureListener {
-            onCodeGenerated(null, "")
         }
     }
 
@@ -145,58 +178,88 @@ object FirebasePairingManager {
             return
         }
 
-        val finalChildId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
-        val dbHelper = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
-        val myDos = dbHelper.getLocalDossier(finalChildId)
-        val childName = myDos?.get("fullName") ?: com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(context)
-
-        pairingRequestsEndpoint.child(inviteCode).get().addOnSuccessListener { snapshot ->
-            if (snapshot.exists()) {
-                clearPinFailure(context, inviteCode) // 🛡️ Reset attempt counter on authentic PIN entry
-                val status = snapshot.child("status").getValue(String::class.java)
-                val assignedChild = snapshot.child("childDeviceId").getValue(String::class.java) ?: ""
-
-                if (status == "waiting") {
-                    pairingRequestsEndpoint.child(inviteCode).updateChildren(
-                        mapOf(
-                            "childDeviceId" to finalChildId,
-                            "child_name" to childName,
-                            "child_role_preliminary" to selectedRole,
-                            "status" to "pending",
-                            "qr_code" to inviteCode
-                        )
-                    )
-                } else if (assignedChild != finalChildId && status != "waiting") {
-                     onStatusUpdate(false, "Host is currently approving another device. Please retry in a moment.")
-                     return@addOnSuccessListener
-                }
-
-                listenForAcceptance(context, inviteCode, finalChildId, onStatusUpdate)
-            } else {
-                recordPinFailure(context, inviteCode)
-                val (curCount, _) = getLockoutRecord(context, inviteCode)
-                if (curCount >= MAX_PIN_FAILURES) {
-                    onStatusUpdate(false, "Too many failed attempts ($curCount/$MAX_PIN_FAILURES). PIN locked for 15 mins.")
-                } else {
-                    onStatusUpdate(false, "Invalid Code ($curCount/$MAX_PIN_FAILURES attempts).")
-                }
+        ensureAuthReady { authed ->
+            if (!authed) {
+                onStatusUpdate(false, "Authentication required for cloud pairing. Please check network.")
+                return@ensureAuthReady
             }
-        }.addOnFailureListener {
-            onStatusUpdate(false, "Network Frame Error.")
+            val finalChildId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+            val dbHelper = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
+            val myDos = dbHelper.getLocalDossier(finalChildId)
+            val dosChildName = myDos?.get("fullName")?.trim()
+            val childName = if (!dosChildName.isNullOrBlank() && !com.jdroidx.jfindme.utils.DevicePresentationResolver.isPlaceholderName(dosChildName, false)) {
+                dosChildName
+            } else {
+                com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(context)
+            }
+
+            pairingRequestsEndpoint.child(inviteCode).get().addOnSuccessListener { snapshot ->
+                if (snapshot.exists()) {
+                    clearPinFailure(context, inviteCode) // 🛡️ Reset attempt counter on authentic PIN entry
+                    val status = snapshot.child("status").getValue(String::class.java)
+                    val assignedChild = snapshot.child("childDeviceId").getValue(String::class.java) ?: ""
+
+                    if (status == "waiting") {
+                        pairingRequestsEndpoint.child(inviteCode).updateChildren(
+                            mapOf(
+                                "childDeviceId" to finalChildId,
+                                "child_name" to childName,
+                                "child_role_preliminary" to selectedRole,
+                                "status" to "pending",
+                                "qr_code" to inviteCode
+                            )
+                        ).addOnFailureListener { ex ->
+                            SystemLogger.e(TAG, "Knock write failed for $inviteCode: ${ex.message}")
+                            onStatusUpdate(false, "Handshake knock failed: ${ex.message ?: "Network/Permission error"}")
+                        }
+                    } else if (assignedChild != finalChildId && status != "waiting") {
+                        onStatusUpdate(false, "Host is currently approving another device. Please retry in a moment.")
+                        return@addOnSuccessListener
+                    }
+
+                    listenForAcceptance(context, inviteCode, finalChildId, onStatusUpdate)
+                } else {
+                    recordPinFailure(context, inviteCode)
+                    val (curCount, _) = getLockoutRecord(context, inviteCode)
+                    if (curCount >= MAX_PIN_FAILURES) {
+                        onStatusUpdate(false, "Too many failed attempts ($curCount/$MAX_PIN_FAILURES). PIN locked for 15 mins.")
+                    } else {
+                        onStatusUpdate(false, "Invalid Code ($curCount/$MAX_PIN_FAILURES attempts).")
+                    }
+                }
+            }.addOnFailureListener {
+                onStatusUpdate(false, "Network Frame Error.")
+            }
         }
     }
 
     fun approveHandshake(context: android.content.Context, inviteCode: String, childId: String, hostRole: String, childRole: String, onComplete: (Boolean) -> Unit) {
+        if (inviteCode.isBlank() || approvingInviteCode == inviteCode) {
+            return
+        }
+        approvingInviteCode = inviteCode
         val finalHostId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
         val finalChildId = childId
         val dbHelper = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
         
-        com.jdroidx.jfindme.utils.AngelLoader.show(context as android.app.Activity)
-        com.jdroidx.jfindme.utils.AngelLoader.setStatus(context, "Finalizing Analytical Handshake...")
+        (context as? android.app.Activity)?.let {
+            com.jdroidx.jfindme.utils.AngelLoader.show(it)
+            com.jdroidx.jfindme.utils.AngelLoader.setStatus(it, "Finalizing Analytical Handshake...")
+        }
 
         pairingRequestsEndpoint.child(inviteCode).get().addOnSuccessListener { handshakeSnap ->
-            val childName = handshakeSnap.child("child_name").getValue(String::class.java) ?: "Target"
-            val hostName = handshakeSnap.child("host_name").getValue(String::class.java) ?: "Admin"
+            val rawChildName = handshakeSnap.child("child_name").getValue(String::class.java)
+            val childName = if (!rawChildName.isNullOrBlank() && !com.jdroidx.jfindme.utils.DevicePresentationResolver.isPlaceholderName(rawChildName, false)) {
+                rawChildName.trim()
+            } else {
+                rawChildName?.takeIf { it.isNotBlank() } ?: finalChildId
+            }
+            val rawHostName = handshakeSnap.child("host_name").getValue(String::class.java)
+            val hostName = if (!rawHostName.isNullOrBlank() && !com.jdroidx.jfindme.utils.DevicePresentationResolver.isPlaceholderName(rawHostName, false)) {
+                rawHostName.trim()
+            } else {
+                com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(context)
+            }
             
             identitiesEndpoint.child(finalHostId).child("Identity").get().addOnSuccessListener { hostIdentitySnap ->
                 val hostGroup = hostIdentitySnap.child("active_group").getValue(String::class.java)?.takeIf { it.isNotBlank() } ?: "GRP_$finalHostId"
@@ -205,6 +268,15 @@ object FirebasePairingManager {
                 val cleanHostId = FirebaseComm.sanitizePathKey(finalHostId)
                 val cleanChildId = FirebaseComm.sanitizePathKey(finalChildId)
                 val cleanInviteCode = FirebaseComm.sanitizePathKey(inviteCode)
+
+                // 🛡️ SSOT Role-Option Data Isolation: Compute least-privilege bitmask from chosen roles
+                val hostToChildMask = com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(childRole)
+                val childToHostMask = com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(hostRole)
+                val hostToChildMaskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(hostToChildMask)
+                val childToHostMaskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(childToHostMask)
+                val isFriendLink = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(childRole) ||
+                    com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(hostRole)
+                val scopeLabel = if (isFriendLink) "DIRECT_PAIR_ONLY" else "CIRCLE"
 
                 val updates = mutableMapOf<String, Any?>()
 
@@ -217,6 +289,8 @@ object FirebasePairingManager {
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanHostId/identity/name"] = hostName
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanHostId/identity/full_name"] = hostName
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanHostId/membership/role"] = hostRole
+                updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanHostId/membership/permissions_mask"] = childToHostMaskHex
+                updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanHostId/membership/scope"] = scopeLabel
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanHostId/membership/status"] = "Active"
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanHostId/membership/ts_updated"] = now
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanHostId/paired_with/$cleanChildId"] = true
@@ -225,48 +299,54 @@ object FirebasePairingManager {
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanChildId/identity/name"] = childName
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanChildId/identity/full_name"] = childName
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanChildId/membership/role"] = childRole
+                updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanChildId/membership/permissions_mask"] = hostToChildMaskHex
+                updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanChildId/membership/scope"] = scopeLabel
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanChildId/membership/status"] = "Active"
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanChildId/membership/ts_joined"] = now
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/devices/$cleanChildId/paired_with/$cleanHostId"] = true
 
-                // Legacy Redundancy for backwards compatibility
+                // Legacy Redundancy for backwards compatibility (include names & permissions_mask)
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/members/$cleanHostId/role"] = hostRole
+                updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/members/$cleanHostId/permissions_mask"] = childToHostMaskHex
+                updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/members/$cleanHostId/name"] = hostName
+                updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/members/$cleanHostId/display_name"] = hostName
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/members/$cleanHostId/ts_updated"] = now
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/members/$cleanChildId/role"] = childRole
+                updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/members/$cleanChildId/permissions_mask"] = hostToChildMaskHex
+                updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/members/$cleanChildId/scope"] = scopeLabel
+                updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/members/$cleanChildId/name"] = childName
+                updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/members/$cleanChildId/display_name"] = childName
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/members/$cleanChildId/ts_joined"] = now
 
                 // Reciprocal P2P Direct Pairing authorization
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/direct_pairs/$cleanHostId/$cleanChildId"] = true
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/direct_pairs/$cleanChildId/$cleanHostId"] = true
 
-                // 🧬 V68.0 Device-Centric Relationships Sub-Group Mesh
+                // 🧬 V68.0 Device-Centric Relationships Sub-Group Mesh (Host own node in coreUpdates; Child node in bestEffortUpdates)
                 updates["${FirebaseComm.NODE_DEVICES}/$cleanHostId/relationships/$cleanChildId"] = mapOf(
                     "role" to childRole,
                     "name" to childName,
                     "group" to cleanHostGroup,
-                    "linked_at" to FirebaseComm.getForensicTimestamp(now)
-                )
-                updates["${FirebaseComm.NODE_DEVICES}/$cleanChildId/relationships/$cleanHostId"] = mapOf(
-                    "role" to hostRole,
-                    "name" to hostName,
-                    "group" to cleanHostGroup,
+                    "permissions_mask" to hostToChildMaskHex,
+                    "scope" to scopeLabel,
                     "linked_at" to FirebaseComm.getForensicTimestamp(now)
                 )
 
-                // Redundancy: Update Profile Nodes for V60 legacy support
+                // Redundancy: Update Host Profile Node
                 updates["${FirebaseComm.NODE_DEVICES}/$cleanHostId/profile/role_title"] = hostRole
-                // 2. TIER 2: Device Registry Anchor
+                updates["${FirebaseComm.NODE_DEVICES}/$cleanHostId/profile/name"] = hostName
+                updates["${FirebaseComm.NODE_DEVICES}/$cleanHostId/profile/fullName"] = hostName
+                updates["${FirebaseComm.NODE_DEVICES}/$cleanHostId/profile/userName"] = hostName
                 updates["${FirebaseComm.NODE_DEVICES}/$cleanHostId/last_sync"] = FirebaseComm.getForensicTimestamp(now)
-                updates["${FirebaseComm.NODE_DEVICES}/$cleanChildId/last_sync"] = FirebaseComm.getForensicTimestamp(now)
 
-                // 3. TIER 1: Identity Alignment
+                // 3. TIER 1: Host Identity Alignment
+                val existingHostCsv = hostIdentitySnap.child("valid_linked_agents").getValue(String::class.java) ?: ""
+                val hostLinkedSet = existingHostCsv.split(",", ";", "|").map { it.trim().uppercase() }.filter { it.isNotEmpty() }.toMutableSet()
+                hostLinkedSet.add(cleanChildId)
+                try { hostLinkedSet.addAll(dbHelper.getConnectedDeviceIds(cleanHostId)) } catch (_: Exception) {}
+                updates["${FirebaseComm.NODE_DEVICES}/$cleanHostId/Identity/valid_linked_agents"] = hostLinkedSet.joinToString(",")
                 updates["${FirebaseComm.NODE_DEVICES}/$cleanHostId/Identity/active_group"] = cleanHostGroup
-                updates["${FirebaseComm.NODE_DEVICES}/$cleanChildId/Identity/active_group"] = cleanHostGroup
                 updates["${FirebaseComm.NODE_DEVICES}/$cleanHostId/profile/active_group"] = cleanHostGroup
-                updates["${FirebaseComm.NODE_DEVICES}/$cleanChildId/profile/active_group"] = cleanHostGroup
-                // Rapid Inverse Index Alignment for multi-circle recovery
-                updates["users/$cleanHostId/joined_circles/$cleanHostGroup"] = true
-                updates["users/$cleanChildId/joined_circles/$cleanHostGroup"] = true
 
                 // 4. Release Handshake Lock
                 updates["${FirebaseComm.NODE_PAIRING}/$cleanInviteCode/status"] = "approved"
@@ -277,25 +357,64 @@ object FirebasePairingManager {
                 // 5. Trigger Real-time Roster Signal
                 updates["${FirebaseComm.NODE_RELATIONSHIPS}/$cleanHostGroup/signals/refresh_roster"] = now
 
-                FirebaseDatabase.getInstance().reference.updateChildren(updates).addOnSuccessListener {
-                    val isChildFriend = (childRole.equals("Friends", ignoreCase = true) || childRole.equals("Friend", ignoreCase = true))
-                    val vRoster = android.content.ContentValues().apply {
-                        put(com.jdroidx.jfindme.data.local.DatabaseHelper.COL_UID_1, finalChildId)
-                        put("fullName", childName)
-                        put("role_type", childRole)
-                        put("st_session_state", "Analytical Sync Success")
-                        put("is_admin", 0)
-                        put("is_friend", if (isChildFriend) 1 else 0)
-                        put("owner_name", hostName)
-                        put("qr_code_ref", inviteCode)
-                        put("group_id", cleanHostGroup)
+                FirebaseComm.database.reference.updateChildren(updates).addOnSuccessListener {
+                    // Best-effort cross-device / inverse index writes (non-blocking so strict per-uid rules never abort handshake)
+                    val childLinkedSet = mutableSetOf(cleanHostId)
+                    try { childLinkedSet.addAll(dbHelper.getConnectedDeviceIds(cleanChildId)) } catch (_: Exception) {}
+                    val crossUpdates = mutableMapOf<String, Any?>(
+                        "${FirebaseComm.NODE_DEVICES}/$cleanChildId/relationships/$cleanHostId" to mapOf(
+                            "role" to hostRole,
+                            "name" to hostName,
+                            "group" to cleanHostGroup,
+                            "permissions_mask" to childToHostMaskHex,
+                            "scope" to scopeLabel,
+                            "linked_at" to FirebaseComm.getForensicTimestamp(now)
+                        ),
+                        "${FirebaseComm.NODE_DEVICES}/$cleanChildId/Identity/valid_linked_agents" to childLinkedSet.joinToString(","),
+                        "${FirebaseComm.NODE_DEVICES}/$cleanChildId/profile/name" to childName,
+                        "${FirebaseComm.NODE_DEVICES}/$cleanChildId/profile/fullName" to childName,
+                        "${FirebaseComm.NODE_DEVICES}/$cleanChildId/profile/userName" to childName,
+                        "${FirebaseComm.NODE_DEVICES}/$cleanChildId/last_sync" to FirebaseComm.getForensicTimestamp(now),
+                        "users/$cleanHostId/joined_circles/$cleanHostGroup" to true
+                    )
+                    if (!isFriendLink) {
+                        crossUpdates["${FirebaseComm.NODE_DEVICES}/$cleanChildId/Identity/active_group"] = cleanHostGroup
+                        crossUpdates["${FirebaseComm.NODE_DEVICES}/$cleanChildId/profile/active_group"] = cleanHostGroup
+                        crossUpdates["users/$cleanChildId/joined_circles/$cleanHostGroup"] = true
                     }
-                    dbHelper.saveRosterNode(vRoster)
-                    dbHelper.logDevicePairing(finalHostId, hostName, null, finalChildId, childName, null, childRole, cleanHostGroup)
+                    FirebaseComm.database.reference.updateChildren(crossUpdates).addOnFailureListener { crossEx ->
+                        SystemLogger.w(TAG, "Non-fatal cross-device mirror deferred to child self-sync: ${crossEx.message}")
+                    }
+                    approvingInviteCode = null
+                    try {
+                        // 🛡️ Revive previously unlinked/decommissioned node before saveRosterNode (Anti-Zombie bypass for explicit re-pair)
+                        dbHelper.reviveRosterNode(finalChildId, cleanHostGroup)
+                        dbHelper.appendValidLinkedAgent(finalHostId, finalChildId)
+                        dbHelper.appendValidLinkedAgent(finalChildId, finalHostId)
+                        com.jdroidx.jfindme.utils.RegistryManager.upsertRelativeRole(context, finalHostId, finalChildId, childRole)
 
-                    com.jdroidx.jfindme.utils.AngelLoader.hide(context)
+                        val isChildFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(childRole)
+                        val vRoster = android.content.ContentValues().apply {
+                            put(com.jdroidx.jfindme.data.local.DatabaseHelper.COL_UID_1, finalChildId)
+                            put("fullName", childName)
+                            put("role_type", childRole)
+                            put("st_session_state", "Analytical Sync Success")
+                            put("is_admin", 0)
+                            put("is_friend", if (isChildFriend) 1 else 0)
+                            put("owner_name", hostName)
+                            put("qr_code_ref", inviteCode)
+                            put("group_id", cleanHostGroup)
+                            put(com.jdroidx.jfindme.data.local.DatabaseHelper.COL_PERMISSIONS_MASK, hostToChildMaskHex)
+                        }
+                        dbHelper.saveRosterNode(vRoster)
+                        dbHelper.logDevicePairing(finalHostId, hostName, null, finalChildId, childName, null, childRole, cleanHostGroup)
+                    } catch (ex: Exception) {
+                        SystemLogger.w(TAG, "approveHandshake local DB post-sync warning: ${ex.message}")
+                    }
+
+                    (context as? android.app.Activity)?.let { com.jdroidx.jfindme.utils.AngelLoader.hide(it) }
                     onComplete(true)
-                    // 🛡️ Multi-Device Fleet Attachment (BR6): Reset knock state to allow secondary devices to join under active TTL
+                    // 🛡️ Multi-Device Fleet Attachment (BR6): Reset knock state after 8s so slow-network child sees "approved" first
                     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                         if (activePairingCode == inviteCode) {
                             val resetPayload = mapOf(
@@ -306,17 +425,23 @@ object FirebasePairingManager {
                             )
                             pairingRequestsEndpoint.child(inviteCode).updateChildren(resetPayload)
                         }
-                    }, 2000)
-                }.addOnFailureListener { 
-                    com.jdroidx.jfindme.utils.AngelLoader.hide(context)
+                    }, 8000L)
+                }.addOnFailureListener { ex ->
+                    approvingInviteCode = null
+                    SystemLogger.e(TAG, "approveHandshake Firebase updateChildren failed: ${ex.message}")
+                    (context as? android.app.Activity)?.let { com.jdroidx.jfindme.utils.AngelLoader.hide(it) }
                     onComplete(false) 
                 }
-            }.addOnFailureListener {
-                com.jdroidx.jfindme.utils.AngelLoader.hide(context)
+            }.addOnFailureListener { ex ->
+                approvingInviteCode = null
+                SystemLogger.e(TAG, "approveHandshake Identity fetch failed: ${ex.message}")
+                (context as? android.app.Activity)?.let { com.jdroidx.jfindme.utils.AngelLoader.hide(it) }
                 onComplete(false)
             }
-        }.addOnFailureListener {
-            com.jdroidx.jfindme.utils.AngelLoader.hide(context)
+        }.addOnFailureListener { ex ->
+            approvingInviteCode = null
+            SystemLogger.e(TAG, "approveHandshake pairing_requests fetch failed: ${ex.message}")
+            (context as? android.app.Activity)?.let { com.jdroidx.jfindme.utils.AngelLoader.hide(it) }
             onComplete(false)
         }
     }
@@ -357,8 +482,10 @@ object FirebasePairingManager {
                 when (status) {
                     "pending" -> onStatusUpdate(true, "PENDING_HANDSHAKE")
                     "approved" -> {
-                        com.jdroidx.jfindme.utils.AngelLoader.show(context as android.app.Activity)
-                        com.jdroidx.jfindme.utils.AngelLoader.setStatus(context, "Receiving Forensic Metadata...")
+                        (context as? android.app.Activity)?.let {
+                            com.jdroidx.jfindme.utils.AngelLoader.show(it)
+                            com.jdroidx.jfindme.utils.AngelLoader.setStatus(it, "Receiving Forensic Metadata...")
+                        }
 
                         val hostId        = snapshot.child("host_id").getValue(String::class.java) ?: ""
                         val hostName      = snapshot.child("host_name").getValue(String::class.java) ?: "Admin"
@@ -379,31 +506,44 @@ object FirebasePairingManager {
                             } else {
                                 com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context)
                             }
+                            val localDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
+                            // 🛡️ Revive previously unlinked/decommissioned host & self nodes before saveRosterNode
+                            localDb.reviveRosterNode(hostId, effectiveGroup)
+                            localDb.reviveRosterNode(finalChildId, effectiveGroup)
+                            localDb.appendValidLinkedAgent(finalChildId, hostId)
+                            com.jdroidx.jfindme.utils.RegistryManager.upsertRelativeRole(context, finalChildId, hostId, finalHostRole)
+
+                            val childToHostMaskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(
+                                com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(finalHostRole)
+                            )
+                            val scopeLabel = if (com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(finalChildRole) ||
+                                com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(finalHostRole)) "DIRECT_PAIR_ONLY" else "CIRCLE"
+
                             val vRoster = android.content.ContentValues().apply {
                                 put(com.jdroidx.jfindme.data.local.DatabaseHelper.COL_UID_1, hostId)
                                 put("fullName", hostName)
                                 put("role_type", finalHostRole)
                                 put("st_session_state", "P2P SYNC COMPLETED")
-                                put("is_admin", 1)
+                                put("is_admin", if (isHostFriend) 0 else 1)
                                 put("is_friend", if (isHostFriend) 1 else 0)
                                 put("owner_name", hostName)
                                 put("qr_code_ref", qrCode)
                                 put("group_id", effectiveGroup)
+                                put(com.jdroidx.jfindme.data.local.DatabaseHelper.COL_PERMISSIONS_MASK, childToHostMaskHex)
                             }
-                            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).saveRosterNode(vRoster)
+                            localDb.saveRosterNode(vRoster)
                             
                             val myChildName = snapshot.child("child_name").getValue(String::class.java) ?: "Target"
-                            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).logDevicePairing(
+                            localDb.logDevicePairing(
                                 hostId, hostName, null, finalChildId, myChildName, null, finalHostRole, effectiveGroup
                             )
 
                             val prefs = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
-                            val selfUid = prefs.getString("agent_id", null)
-                                ?: com.google.firebase.auth.FirebaseAuth.getInstance().uid
+                            val selfUid = prefs.getString("agent_id", null)?.takeIf { it.isNotBlank() } ?: finalChildId
 
-                            if (!selfUid.isNullOrEmpty()) {
+                            if (selfUid.isNotEmpty()) {
                                 val isFriendSelf = finalChildRole.equals("Friends", ignoreCase = true)
-                                com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).updateCitizenRole(
+                                localDb.updateCitizenRole(
                                     selfUid,
                                     if (isFriendSelf) "None" else finalChildRole,
                                     if (isFriendSelf) "Friends" else "None",
@@ -412,11 +552,42 @@ object FirebasePairingManager {
                                 )
                             }
 
+                            val isFriendSelf = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(finalChildRole) ||
+                                com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(finalHostRole)
                             if (effectiveGroup.isNotEmpty()) {
-                                com.jdroidx.jfindme.utils.RegistryManager.setActiveGroup(context, effectiveGroup)
+                                if (!isFriendSelf) {
+                                    com.jdroidx.jfindme.utils.RegistryManager.setActiveGroup(context, effectiveGroup)
+                                }
+                                // Child self-syncs its own Firebase Identity, profile, and relationship nodes
+                                val cleanChild = FirebaseComm.sanitizePathKey(finalChildId)
+                                val cleanHost = FirebaseComm.sanitizePathKey(hostId)
+                                val cleanGrp = FirebaseComm.sanitizePathKey(effectiveGroup)
+                                val ownGrp = FirebaseComm.sanitizePathKey(com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context))
+                                val linkedSet = mutableSetOf(cleanHost)
+                                try { linkedSet.addAll(localDb.getConnectedDeviceIds(cleanChild)) } catch (_: Exception) {}
+                                val selfSync = mutableMapOf<String, Any?>(
+                                    "${FirebaseComm.NODE_DEVICES}/$cleanChild/Identity/valid_linked_agents" to linkedSet.joinToString(","),
+                                    "${FirebaseComm.NODE_DEVICES}/$cleanChild/profile/role_title" to finalChildRole,
+                                    "${FirebaseComm.NODE_DEVICES}/$cleanChild/relationships/$cleanHost" to mapOf(
+                                        "role" to finalHostRole,
+                                        "name" to hostName,
+                                        "group" to cleanGrp,
+                                        "permissions_mask" to childToHostMaskHex,
+                                        "scope" to scopeLabel,
+                                        "linked_at" to FirebaseComm.getForensicTimestamp(System.currentTimeMillis())
+                                    )
+                                )
+                                if (!isFriendSelf) {
+                                    selfSync["${FirebaseComm.NODE_DEVICES}/$cleanChild/Identity/active_group"] = cleanGrp
+                                    selfSync["${FirebaseComm.NODE_DEVICES}/$cleanChild/profile/active_group"] = cleanGrp
+                                } else if (ownGrp.isNotEmpty()) {
+                                    selfSync["${FirebaseComm.NODE_DEVICES}/$cleanChild/Identity/active_group"] = ownGrp
+                                    selfSync["${FirebaseComm.NODE_DEVICES}/$cleanChild/profile/active_group"] = ownGrp
+                                }
+                                FirebaseComm.database.reference.updateChildren(selfSync)
                             }
                         }
-                        com.jdroidx.jfindme.utils.AngelLoader.hide(context)
+                        (context as? android.app.Activity)?.let { com.jdroidx.jfindme.utils.AngelLoader.hide(it) }
                         onStatusUpdate(true, "FULLY_SYNCED")
                         pairingRequestsEndpoint.child(inviteCode).removeEventListener(this)
                     }

@@ -655,12 +655,13 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
 
                 for (fId in dynamicFleetIds) {
                     val fName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(context, fId, null, false)
-                    val fRole = if (fId.equals(hostId, ignoreCase = true)) {
-                        "ADMIN"
-                    } else {
-                        com.jdroidx.jfindme.utils.RegistryManager.resolveConfiguredRelativeRole(context, hostId, fId)
-                            ?: com.jdroidx.jfindme.utils.RegistryManager.getRoleFamily(context, fId).takeIf { it.isNotBlank() }
-                            ?: "Member"
+                    val configuredRel = com.jdroidx.jfindme.utils.RegistryManager.resolveConfiguredRelativeRole(context, hostId, fId)
+                    val existingDbRole = getRoleForDevice(fId)
+                    val fRole = when {
+                        fId.equals(hostId, ignoreCase = true) -> "ADMIN"
+                        !configuredRel.isNullOrBlank() -> configuredRel
+                        !existingDbRole.isNullOrBlank() && !existingDbRole.equals("None", ignoreCase = true) && !existingDbRole.equals("Member", ignoreCase = true) -> existingDbRole
+                        else -> "Member"
                     }
 
                     db.execSQL("""
@@ -684,6 +685,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                             UPDATE ${GroupMemberTable.TABLE_NAME}
                             SET ${GroupMemberTable.COL_ROLE} = ?, ${GroupMemberTable.COL_STATUS} = 'ACTIVE'
                             WHERE ${GroupMemberTable.COL_GROUP_ID} = ? AND ${GroupMemberTable.COL_AGENT_ID} = ?
+                              AND (${GroupMemberTable.COL_ROLE} IS NULL OR ${GroupMemberTable.COL_ROLE} = '' OR ${GroupMemberTable.COL_ROLE} = 'None' OR ${GroupMemberTable.COL_ROLE} = 'Member')
                         """, arrayOf(fRole, actGrp, fId))
                     }
                 }
@@ -720,10 +722,16 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     VALUES (?, ?, ?, ?, 'Active', 1, 'ACTIVE')
                 """, arrayOf(myDevId, myName, myName, myName))
 
-                // 2. Ensure Circle Host exists as Friend if paired or connected
+                // 2. Ensure Circle Host exists if paired or connected without clobbering negotiated relationship roles (e.g. Spouse)
                 if (hostId.isNotBlank() && hostId != myDevId) {
                     val hName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(context, hostId, null, false)
-                    val relRole = com.jdroidx.jfindme.utils.RegistryManager.resolveConfiguredRelativeRole(context, myDevId, hostId) ?: "Friend"
+                    val configuredRel = com.jdroidx.jfindme.utils.RegistryManager.resolveConfiguredRelativeRole(context, myDevId, hostId)
+                    val existingRole = getRoleForDevice(hostId)
+                    val relRole = when {
+                        !configuredRel.isNullOrBlank() -> configuredRel
+                        !existingRole.isNullOrBlank() && !existingRole.equals("None", ignoreCase = true) && !existingRole.equals("Member", ignoreCase = true) -> existingRole
+                        else -> "Friend"
+                    }
                     db.execSQL("""
                         INSERT OR IGNORE INTO ${UserIdentityTable.TABLE_NAME}
                         (${UserIdentityTable.COL_UID_1}, ${UserIdentityTable.COL_FULL_NAME}, ${UserIdentityTable.COL_ID_FULL_NAME}, ${UserIdentityTable.COL_OWNER_NAME}, ${UserIdentityTable.COL_STATUS}, ${UserIdentityTable.COL_IS_CURRENT_SESSION}, ${UserIdentityTable.COL_TRACKING_STATUS})
@@ -735,11 +743,13 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                             (${GroupMemberTable.COL_GROUP_ID}, ${GroupMemberTable.COL_IDENTITY_ID}, ${GroupMemberTable.COL_AGENT_ID}, ${GroupMemberTable.COL_ROLE}, ${GroupMemberTable.COL_STATUS})
                             SELECT ?, ${UserIdentityTable.COL_ID}, ?, ?, 'ACTIVE' FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} = ?
                         """, arrayOf(actGrp, hostId, relRole, hostId))
-                        db.execSQL("""
-                            UPDATE ${GroupMemberTable.TABLE_NAME}
-                            SET ${GroupMemberTable.COL_ROLE} = ?, ${GroupMemberTable.COL_STATUS} = 'ACTIVE'
-                            WHERE ${GroupMemberTable.COL_GROUP_ID} = ? AND ${GroupMemberTable.COL_AGENT_ID} = ?
-                        """, arrayOf(relRole, actGrp, hostId))
+                        if (!configuredRel.isNullOrBlank()) {
+                            db.execSQL("""
+                                UPDATE ${GroupMemberTable.TABLE_NAME}
+                                SET ${GroupMemberTable.COL_ROLE} = ?, ${GroupMemberTable.COL_STATUS} = 'ACTIVE'
+                                WHERE ${GroupMemberTable.COL_GROUP_ID} = ? AND ${GroupMemberTable.COL_AGENT_ID} = ?
+                            """, arrayOf(configuredRel, actGrp, hostId))
+                        }
                     }
                 }
 
@@ -1431,9 +1441,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             seedDefaultDynamicConfigs(db)
             createLatestDataCompatibilityViews(db)
             
-            android.util.Log.i("DatabaseHelper", "V81 Redesign: Full 25-Table Tri-Tier Architecture & Compatibility Views Deployed.")
+            SystemLogger.i("DatabaseHelper", "V81 Redesign: Full 25-Table Tri-Tier Architecture & Compatibility Views Deployed.")
         } catch (e: Exception) {
-            android.util.Log.e("DatabaseHelper", "SCHEMA_CRITICAL FAILURE: ${e.message}")
+            SystemLogger.e("DatabaseHelper", "SCHEMA_CRITICAL FAILURE: ${e.message}")
         } finally {
             isPerformingMigration = false
         }
@@ -2415,9 +2425,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 db.execSQL("ALTER TABLE user_identity_backup RENAME TO user_identity")
                 
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V67 Identity Migration: Hardware Lock Applied.")
+                SystemLogger.i("DatabaseHelper", "V67 Identity Migration: Hardware Lock Applied.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V67 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V67 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -2444,9 +2454,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 """.trimIndent())
                 db.execSQL("DROP TABLE user_identity_old")
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V68 Migration: Dummy Key Decommissioned.")
+                SystemLogger.i("DatabaseHelper", "V68 Migration: Dummy Key Decommissioned.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V68 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V68 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -2480,9 +2490,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 standardizeTableTimestamp(db, UserOrgMapTable.TABLE_NAME, UserOrgMapTable.CREATE_TABLE, listOf(UserOrgMapTable.COL_UPDATED_AT))
 
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V69 Migration: Global Forensic Timestamp Standardization Applied.")
+                SystemLogger.i("DatabaseHelper", "V69 Migration: Global Forensic Timestamp Standardization Applied.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V69 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V69 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -2504,9 +2514,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     }
                 }
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V70 Migration: Global 'created_on' column deployed.")
+                SystemLogger.i("DatabaseHelper", "V70 Migration: Global 'created_on' column deployed.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V70 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V70 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -2524,9 +2534,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     // Column already exists
                 }
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V71 Migration: location_event 'created_on' enforced.")
+                SystemLogger.i("DatabaseHelper", "V71 Migration: location_event 'created_on' enforced.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V71 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V71 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -2551,9 +2561,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     }
                 }
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V73 Migration: SafeZone archival & Realtime Tree parity columns migrated.")
+                SystemLogger.i("DatabaseHelper", "V73 Migration: SafeZone archival & Realtime Tree parity columns migrated.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V73 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V73 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -2563,9 +2573,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             try {
                 db.execSQL("CREATE INDEX IF NOT EXISTS idx_location_event_dedupe ON ${LocationEventTable.TABLE_NAME} (${LocationEventTable.COL_IDENTITY_ID}, ${LocationEventTable.COL_TIMESTAMP})")
                 db.execSQL("CREATE INDEX IF NOT EXISTS idx_safe_zones_dedupe ON ${SafeZoneTable.TABLE_NAME} (${SafeZoneTable.COL_ZONE_ID})")
-                android.util.Log.i("DatabaseHelper", "V74 Schema Migration: Deduplication Indexes Deployed.")
+                SystemLogger.i("DatabaseHelper", "V74 Schema Migration: Deduplication Indexes Deployed.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V74 Upgrade error: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V74 Upgrade error: ${e.message}")
             }
         }
 
@@ -2589,9 +2599,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     }
                 }
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V75 Schema Migration: Hardware specifications & Dual-SIM columns deployed.")
+                SystemLogger.i("DatabaseHelper", "V75 Schema Migration: Hardware specifications & Dual-SIM columns deployed.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V75 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V75 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -2613,9 +2623,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     }
                 }
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V76 Schema Migration: Closed-Loop Telemetry Vitals & Failover Route Caching deployed.")
+                SystemLogger.i("DatabaseHelper", "V76 Schema Migration: Closed-Loop Telemetry Vitals & Failover Route Caching deployed.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V76 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V76 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -2632,9 +2642,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     } catch (ex: Exception) { }
                 }
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V78 Schema Migration: Granular ACL permissions_mask verified.")
+                SystemLogger.i("DatabaseHelper", "V78 Schema Migration: Granular ACL permissions_mask verified.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V78 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V78 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -2779,9 +2789,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 } catch (e: Exception) { }
 
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V79 Schema Migration: Master REA Schema Refabrication Deployed.")
+                SystemLogger.i("DatabaseHelper", "V79 Schema Migration: Master REA Schema Refabrication Deployed.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V79 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V79 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -2809,9 +2819,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 } catch (e: Exception) { }
 
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V80 Schema Migration: Sensor Telemetry Queue & Index Deployed.")
+                SystemLogger.i("DatabaseHelper", "V80 Schema Migration: Sensor Telemetry Queue & Index Deployed.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V80 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V80 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -2945,9 +2955,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 createLatestDataCompatibilityViews(db)
 
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V81 Schema Migration: 25-Table Tri-Tier Enterprise Schema Refabricated.")
+                SystemLogger.i("DatabaseHelper", "V81 Schema Migration: 25-Table Tri-Tier Enterprise Schema Refabricated.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V81 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V81 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -2962,9 +2972,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 db.execSQL(ButterflyPointDeviceMapTable.CREATE_INDEX_STATUS)
                 ensureButterflyDeviceMapColumns(db)
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V82 Schema Migration: Butterfly Point Master & Sub-Master Tables Created.")
+                SystemLogger.i("DatabaseHelper", "V82 Schema Migration: Butterfly Point Master & Sub-Master Tables Created.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V82 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V82 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -2979,9 +2989,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 db.execSQL(DeviceSharingTransactionTable.CREATE_TABLE)
                 db.execSQL(DeviceSharingTransactionTable.CREATE_INDEX_SHARE_TIME)
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V83 Schema Migration: Sub-Master DeviceSharing & DeviceSharingTransaction Tables Created.")
+                SystemLogger.i("DatabaseHelper", "V83 Schema Migration: Sub-Master DeviceSharing & DeviceSharingTransaction Tables Created.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V83 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V83 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -2995,9 +3005,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 db.execSQL(SirenExecutionAuditTable.CREATE_TABLE)
                 db.execSQL(SirenExecutionAuditTable.CREATE_INDEX_TRIGGERED)
                 db.setTransactionSuccessful()
-                android.util.Log.i("DatabaseHelper", "V84 Schema Migration: System Update History & Siren Execution Audit Tables Created.")
+                SystemLogger.i("DatabaseHelper", "V84 Schema Migration: System Update History & Siren Execution Audit Tables Created.")
             } catch (e: Exception) {
-                android.util.Log.e("DatabaseHelper", "V84 Migration Failure: ${e.message}")
+                SystemLogger.e("DatabaseHelper", "V84 Migration Failure: ${e.message}")
             } finally {
                 db.endTransaction()
             }
@@ -3009,11 +3019,11 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
      * Non-destructive: Ensures all master & sub-master tables exist without dropping user forensic ledger.
      */
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        android.util.Log.w("DatabaseHelper", "Database downgrade requested: V$oldVersion -> V$newVersion. Applying safe schema alignment.")
+        SystemLogger.w("DatabaseHelper", "Database downgrade requested: V$oldVersion -> V$newVersion. Applying safe schema alignment.")
         try {
             onCreate(db)
         } catch (e: Exception) {
-            android.util.Log.e("DatabaseHelper", "Safe downgrade alignment notice: ${e.message}")
+            SystemLogger.e("DatabaseHelper", "Safe downgrade alignment notice: ${e.message}")
         }
     }
 
@@ -3361,8 +3371,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         val qr = v.getAsString("qr_code_ref")
         val avatar = v.getAsString("avatar_id")
         val grpId = v.getAsString("group_id") ?: v.getAsString("active_group_id")
+        val permMask = v.getAsString(COL_PERMISSIONS_MASK)
         
-        saveRosterNode(uid1, name, role, "Active", isAdmin, isFriend, avatarId = avatar, qrCode = qr, activeGroupId = grpId)
+        saveRosterNode(uid1, name, role, "Active", isAdmin, isFriend, avatarId = avatar, qrCode = qr, activeGroupId = grpId, permissionsMask = permMask)
     }
 
     fun getOfflineSafeZones(includeArchived: Boolean = false): List<Map<String, Any>> {
@@ -4666,14 +4677,14 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                         if (conn != null && !conn.contains("R12", ignoreCase = true) && !conn.startsWith("HW_")) {
                             candidates.add(conn)
                         }
+                        if (!linked.isNullOrBlank()) {
+                            linked.split(",", ";", "|").forEach { part ->
+                                val s = IdSanitizer.sanitizeAgentId(part.trim())
+                                if (s != cleanFocal) candidates.add(s)
+                            }
+                        }
                     } else {
                         candidates.add(u1)
-                    }
-                    if (!linked.isNullOrBlank()) {
-                        linked.split(",", ";", "|").forEach { part ->
-                            val s = IdSanitizer.sanitizeAgentId(part.trim())
-                            if (s != cleanFocal) candidates.add(s)
-                        }
                     }
 
                     for (cand in candidates) {
@@ -4712,14 +4723,31 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 }
             }
 
-            // 4. Circle Host Device Connection
+            // 4. Circle Host Device Connection (Only if Host is in same active group roster for cleanFocal)
             val hostDeviceId = com.jdroidx.jfindme.utils.RegistryManager.getCircleHostDeviceId(context)
             val cleanHost = IdSanitizer.sanitizeAgentId(hostDeviceId)
             if (cleanHost.isNotBlank() && cleanHost != cleanFocal &&
                 IdSanitizer.isAgentIdValid(cleanHost) &&
                 !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanHost) &&
                 !isDeviceDeleted(cleanHost)) {
-                result.add(cleanHost)
+                val activeGrp = com.jdroidx.jfindme.utils.RegistryManager.getActiveGroup(context).takeIf {
+                    it.isNotBlank() && it != "DEFAULT_GROUP" && it != "UNIVERSAL_FLEET"
+                }
+                if (!activeGrp.isNullOrBlank()) {
+                    val hostCheckSql = """
+                        SELECT 1 FROM ${GroupMemberTable.TABLE_NAME} m
+                        LEFT JOIN ${UserIdentityTable.TABLE_NAME} i ON m.${GroupMemberTable.COL_IDENTITY_ID} = i.${UserIdentityTable.COL_ID}
+                        WHERE m.${GroupMemberTable.COL_GROUP_ID} = ?
+                          AND (m.${GroupMemberTable.COL_AGENT_ID} = ? OR i.${UserIdentityTable.COL_UID_1} = ?)
+                          AND (m.${GroupMemberTable.COL_STATUS} IS NULL OR (m.${GroupMemberTable.COL_STATUS} != 'DELETED' AND m.${GroupMemberTable.COL_STATUS} != 'UNLINKED'))
+                        LIMIT 1
+                    """.trimIndent()
+                    db.rawQuery(hostCheckSql, arrayOf(activeGrp, cleanFocal, cleanFocal)).use { c ->
+                        if (c.moveToFirst()) {
+                            result.add(cleanHost)
+                        }
+                    }
+                }
             }
 
             // 5. 🛡️ CIRCLE MEMBER DISCOVERY (HOST AUTHORITY ONLY):
@@ -4927,7 +4955,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     com.jdroidx.jfindme.data.local.tables.GroupMemberTable.addMember(db, grpId, iId, grpRole)
                 }
             } else if (resolvedName != null || avatarId != null) {
-                saveRosterNode(deviceId, resolvedName ?: "Target", resolvedRole ?: "Active Tracker", "LIVE", false, true, avatarId = resolvedAvatar)
+                saveRosterNode(deviceId, resolvedName ?: "Target", resolvedRole ?: "Member", "LIVE", false, true, avatarId = resolvedAvatar)
             }
             db.setTransactionSuccessful()
         } catch (e: Exception) {
@@ -5235,6 +5263,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         }
     }
 
+    private val sysLogInsertCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+    // [Variables] db, v, count | [Constants] MAX_SYS_LOG_ROWS = 1000 | [Dependencies] SQLiteDatabase, AtomicInteger | [Integration Points] SystemLogger.emit, DatabaseManagementActivity
     @JvmOverloads
     fun saveSysLog(level: String, tag: String, message: String, extra: String? = null, timestamp: Long? = null) {
         if (level == "D") return // Skip verbose debug logs in persistent SQLite to protect storage & memory
@@ -5247,6 +5278,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 put("timestamp", timestamp ?: System.currentTimeMillis())
             }
             db.insert("sys_log", null, v)
+            if (sysLogInsertCount.incrementAndGet() % 50 == 0) {
+                db.execSQL("DELETE FROM sys_log WHERE id NOT IN (SELECT id FROM sys_log ORDER BY timestamp DESC, id DESC LIMIT 1000)")
+            }
         } catch (e: Exception) { }
     }
 
@@ -6843,14 +6877,15 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         relType: String = "CO_GUARDIAN",
         mask: Int = 0xFF,
         status: String = "REQUESTED",
-        isActive: Boolean = true,
+        isActive: Boolean = false,
         retryCount: Int = 0,
         validUntil: Long = 0L
     ): Long {
         return try {
             val db = writableDatabase
+            val effectiveActive = isActive && (status == "ACTIVE" || status == "ACCEPTED" || status == "APPROVED")
             val rowId = DeviceSharingTable.upsert(
-                db, shareId, masterDev, submasterDev, targetDev, relType, mask, status, isActive, retryCount, validUntil
+                db, shareId, masterDev, submasterDev, targetDev, relType, mask, status, effectiveActive, retryCount, validUntil
             )
             syncSharingToLegacyTables(masterDev, submasterDev, targetDev, relType, status)
             rowId
@@ -6897,6 +6932,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             var masterDev = ""
             var submasterDev = ""
             var targetDev = ""
+            var relType = "CO_GUARDIAN"
 
             db.query(
                 DeviceSharingTable.TABLE_NAME,
@@ -6905,7 +6941,8 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     DeviceSharingTable.COL_MASTER_DEVICE_ID,
                     DeviceSharingTable.COL_SUBMASTER_DEVICE_ID,
                     DeviceSharingTable.COL_TARGET_DEVICE_ID,
-                    DeviceSharingTable.COL_RETRY_COUNT
+                    DeviceSharingTable.COL_RETRY_COUNT,
+                    DeviceSharingTable.COL_RELATIONSHIP_TYPE
                 ),
                 "${DeviceSharingTable.COL_SHARE_ID} = ?",
                 arrayOf(shareId),
@@ -6917,6 +6954,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     submasterDev = c.getString(2) ?: ""
                     targetDev = c.getString(3) ?: ""
                     attempt = c.getInt(4)
+                    relType = c.getString(5)?.takeIf { it.isNotBlank() } ?: "CO_GUARDIAN"
                 }
             }
 
@@ -6942,7 +6980,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 "CLOUD_FIREBASE", reason
             )
 
-            syncSharingToLegacyTables(masterDev, submasterDev, targetDev, "CO_GUARDIAN", newStage)
+            syncSharingToLegacyTables(masterDev, submasterDev, targetDev, relType, newStage)
             true
         } catch (e: Exception) {
             SystemLogger.e("DatabaseHelper", "updateDeviceSharingStage failed: ${e.message}")
@@ -6965,6 +7003,28 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         } catch (e: Exception) {
             null
         }
+    }
+
+    fun getAllDeviceSharingRecords(): List<com.jdroidx.jfindme.data.model.DeviceSharingRecord> {
+        val list = mutableListOf<com.jdroidx.jfindme.data.model.DeviceSharingRecord>()
+        try {
+            val db = readableDatabase
+            db.query(
+                DeviceSharingTable.TABLE_NAME,
+                null,
+                null,
+                null,
+                null, null,
+                "${DeviceSharingTable.COL_UPDATED_AT} DESC"
+            ).use { c ->
+                while (c.moveToNext()) {
+                    list.add(parseDeviceSharingRecord(c))
+                }
+            }
+        } catch (e: Exception) {
+            SystemLogger.e("DatabaseHelper", "getAllDeviceSharingRecords error: ${e.message}")
+        }
+        return list
     }
 
     fun getActiveSharesForTarget(targetDeviceId: String): List<com.jdroidx.jfindme.data.model.DeviceSharingRecord> {
@@ -7078,24 +7138,24 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         status: String
     ) {
         if (submasterDev.isBlank() || targetDev.isBlank()) return
+        val isApproved = (status == "ACTIVE" || status == "ACCEPTED" || status == "APPROVED")
+        if (!isApproved) return
         try {
             val db = writableDatabase
             val pairId1 = "PAIR_${submasterDev}_${targetDev}"
             val pairId2 = "PAIR_${masterDev}_${submasterDev}"
-            val activeStatus = if (status == "ACTIVE" || status == "ACCEPTED" || status == "APPROVED") "PAIRED" else status
+            val activeStatus = "PAIRED"
 
-            // 1. Maintain DevicePairingTable
+            // 1. Maintain DevicePairingTable only after explicit acceptance/activation
             DevicePairingTable.logPairingWithRoles(db, pairId1, submasterDev, targetDev, role, "WARD", null, activeStatus)
-            if (masterDev.isNotBlank() && masterDev != submasterDev) {
+            if (masterDev.isNotBlank() && masterDev != submasterDev && masterDev != targetDev) {
                 DevicePairingTable.logPairingWithRoles(db, pairId2, masterDev, submasterDev, "MASTER", role, null, activeStatus)
             }
 
             // 1b. 🛡️ Revive tombstones on active pairing / sharing
-            if (activeStatus == "PAIRED") {
-                reviveRosterNode(targetDev)
-                reviveRosterNode(submasterDev)
-                if (masterDev.isNotBlank()) reviveRosterNode(masterDev)
-            }
+            reviveRosterNode(targetDev)
+            reviveRosterNode(submasterDev)
+            if (masterDev.isNotBlank()) reviveRosterNode(masterDev)
 
             // 2. Ensure Roster Nodes exist
             val subName = getDeviceCentricName(submasterDev).ifEmpty { "Submaster $submasterDev" }

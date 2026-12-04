@@ -497,6 +497,21 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
                             val isAdmin = !isChild && !isSpouse && (upper.contains("MOTHER") || upper.contains("FATHER") || upper.contains("GUARDIAN") || upper.contains("ADMIN") || upper.contains("OWNER"))
                             val isFriend = !isChild && !isSpouse && !isAdmin && (upper.contains("FRIEND") || upper.contains("COLLEAGUE") || upper.contains("PEER") || upper.contains("ACQUAINTANCE") || upper.contains("NEIGHBOR") || "FRIEND".equals(circleTypeSnap, ignoreCase = true))
 
+                            val nodeScope = memSnap?.child("scope")?.getValue(String::class.java)
+                                ?: nodeSnap.child("scope").getValue(String::class.java) ?: ""
+                            if (!cleanUid.equals(myAgentId, true) &&
+                                (nodeScope.equals("DIRECT_PAIR_ONLY", true) || isFriend) &&
+                                nodeSnap.child("paired_with").child(myAgentId).getValue(Boolean::class.java) != true &&
+                                !localDb.getConnectedDeviceIds(myAgentId).contains(cleanUid)) {
+                                continue
+                            }
+
+                            val cloudMaskRaw = memSnap?.child("permissions_mask")?.getValue(String::class.java)
+                                ?: nodeSnap.child("permissions_mask").getValue(String::class.java)
+                            val resolvedMaskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(
+                                com.jdroidx.jfindme.engine.security.PrivacyEngine.parsePermissionsMask(cloudMaskRaw, finalRole)
+                            )
+
                             db.saveRosterNode(
                                 deviceId = uid,
                                 name = finalName,
@@ -506,7 +521,8 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
                                 isFriend = isFriend,
                                 ownerName = "Cloud Group",
                                 avatarId = finalAvatar,
-                                activeGroupId = groupId
+                                activeGroupId = groupId,
+                                permissionsMask = resolvedMaskHex
                             )
                         }
                     } catch (e: Exception) {

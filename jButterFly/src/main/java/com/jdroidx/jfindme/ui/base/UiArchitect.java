@@ -398,6 +398,145 @@ public class UiArchitect {
         showConfirmationDialog(activity, title, message, posBtn, negBtn, onPos, onNeg);
     }
 
+    // [Variables] activity, title, isDestructive, upper, card, indicatorColor, radius, lipColor, faceColor, baseLayer, faceLayer, layers, indicatorBar, barBg, barLp | [Constants] 0xFFEF4444, 0xFF10B981, 0xFFF59E0B | [Dependencies] BaseActivityJava, GradientDrawable, LayerDrawable | [Integration Points] UiArchitect, BaseActivityJava, NetworkGatewayActivity
+    public static int resolveOptionIndicatorColor(BaseActivityJava activity, String title, boolean isDestructive) {
+        if (isDestructive) return 0xFFEF4444;
+        String upper = title != null ? title.toUpperCase(java.util.Locale.ROOT) : "";
+        if (upper.contains("UNLINK") || upper.contains("REMOVE") || upper.contains("DELETE")
+                || upper.contains("PURGE") || upper.contains("REJECT") || upper.contains("WIPE")
+                || upper.contains("REVOKE") || upper.contains("EMERGENCY") || upper.contains("SIREN")) {
+            return 0xFFEF4444; // Crimson Red
+        }
+        if (upper.contains("APPROVE") || upper.contains("ACCEPT") || upper.contains("CONFIRM")
+                || upper.contains("SAVE") || upper.contains("SYNC") || upper.contains("REFRESH")
+                || upper.contains("JOIN") || upper.contains("ADD") || upper.contains("PAIR")
+                || upper.contains("REVIVE") || upper.contains("LOCATE") || upper.contains("PING")) {
+            return 0xFF10B981; // Emerald Green
+        }
+        if (upper.contains("ROLE") || upper.contains("GUARDIAN") || upper.contains("PARENT")
+                || upper.contains("PARK") || upper.contains("PAUSE") || upper.contains("SNOOZE")
+                || upper.contains("TIMER") || upper.contains("TTL") || upper.contains("WARN")) {
+            return 0xFFF59E0B; // Amber Gold
+        }
+        return activity != null ? activity.getGradientStart() : 0xFF3B82F6;
+    }
+
+    public static void apply3DRoundedOptionCard(BaseActivityJava activity, LinearLayout card, int indicatorColor, boolean isDestructive) {
+        if (activity == null || card == null) return;
+        float radius = activity.scale(14);
+        int lipInset = activity.scale(3);
+        int cardColor = activity.getCardColor();
+        int faceColor = isDestructive ? 0x18EF4444 : cardColor;
+        int lipColor = (indicatorColor & 0x00FFFFFF) | 0x55000000;
+        int strokeColor = (indicatorColor & 0x00FFFFFF) | (isDestructive ? 0x88000000 : 0x55000000);
+
+        GradientDrawable baseLayer = new GradientDrawable();
+        baseLayer.setColor(lipColor);
+        baseLayer.setCornerRadius(radius);
+
+        GradientDrawable faceLayer = new GradientDrawable();
+        faceLayer.setColor(faceColor);
+        faceLayer.setCornerRadius(radius);
+        faceLayer.setStroke(activity.scale(1), strokeColor);
+
+        android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{baseLayer, faceLayer});
+        layers.setLayerInset(1, 0, 0, 0, lipInset);
+        card.setBackground(layers);
+        card.setElevation(activity.scale(5));
+
+        // Leading 3D rounded color-indicator pill
+        View indicatorBar = new View(activity);
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setColor(indicatorColor);
+        barBg.setCornerRadius(activity.scale(3));
+        indicatorBar.setBackground(barBg);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(activity.scale(5), activity.scale(28));
+        barLp.rightMargin = activity.scale(12);
+        card.addView(indicatorBar, 0, barLp);
+    }
+
+    public static void apply3DRoundedDialogButton(android.widget.Button btn, int fillColor, int lipColor, int strokeColor, int textColor, float density) {
+        if (btn == null) return;
+        float radius = 14f * density;
+        int lipInset = Math.max(2, Math.round(3f * density));
+
+        GradientDrawable baseLayer = new GradientDrawable();
+        baseLayer.setColor(lipColor);
+        baseLayer.setCornerRadius(radius);
+
+        GradientDrawable faceLayer = new GradientDrawable();
+        faceLayer.setColor(fillColor);
+        faceLayer.setCornerRadius(radius);
+        faceLayer.setStroke(Math.max(1, Math.round(1.5f * density)), strokeColor);
+
+        android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{baseLayer, faceLayer});
+        layers.setLayerInset(1, 0, 0, 0, lipInset);
+
+        btn.setBackground(layers);
+        btn.setTextColor(textColor);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setAllCaps(false);
+        btn.setElevation(4f * density);
+        int hPad = Math.round(14f * density);
+        int vPad = Math.round(8f * density);
+        btn.setPadding(hPad, vPad, hPad, vPad + lipInset);
+        btn.setMinHeight(Math.round(40f * density));
+        if (btn.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) btn.getLayoutParams();
+            int m = Math.round(4f * density);
+            mlp.setMargins(m, m, m, m);
+            btn.setLayoutParams(mlp);
+        }
+    }
+
+    /**
+     * Styles AlertDialog ListView rows (.setItems / .setSingleChoiceItems / .setMultiChoiceItems)
+     * with rounded corners, 3D bottom lip, and semantic colored indicator accent.
+     */
+    public static void apply3DRoundedListRow(BaseActivityJava activity, View rowView, String labelText, int textColor) {
+        if (activity == null || rowView == null) return;
+        int indicatorColor = resolveOptionIndicatorColor(activity, labelText, false);
+        boolean isDestructive = (indicatorColor == 0xFFEF4444);
+        float radius = activity.scale(12);
+        int lipInset = activity.scale(2);
+        int faceColor = isDestructive ? 0x18EF4444 : activity.getCardColor();
+        int lipColor = (indicatorColor & 0x00FFFFFF) | 0x44000000;
+        int strokeColor = (indicatorColor & 0x00FFFFFF) | (isDestructive ? 0x88000000 : 0x55000000);
+
+        GradientDrawable baseLayer = new GradientDrawable();
+        baseLayer.setColor(lipColor);
+        baseLayer.setCornerRadius(radius);
+
+        GradientDrawable faceLayer = new GradientDrawable();
+        faceLayer.setColor(faceColor);
+        faceLayer.setCornerRadius(radius);
+        faceLayer.setStroke(activity.scale(1), strokeColor);
+
+        android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{baseLayer, faceLayer});
+        layers.setLayerInset(1, 0, activity.scale(2), 0, lipInset + activity.scale(2));
+        rowView.setBackground(layers);
+        rowView.setElevation(activity.scale(3));
+
+        int hPad = activity.scale(14);
+        int vPad = activity.scale(10);
+        rowView.setPadding(hPad, vPad, hPad, vPad + lipInset);
+
+        int resolvedTextColor = isDestructive ? 0xFFEF4444 : activity.getTextColor();
+        if (rowView instanceof android.widget.CheckedTextView) {
+            android.widget.CheckedTextView ctv = (android.widget.CheckedTextView) rowView;
+            ctv.setTextColor(resolvedTextColor);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                ctv.setCheckMarkTintList(android.content.res.ColorStateList.valueOf(indicatorColor));
+            }
+        } else if (rowView instanceof TextView) {
+            ((TextView) rowView).setTextColor(resolvedTextColor);
+            ((TextView) rowView).setTypeface(null, Typeface.BOLD);
+        }
+    }
+
     public static void showRichOptionsDialog(BaseActivityJava activity, String title, OptionItem[] items, OptionSelectedCallback callback) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed() || items == null) return;
 
@@ -426,21 +565,19 @@ public class UiArchitect {
             LinearLayout card = new LinearLayout(activity);
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setPadding(activity.scale(16), activity.scale(12), activity.scale(16), activity.scale(12));
+            card.setPadding(activity.scale(14), activity.scale(12), activity.scale(16), activity.scale(14));
             card.setClickable(true);
             card.setFocusable(true);
 
-            GradientDrawable cardBg = new GradientDrawable();
-            cardBg.setColor(cardColor);
-            cardBg.setCornerRadius(20f);
-            card.setBackground(cardBg);
+            int indicatorColor = resolveOptionIndicatorColor(activity, item.title, false);
+            apply3DRoundedOptionCard(activity, card, indicatorColor, indicatorColor == 0xFFEF4444);
 
             if (item.iconRes != 0) {
                 ImageView icon = new ImageView(activity);
                 icon.setImageResource(item.iconRes);
-                icon.setColorFilter(activity.getGradientStart());
+                icon.setColorFilter(indicatorColor);
                 LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(activity.scale(24), activity.scale(24));
-                iconParams.rightMargin = activity.scale(14);
+                iconParams.rightMargin = activity.scale(12);
                 card.addView(icon, iconParams);
             }
 
@@ -480,6 +617,122 @@ public class UiArchitect {
         }
 
         activity.showSafeDialog(dialog);
+    }
+
+    public interface DeviceRoleSelectedCallback {
+        void onRoleSelected(com.jdroidx.jfindme.data.model.DeviceRoleEntry roleEntry);
+    }
+
+    /**
+     * 👨‍👩‍👧🤝 Unified SSOT Two-Tier Family vs Friends Scenario & Role Selector
+     * [Variables] activity, title, callback, categories, entries, items, chosen | [Constants] DeviceRoleCatalog | [Dependencies] BaseActivityJava, DeviceRoleCatalog, showRichOptionsDialog | [Integration Points] MapActivity, FamilyFriendsActivity, NetworkGatewayActivity
+     */
+    public static void showFamilyVsFriendsRoleDialog(BaseActivityJava activity, String title, DeviceRoleSelectedCallback callback) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || callback == null) return;
+        OptionItem[] categories = new OptionItem[]{
+            new OptionItem(
+                "👨‍👩‍👧 Family Relationship",
+                "Co-Parent, Dependent Child, Spouse, Elder Care — Circle protection & geofencing",
+                com.jdroidx.jfindme.R.drawable.ic_family_friends
+            ),
+            new OptionItem(
+                "🤝 Friends Relationship",
+                "Close Friend, Colleague, Neighbor — Direct pair only, isolated from family circle",
+                com.jdroidx.jfindme.R.drawable.ic_user_profile
+            )
+        };
+        showRichOptionsDialog(activity, title != null ? title : "Select Relationship Scenario", categories, (catIdx, catLabel) -> {
+            boolean isFamily = (catIdx == 0);
+            java.util.List<com.jdroidx.jfindme.data.model.DeviceRoleEntry> entries = isFamily
+                ? com.jdroidx.jfindme.data.model.DeviceRoleCatalog.INSTANCE.getFAMILY_ROLES()
+                : com.jdroidx.jfindme.data.model.DeviceRoleCatalog.INSTANCE.getFRIEND_ROLES();
+            OptionItem[] roleItems = new OptionItem[entries.size()];
+            for (int i = 0; i < entries.size(); i++) {
+                com.jdroidx.jfindme.data.model.DeviceRoleEntry e = entries.get(i);
+                roleItems[i] = new OptionItem(
+                    e.getIcon() + " " + e.getTitle(),
+                    e.getDescription(),
+                    isFamily ? com.jdroidx.jfindme.R.drawable.ic_family_friends : com.jdroidx.jfindme.R.drawable.ic_user_profile
+                );
+            }
+            String stepTitle = isFamily ? "👨‍👩‍👧 Choose Family Role" : "🤝 Choose Friends Role";
+            showRichOptionsDialog(activity, stepTitle, roleItems, (roleIdx, roleLabel) -> {
+                if (roleIdx >= 0 && roleIdx < entries.size()) {
+                    callback.onRoleSelected(entries.get(roleIdx));
+                }
+            });
+        });
+    }
+
+    public interface Step3PermissionsCallback {
+        void onConfirm(boolean allowGps, boolean allowSos);
+    }
+
+    /**
+     * 🛡️ Unified SSOT Step 3: Granular Sharing Permissions Dialog (Themed Rounded-Corner Cards & Buttons)
+     */
+    public static void showStep3SharingPermissionsDialog(
+        BaseActivityJava activity,
+        String devBName,
+        String devCName,
+        String roleB,
+        String roleC,
+        boolean isFamily,
+        String icon,
+        String desc,
+        Step3PermissionsCallback callback,
+        Runnable onBack
+    ) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || callback == null) return;
+        LinearLayout container = new LinearLayout(activity);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int pad = activity.scale(16);
+        container.setPadding(pad, pad, pad, pad);
+
+        String scenarioBadge = isFamily ? "👨‍👩‍👧 FAMILY" : "🤝 FRIENDS (DIRECT PAIR)";
+        TextView header = new TextView(activity);
+        header.setText((icon != null ? icon + " " : "") + roleB + " ↔ " + roleC + "  [" + scenarioBadge + "]");
+        header.setTextSize(getResponsiveTextSize(activity, "TEXT_TITLE"));
+        header.setTypeface(Typeface.DEFAULT_BOLD);
+        header.setTextColor(activity.getTextColor());
+        container.addView(header);
+
+        TextView sub = new TextView(activity);
+        sub.setText("Connecting " + devBName + " with " + devCName + (desc != null && !desc.isEmpty() ? "\n" + desc : ""));
+        sub.setTextSize(getResponsiveTextSize(activity, "TEXT_SUB"));
+        sub.setTextColor(activity.getSecondaryTextColor());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, activity.scale(6), 0, activity.scale(12));
+        sub.setLayoutParams(lp);
+        container.addView(sub);
+
+        boolean defGps = com.jdroidx.jfindme.utils.RegistryManager.getDefaultSharingGps(activity);
+        boolean defSos = com.jdroidx.jfindme.utils.RegistryManager.getDefaultSharingSos(activity);
+        final boolean[] permissions = new boolean[]{defGps, defSos};
+
+        View gpsSwitch = createSwitchWithLabel(activity, "🛰️ GPS Telemetry Sharing", "Live location tracking & history exchange", defGps, isChecked -> permissions[0] = isChecked);
+        container.addView(gpsSwitch);
+
+        View space = new View(activity);
+        space.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, activity.scale(8)));
+        container.addView(space);
+
+        View sosSwitch = createSwitchWithLabel(activity, "🚨 Emergency SOS Sharing", "Emergency siren override & distress broadcasts", defSos, isChecked -> permissions[1] = isChecked);
+        container.addView(sosSwitch);
+
+        android.app.AlertDialog permDialog = new android.app.AlertDialog.Builder(activity)
+            .setTitle("Step 3 of 3: Sharing Permissions")
+            .setView(container)
+            .setPositiveButton("CONNECT NOW", (dialog, which) -> {
+                dialog.dismiss();
+                callback.onConfirm(permissions[0], permissions[1]);
+            })
+            .setNegativeButton("BACK", (dialog, which) -> {
+                dialog.dismiss();
+                if (onBack != null) onBack.run();
+            })
+            .create();
+        activity.showSafeDialog(permDialog);
     }
 
     /**
@@ -559,28 +812,21 @@ public class UiArchitect {
                 LinearLayout card = new LinearLayout(activity);
                 card.setOrientation(LinearLayout.HORIZONTAL);
                 card.setGravity(Gravity.CENTER_VERTICAL);
-                card.setPadding(activity.scale(14), activity.scale(10), activity.scale(14), activity.scale(10));
+                card.setPadding(activity.scale(14), activity.scale(10), activity.scale(14), activity.scale(12));
                 card.setClickable(true);
                 card.setFocusable(true);
 
-                boolean isDestructive = item.title != null && (item.title.contains("Unlink") || item.title.contains("Remove"));
-
-                GradientDrawable cardBg = new GradientDrawable();
-                cardBg.setColor(cardColor);
-                cardBg.setCornerRadius(18f);
-                if (isDestructive) {
-                    cardBg.setStroke(activity.scale(1), 0x44EF4444);
+                boolean isDestructive = item.title != null && (item.title.contains("Unlink") || item.title.contains("Remove") || item.title.contains("Delete") || item.title.contains("Purge"));
+                int indicatorColor = resolveOptionIndicatorColor(activity, item.title, isDestructive);
+                if (!isDestructive && group.headerColor != 0 && indicatorColor == activity.getGradientStart()) {
+                    indicatorColor = group.headerColor;
                 }
-                card.setBackground(cardBg);
+                apply3DRoundedOptionCard(activity, card, indicatorColor, isDestructive);
 
                 if (item.iconRes != 0) {
                     ImageView icon = new ImageView(activity);
                     icon.setImageResource(item.iconRes);
-                    if (isDestructive) {
-                        icon.setColorFilter(0xFFEF4444);
-                    } else {
-                        icon.setColorFilter(primaryAccent);
-                    }
+                    icon.setColorFilter(indicatorColor);
                     LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(activity.scale(22), activity.scale(22));
                     iconParams.rightMargin = activity.scale(12);
                     card.addView(icon, iconParams);
@@ -646,38 +892,58 @@ public class UiArchitect {
                                         int selectedIndex, OptionSelectedCallback callback) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed() || options == null) return;
 
-        int textColor = activity.getGradientOverlayText();
-        int itemPadHorizontal = activity.scale(16);
-        int itemPadVertical = activity.scale(12);
+        android.widget.ScrollView scrollView = new android.widget.ScrollView(activity);
+        scrollView.setFillViewport(true);
+        LinearLayout listContainer = new LinearLayout(activity);
+        listContainer.setOrientation(LinearLayout.VERTICAL);
+        int pad = activity.getResponsivePaddingQuota();
+        listContainer.setPadding(pad, pad / 2, pad, pad / 2);
+        scrollView.addView(listContainer);
 
-        android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<String>(
-            activity, 
-            android.R.layout.simple_list_item_1, 
-            options
-        ) {
-            @Override
-            public View getView(int position, View convertView, ViewGroup parent) {
-                View view = super.getView(position, convertView, parent);
-                view.setBackgroundColor(Color.TRANSPARENT);
-                if (view instanceof TextView) {
-                    TextView tv = (TextView) view;
-                    tv.setTextColor(textColor);
-                    tv.setTextSize(getResponsiveTextSize(activity, "TEXT_BODY"));
-                    tv.setPadding(itemPadHorizontal, itemPadVertical, itemPadHorizontal, itemPadVertical);
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(activity)
+            .setTitle(title != null ? title : "Select Option")
+            .setView(scrollView)
+            .setNegativeButton("CANCEL", null)
+            .create();
+
+        int textColor = activity.getTextColor();
+        for (int i = 0; i < options.length; i++) {
+            final int idx = i;
+            String label = options[i] != null ? options[i] : "";
+            boolean isSelected = (idx == selectedIndex);
+
+            LinearLayout card = new LinearLayout(activity);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setPadding(activity.scale(14), activity.scale(12), activity.scale(16), activity.scale(14));
+            card.setClickable(true);
+            card.setFocusable(true);
+
+            int indicatorColor = isSelected ? 0xFF10B981 : resolveOptionIndicatorColor(activity, label, false);
+            apply3DRoundedOptionCard(activity, card, indicatorColor, indicatorColor == 0xFFEF4444);
+
+            TextView tv = new TextView(activity);
+            tv.setText(isSelected ? "✓  " + label : label);
+            tv.setTextColor(isSelected ? 0xFF10B981 : textColor);
+            tv.setTextSize(getResponsiveTextSize(activity, "TEXT_BODY"));
+            tv.setTypeface(null, isSelected ? Typeface.BOLD : Typeface.NORMAL);
+            card.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cardLp.bottomMargin = activity.scale(8);
+            card.setLayoutParams(cardLp);
+
+            card.setOnClickListener(v -> {
+                dialog.dismiss();
+                if (callback != null) {
+                    callback.onOptionSelected(idx, options[idx]);
                 }
-                return view;
-            }
-        };
+            });
+            listContainer.addView(card);
+        }
 
-        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(activity);
-        builder.setTitle(title != null ? title : "Select Option");
-        builder.setAdapter(adapter, (dialog, which) -> {
-            if (callback != null && which >= 0 && which < options.length) {
-                callback.onOptionSelected(which, options[which]);
-            }
-        });
-        builder.setNegativeButton("CANCEL", null);
-        activity.showSafeDialog(builder);
+        activity.showSafeDialog(dialog);
     }
 
     public static void showInputPromptDialog(BaseActivityJava activity, String title, String hint, 
@@ -1529,12 +1795,21 @@ public class UiArchitect {
             LinearLayout item = new LinearLayout(activity);
             item.setOrientation(LinearLayout.HORIZONTAL);
             item.setGravity(Gravity.CENTER_VERTICAL);
-            item.setPadding(activity.scale(12), activity.scale(10), activity.scale(12), activity.scale(10));
+            item.setPadding(activity.scale(14), activity.scale(10), activity.scale(14), activity.scale(12));
+            item.setClickable(true);
+            item.setFocusable(true);
+
+            int indicatorColor = resolveOptionIndicatorColor(activity, opt.title, false);
+            apply3DRoundedOptionCard(activity, item, indicatorColor, indicatorColor == 0xFFEF4444);
+            LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            itemLp.bottomMargin = activity.scale(8);
+            item.setLayoutParams(itemLp);
 
             if (opt.iconRes != 0) {
                 ImageView icon = new ImageView(activity);
                 icon.setImageResource(opt.iconRes);
-                icon.setColorFilter(activity.getGradientStart());
+                icon.setColorFilter(indicatorColor);
                 int is = activity.scale(24);
                 LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(is, is);
                 ilp.setMargins(0, 0, activity.scale(12), 0);

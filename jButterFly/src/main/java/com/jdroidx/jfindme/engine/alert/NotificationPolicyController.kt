@@ -128,7 +128,7 @@ class NotificationPolicyController(private val context: Context) {
                 // 12 Optional Channels: OFF
                 putBoolean(PREF_GEOFENCE_PERSISTENT_HAPTIC, false)
                 putBoolean(PREF_NOTIF_DRIVING_SAFETY, false)
-                putBoolean(PREF_NOTIF_DEVICE_SHARING, false)
+                putBoolean(PREF_NOTIF_DEVICE_SHARING, true)
                 putBoolean(PREF_NOTIF_BUTTERFLY, false)
                 putBoolean(PREF_NOTIF_CHECKIN_NOSHOW, false)
                 putBoolean(PREF_ALERT_NETWORK, false)
@@ -176,7 +176,7 @@ class NotificationPolicyController(private val context: Context) {
             batteryAlertsEnabled = if (allOff) false else prefs.getBoolean(PREF_NOTIF_BATTERY, true),
             silentForegroundService = prefs.getBoolean(PREF_NOTIF_SILENT_FOREGROUND, true),
             drivingSafetyAlertEnabled = if (allOff) false else prefs.getBoolean(PREF_NOTIF_DRIVING_SAFETY, false),
-            deviceSharingEnabled = if (allOff) false else prefs.getBoolean(PREF_NOTIF_DEVICE_SHARING, false),
+            deviceSharingEnabled = if (allOff) false else prefs.getBoolean(PREF_NOTIF_DEVICE_SHARING, true),
             butterflyPointEnabled = if (allOff) false else prefs.getBoolean(PREF_NOTIF_BUTTERFLY, false),
             checkinNoshowAlertEnabled = if (allOff) false else prefs.getBoolean(PREF_NOTIF_CHECKIN_NOSHOW, false),
             remoteRingAlertEnabled = if (allOff) false else prefs.getBoolean(PREF_NOTIF_REMOTE_RING, true),
@@ -249,7 +249,7 @@ class NotificationPolicyController(private val context: Context) {
     fun isSilentForeground(): Boolean = isAllNotificationsOff() || prefs.getBoolean(PREF_NOTIF_SILENT_FOREGROUND, true)
     fun isDrivingSafetyAllowed(): Boolean = !isAllNotificationsOff() && prefs.getBoolean(PREF_NOTIF_DRIVING_SAFETY, false)
 
-    fun isDeviceSharingAllowed(): Boolean = !isAllNotificationsOff() && prefs.getBoolean(PREF_NOTIF_DEVICE_SHARING, false)
+    fun isDeviceSharingAllowed(): Boolean = !isAllNotificationsOff() && prefs.getBoolean(PREF_NOTIF_DEVICE_SHARING, true)
     fun isButterflyAllowed(): Boolean = !isAllNotificationsOff() && prefs.getBoolean(PREF_NOTIF_BUTTERFLY, false)
     fun isCheckinNoshowAllowed(): Boolean = !isAllNotificationsOff() && prefs.getBoolean(PREF_NOTIF_CHECKIN_NOSHOW, false)
     fun isRemoteRingAllowed(): Boolean = !isAllNotificationsOff() && prefs.getBoolean(PREF_NOTIF_REMOTE_RING, true)

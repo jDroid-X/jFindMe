@@ -54,7 +54,7 @@ class LocationReceiver : BroadcastReceiver() {
                         val db = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(appContext)
                         val ssotAvatar = db.getDeviceCentricAvatar(targetAgentId)
                         val resolvedAvatarId = if (ssotAvatar.isNotEmpty() && ssotAvatar != "butterfly") ssotAvatar else (prefs.getString("user_avatar_id", "butterfly") ?: "butterfly")
-                        val resolvedUserName = prefs.getString("user_nickname", "Active Tracker") ?: "Active Tracker"
+                        val resolvedUserName = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(appContext)
                         val forensicTs = com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp(System.currentTimeMillis())
 
                         // 🔒 PRIVACY GATE: If Ghost Mode (FROZEN) is active, suppress OS broadcast completely

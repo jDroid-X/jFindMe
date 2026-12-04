@@ -237,7 +237,11 @@ object PlatformCompatibilityGateway {
             SystemLogger.e(TAG, "startForegroundCompat failure: ${e.message}", e)
             try {
                 if (isUpsideDownCakeOrHigher) {
-                    service.startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                    try {
+                        service.startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                    } catch (_: Exception) {
+                        service.startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST)
+                    }
                 } else {
                     service.startForeground(notificationId, notification)
                 }

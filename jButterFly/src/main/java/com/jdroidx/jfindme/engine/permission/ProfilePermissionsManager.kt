@@ -100,10 +100,10 @@ object ProfilePermissionsManager {
         PermissionGateSpec(
             GATE_PHONE_STATE,
             "Phone & Mobile Network",
-            "ESSENTIAL",
-            "Helps find your phone using cell towers when GPS is off",
-            PermissionTier.MANDATORY,
-            true
+            "OPTIONAL",
+            "Optional: helps find your phone using cell towers when GPS is off",
+            PermissionTier.OPTIONAL,
+            false
         ),
 
         // Tier 2: 24/7 Background Protection (Keep ON so app works when phone is locked)
@@ -308,8 +308,7 @@ object ProfilePermissionsManager {
     @JvmStatic
     fun getMandatoryBatchPermissions(): Array<String> {
         val list = mutableListOf(
-            Manifest.permission.ACCESS_COARSE_LOCATION,
-            Manifest.permission.READ_PHONE_STATE
+            Manifest.permission.ACCESS_COARSE_LOCATION
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             list.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -328,11 +327,10 @@ object ProfilePermissionsManager {
 
     @JvmStatic
     fun hasMandatoryPermissions(context: Context): Boolean {
-        val hasPhone = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
         val hasNotif = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         // Accepts Approximate (Low Precision) OR Precise GPS as fulfilling the mandatory location gate
-        return hasAnyLocationPermission(context) && hasPhone && hasNotif
+        return hasAnyLocationPermission(context) && hasNotif
     }
 
     @JvmStatic
@@ -342,9 +340,6 @@ object ProfilePermissionsManager {
         if (!hasAnyLocationPermission(activity)) {
             missing.add(Manifest.permission.ACCESS_FINE_LOCATION)
             missing.add(Manifest.permission.ACCESS_COARSE_LOCATION)
-        }
-        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
-            missing.add(Manifest.permission.READ_PHONE_STATE)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -726,7 +721,7 @@ object ProfilePermissionsManager {
      */
     @JvmStatic
     fun isLockMandatory(gateKey: String): Boolean {
-        return gateKey == GATE_COARSE_LOCATION || gateKey == GATE_PHONE_STATE
+        return gateKey == GATE_COARSE_LOCATION
     }
 
     @JvmStatic
@@ -895,7 +890,6 @@ object ProfilePermissionsManager {
         // Active by default -> clear soft-disable flags
         val defaultOnGates = setOf(
             GATE_COARSE_LOCATION,
-            GATE_PHONE_STATE,
             GATE_NOTIFICATIONS,
             GATE_BACKGROUND_LOCATION,
             GATE_BATTERY_DOZE,
@@ -910,6 +904,7 @@ object ProfilePermissionsManager {
         // Tier 4 (Extra Features & On-Demand Sensors):
         // Kept cleanly OFF until the user explicitly needs them
         val defaultOffGates = setOf(
+            GATE_PHONE_STATE,
             GATE_FINE_LOCATION,
             GATE_CAMERA,
             GATE_MEDIA_STORAGE,

@@ -193,9 +193,9 @@ class AuthViewModel(application: Application) : BaseViewModel(application) {
                             FirebaseComm.relationshipsRef.child(activeGroup).child("members").child(agentId).child("role").setValue("OWNER")
                         }
 
-                        // 🧬 V58.2 Alias-Identity Parity Enforcement
-                        if (finalName.isEmpty() || finalName.startsWith("Agent_")) {
-                            finalName = agentId
+                        // 🧬 V58.2 Alias-Identity Parity Enforcement (OS Profile Name SSOT)
+                        if (finalName.isEmpty() || finalName.startsWith("Agent_") || finalName.equals("Active Tracker", ignoreCase = true)) {
+                            finalName = com.jdroidx.jfindme.utils.DeviceIdentityHelper.resolveOsProfileName(getApplication())
                         }
 
                         // 🧬 STEP 2: Execute Master Analytical Handshake with Epoch Isolation (SQLite Ledger)
@@ -349,8 +349,10 @@ class AuthViewModel(application: Application) : BaseViewModel(application) {
         val hardwareUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getHardwareUid(context)
         val agentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
         
-        // Ensure the Display Name defaults to the Forensic Agent ID to maintain parity
-        val name = if (nick.isEmpty() || nick.startsWith("Agent_")) agentId else nick
+        // Ensure the Display Name defaults to authentic OS Profile Name instead of placeholder
+        val name = if (nick.isEmpty() || nick.startsWith("Agent_") || nick.equals("Active Tracker", ignoreCase = true)) {
+            com.jdroidx.jfindme.utils.DeviceIdentityHelper.resolveOsProfileName(context)
+        } else nick
         
         val timeStampSign = FirebaseComm.getForensicTimestamp()
 

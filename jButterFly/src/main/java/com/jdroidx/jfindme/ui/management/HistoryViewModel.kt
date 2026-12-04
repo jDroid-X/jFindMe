@@ -272,6 +272,13 @@ class HistoryViewModel(application: android.app.Application) : BaseViewModel(app
             onComplete?.invoke(0)
             return
         }
+        val selfAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+        val cleanTargetUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(targetUid)
+        if (cleanTargetUid != selfAgentId && !com.jdroidx.jfindme.engine.security.PrivacyEngine.isCapabilityAllowedForPeer(context, cleanTargetUid, com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_HISTORY)) {
+            _isLoading.postValue(false)
+            onComplete?.invoke(0)
+            return
+        }
         val dbHelper = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
         _isLoading.value = true
 

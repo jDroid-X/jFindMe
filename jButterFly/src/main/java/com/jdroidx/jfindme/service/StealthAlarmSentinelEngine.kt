@@ -293,26 +293,30 @@ object StealthAlarmSentinelEngine {
                     )
 
                     try {
+                        // SSOT: Vitals, presence, and cellular fallback belong exclusively under telemetry/
                         FirebaseComm.getTelemetryRef(agentId).updateChildren(fallbackPayload)
-                        val liveRef = FirebaseComm.getLiveRef(agentId)
-                        liveRef.child("last_heartbeat").setValue(forensicTs)
-                        liveRef.child("timestamp").setValue(forensicTs)
-                        liveRef.child("last_seen").setValue(forensicTs)
-                        liveRef.child("updated_at").setValue(forensicTs)
-                        liveRef.child("status").setValue("ONLINE")
-                        liveRef.child("battery").setValue(resolvedBat)
-                        liveRef.child("battery_pct").setValue(resolvedBat)
-                        liveRef.child("active_route").setValue("TIER_3_CELLULAR_TOWER")
-                        liveRef.child("cellular_operator").setValue(cellData.operator)
-                        liveRef.child("cellular_lac_cid").setValue("${cellData.lac}-${cellData.cid}")
-                        liveRef.child("cellular_mcc_mnc").setValue("${cellData.mcc}-${cellData.mnc}")
-                        liveRef.child("location_status").setValue("CELL_TOWER_ONLY")
+                        FirebaseComm.getLiveRef(agentId).updateChildren(
+                            mapOf(
+                                "updated_at" to forensicTs,
+                                "location_status" to "CELL_TOWER_ONLY"
+                            )
+                        )
                     } catch (fbEx: Exception) {
                         SystemLogger.e(TAG, "Error pushing cellular-only fallback to Firebase: ${fbEx.message}")
                     }
                 }
 
                 repo.logSecurityEvent("STEALTH_PULSE_SUCCESS", "Alarm pulse executed successfully. Route: ${cellData.operator}", "INFO")
+
+                // 🛡️ Schedule On/Off Catch-Up: Check pending DEVICE_SYNC commands even if TrackingService was killed
+                try {
+                    if (agentId.isNotBlank() && FirebaseComm.isAuthenticated()) {
+                        val cmdSnap = Tasks.await(FirebaseComm.getDeviceRef(agentId).child("commands").get(), 5, TimeUnit.SECONDS)
+                        TrackingService.processIncomingDeviceSyncSnapshot(appContext, agentId, cmdSnap)
+                        val remoteCmdSnap = Tasks.await(FirebaseComm.getDeviceRef(agentId).child("device").child("remote_command").get(), 5, TimeUnit.SECONDS)
+                        TrackingService.processIncomingDeviceSyncSnapshot(appContext, agentId, remoteCmdSnap)
+                    }
+                } catch (_: Exception) {}
 
             } catch (e: Exception) {
                 SystemLogger.e(TAG, "Error during stealth pulse: ${e.message}", e)

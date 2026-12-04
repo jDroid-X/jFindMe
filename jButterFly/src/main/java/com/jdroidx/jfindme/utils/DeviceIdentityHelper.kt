@@ -437,7 +437,7 @@ object DeviceIdentityHelper {
         }
 
         if (devName.isNullOrBlank()) {
-            devName = Build.DEVICE ?: "$brand $model"
+            devName = Build.MODEL?.takeIf { it.isNotBlank() } ?: Build.DEVICE ?: "$brand $model"
         }
 
         // 2. Dual-SIM Telemetry & IMEI Probe
@@ -606,5 +606,47 @@ object DeviceIdentityHelper {
     @JvmStatic
     fun requestOemBatteryExemption(context: Context): Boolean {
         return com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.launchOemAutostartSettings(context)
+    }
+
+    // [Variables] authDisplay, osDeviceName, btName, modelName, brandName | [Constants] None | [Dependencies] FirebaseAuth, Settings.Global, Settings.Secure, Build | [Integration Points] RegistryManager.getUserNickname, ProfileActivity, AuthViewModel, TrackingService
+    /**
+     * Resolves the authentic human/device profile name from OS profile & system settings
+     * instead of falling back to generic placeholders like "Active Tracker".
+     */
+    @JvmStatic
+    fun resolveOsProfileName(context: Context): String {
+        try {
+            val authUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+            val authDisplay = authUser?.displayName?.trim()
+            if (!authDisplay.isNullOrBlank() &&
+                !authDisplay.equals("Active Tracker", ignoreCase = true) &&
+                !authDisplay.equals("UNIDENTIFIED AGENT", ignoreCase = true)
+            ) {
+                return authDisplay
+            }
+        } catch (_: Exception) {}
+
+        try {
+            val osDeviceName = Settings.Global.getString(context.contentResolver, "device_name")?.trim()
+            if (!osDeviceName.isNullOrBlank() && !osDeviceName.equals("unknown", ignoreCase = true)) {
+                return osDeviceName
+            }
+        } catch (_: Exception) {}
+
+        try {
+            val btName = Settings.Secure.getString(context.contentResolver, "bluetooth_name")?.trim()
+            if (!btName.isNullOrBlank() && !btName.equals("unknown", ignoreCase = true)) {
+                return btName
+            }
+        } catch (_: Exception) {}
+
+        val model = Build.MODEL?.trim().orEmpty()
+        val brand = Build.MANUFACTURER?.trim().orEmpty()
+        return when {
+            model.isNotEmpty() && brand.isNotEmpty() && !model.startsWith(brand, ignoreCase = true) -> "$brand $model"
+            model.isNotEmpty() -> model
+            brand.isNotEmpty() -> brand
+            else -> getOrGenerateAgentId(context)
+        }
     }
 }

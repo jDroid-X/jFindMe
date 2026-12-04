@@ -1407,26 +1407,40 @@ public abstract class BaseActivityJava extends AppCompatActivity
             messageTv.setLineSpacing(4f, 1.15f);
         }
 
+        float density = getResources().getDisplayMetrics().density;
+        int accentColor = ThemeManager.getGradientStart(themeId);
+        int accentContrast = ThemeManager.getContrastTextColor(accentColor);
+        int lipAccent = (accentColor & 0x00FFFFFF) | 0x99000000;
+
         if (btnPos != null) {
-            btnPos.setTextColor(overlayColor);
-            btnPos.setTypeface(null, Typeface.BOLD);
+            CharSequence posLabel = btnPos.getText();
+            int posFill = (posLabel != null && (posLabel.toString().toUpperCase(java.util.Locale.ROOT).contains("PURGE")
+                    || posLabel.toString().toUpperCase(java.util.Locale.ROOT).contains("DELETE")
+                    || posLabel.toString().toUpperCase(java.util.Locale.ROOT).contains("UNLINK")
+                    || posLabel.toString().toUpperCase(java.util.Locale.ROOT).contains("REMOVE")))
+                    ? 0xFFEF4444 : accentColor;
+            int posLip = (posFill == 0xFFEF4444) ? 0xFFB91C1C : lipAccent;
+            int posText = (posFill == 0xFFEF4444) ? Color.WHITE : accentContrast;
+            UiArchitect.apply3DRoundedDialogButton(btnPos, posFill, posLip, posFill, posText, density);
         }
         if (btnNeg != null) {
-            btnNeg.setTextColor(overlayColor);
-            btnNeg.setAlpha(0.85f);
+            int negFill = (overlayColor == Color.WHITE) ? 0x26FFFFFF : 0x1A0F172A;
+            int negLip = (overlayColor == Color.WHITE) ? 0x44000000 : 0x3364748B;
+            int negStroke = (overlayColor == Color.WHITE) ? 0x66FFFFFF : 0x5564748B;
+            UiArchitect.apply3DRoundedDialogButton(btnNeg, negFill, negLip, negStroke, overlayColor, density);
         }
         if (btnNeu != null) {
-            btnNeu.setTextColor(overlayColor);
-            btnNeu.setAlpha(0.85f);
+            UiArchitect.apply3DRoundedDialogButton(btnNeu, 0x26F59E0B, 0x66B45309, 0xFFF59E0B, overlayColor, density);
         }
 
         if (listView != null) {
             listView.setBackgroundColor(Color.TRANSPARENT);
             listView.setCacheColorHint(Color.TRANSPARENT);
-            android.graphics.drawable.ColorDrawable dividerColor = new android.graphics.drawable.ColorDrawable(
-                    overlayColor == Color.WHITE ? Color.parseColor("#33FFFFFF") : Color.parseColor("#33000000"));
-            listView.setDivider(dividerColor);
-            listView.setDividerHeight(scale(1));
+            listView.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            listView.setDividerHeight(scale(6));
+            int lvPad = scale(6);
+            listView.setPadding(lvPad, lvPad, lvPad, lvPad);
+            listView.setClipToPadding(false);
             listView.setOnHierarchyChangeListener(new android.view.ViewGroup.OnHierarchyChangeListener() {
                 @Override
                 public void onChildViewAdded(View parent, View child) {
@@ -1484,12 +1498,11 @@ public abstract class BaseActivityJava extends AppCompatActivity
             return;
         if (view instanceof android.widget.CheckedTextView) {
             android.widget.CheckedTextView ctv = (android.widget.CheckedTextView) view;
-            ctv.setTextColor(textColor);
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
-                ctv.setCheckMarkTintList(android.content.res.ColorStateList.valueOf(textColor));
-            }
+            CharSequence cs = ctv.getText();
+            UiArchitect.apply3DRoundedListRow(this, ctv, cs != null ? cs.toString() : "", textColor);
         } else if (view instanceof TextView) {
-            ((TextView) view).setTextColor(textColor);
+            CharSequence cs = ((TextView) view).getText();
+            UiArchitect.apply3DRoundedListRow(this, view, cs != null ? cs.toString() : "", textColor);
         } else if (view instanceof android.widget.CompoundButton) {
             android.widget.CompoundButton cb = (android.widget.CompoundButton) view;
             cb.setTextColor(textColor);
