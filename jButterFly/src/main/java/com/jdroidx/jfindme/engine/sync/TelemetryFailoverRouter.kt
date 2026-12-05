@@ -82,25 +82,27 @@ object TelemetryFailoverRouter {
         val activeNetwork = cm?.activeNetwork
         val caps = cm?.getNetworkCapabilities(activeNetwork)
         val isNetworkOnline = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val isNetworkValidated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
         // =====================================================================
         // LEVEL N1: Direct Primary Cloud Socket (99% Hot Path - Ultra Fast)
-        // If N1 succeeds, return immediately. Zero redundant manager queries.
+        // Guarded by NET_CAPABILITY_VALIDATED & 2G/3G bandwidth awareness.
         // =====================================================================
-        if (isNetworkOnline) {
+        if (isNetworkOnline && isNetworkValidated) {
             val cellData = CellTowerSentinel.extractServingCellInfo(appContext)
             val isCellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+            val isSlowLink = isCellular && (cellData.networkType == "GSM_2G" || (caps?.linkUpstreamBandwidthKbps ?: 1000) < 150)
             val route = if (isCellular) SimTransportValidator.FailoverRoute.TIER_1_CELLULAR_DATA else SimTransportValidator.FailoverRoute.TIER_2_WIFI_IP
-            val routeTag = if (isCellular) "N1_CELLULAR_FAST" else "N1_WIFI_FAST"
+            val routeTag = if (isSlowLink) "N1_CELLULAR_2G_DEGRADED" else if (isCellular) "N1_CELLULAR_FAST" else "N1_WIFI_FAST"
 
-            executeDirectCloudPush(appContext, location, agentId, now, routeTag, cellData, route)
+            executeDirectCloudPush(appContext, location, agentId, now, routeTag, cellData, route, skipGeocode = isSlowLink)
             try { DatabaseHelper.getInstance(appContext).updateDeviceActiveRoute(agentId, routeTag) } catch (_: Exception) {}
 
             return DispatchResult(
                 success = true,
                 activeRoute = route,
                 routeLabel = routeTag,
-                detailMessage = "Direct cloud socket write executed with closed-loop ACK."
+                detailMessage = if (isSlowLink) "Slow 2G/low-bandwidth link: Geocoder skipped, 5s ACK timer armed." else "Direct cloud socket write executed with closed-loop ACK."
             )
         }
 
@@ -175,12 +177,13 @@ object TelemetryFailoverRouter {
         timestamp: Long,
         routeTag: String,
         cellData: CellTowerSentinel.ServingCellData,
-        route: SimTransportValidator.FailoverRoute
+        route: SimTransportValidator.FailoverRoute,
+        skipGeocode: Boolean = false
     ) {
         try {
-            // Push via LocationRepository (updates local cache and Firebase RTDB)
+            // Push via LocationRepository (updates local cache and Firebase RTDB; skips blocking Geocoder on slow 2G)
             val repo = LocationRepository(context)
-            repo.updateMyLocation(location)
+            repo.updateMyLocation(location, skipGeocode = skipGeocode)
 
             val payload = mapOf(
                 "last_heartbeat" to timestamp,
@@ -190,7 +193,7 @@ object TelemetryFailoverRouter {
                 "cellular_signal_dbm" to cellData.signalDbm
             )
 
-            // 🔄 CLOSE THE FEEDBACK LOOP: Verify cloud write with ACK Completion Listener
+            // 🔄 CLOSE THE FEEDBACK LOOP: Verify cloud write with ACK Completion Listener + 5000ms Timeout
             TelemetryClosedLoopSentinel.dispatchWithClosedLoopFeedback(
                 context = context,
                 location = location,
@@ -201,8 +204,8 @@ object TelemetryFailoverRouter {
                     SystemLogger.d(TAG, "CLOSED_LOOP_ACK: Latency=${rttMs}ms verified via $routeTag")
                 },
                 onAckFailed = { error ->
-                    SystemLogger.w(TAG, "CLOSED_LOOP_ACK_FAILED: $error. Cascading to offline vault.")
-                    queueOfflineLocation(context, location)
+                    SystemLogger.w(TAG, "CLOSED_LOOP_ACK_FAILED: $error. Buffering directly to offline vault without Geocoder re-push.")
+                    OfflineSyncManager.getInstance(context).syncLocation(location, dispatchCloud = false)
                 }
             )
 
@@ -215,8 +218,7 @@ object TelemetryFailoverRouter {
 
     private fun queueOfflineLocation(context: Context, location: UserLocation) {
         try {
-            val repo = LocationRepository(context)
-            repo.updateMyLocation(location)
+            OfflineSyncManager.getInstance(context).syncLocation(location, dispatchCloud = false)
         } catch (e: Exception) {
             SystemLogger.e(TAG, "SQLite offline queue error: ${e.message}")
         }

@@ -111,9 +111,7 @@ class LocationRepository(internal val context: Context) {
                 SystemLogger.i("LocationRepository", "Seeded Host location from local registry: $lastLat, $lastLng")
             }
 
-            val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, myAgentId)
             val scopedIds = db.getConnectedDeviceIds(myAgentId)
-            val pairedIds = db.getAllPairedDeviceIds()
             val allPeerIds = mutableSetOf<String>()
             for (s in scopedIds) {
                 if (s != canonicalSelfId && s != myAgentId &&
@@ -122,25 +120,16 @@ class LocationRepository(internal val context: Context) {
                     allPeerIds.add(s)
                 }
             }
-            if (isHost) {
-                val offlineNodes = db.getOfflineRoster()
-                for (node in offlineNodes) {
-                    val pId = (node["uid_1"] ?: node["connected_id"] ?: node["uid_2"]) as? String ?: continue
-                    if (pId != canonicalSelfId && pId != myAgentId &&
-                        !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, pId) &&
-                        !db.isDeviceDeleted(pId)) {
-                        allPeerIds.add(pId)
-                    }
-                }
-            }
             val circleHost = com.jdroidx.jfindme.utils.RegistryManager.getCircleHostDeviceId(context)
             if (circleHost.isNotBlank() && circleHost != canonicalSelfId && circleHost != myAgentId &&
+                (scopedIds.contains(circleHost) || db.isDevicePairedWith(myAgentId, circleHost)) &&
                 !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, circleHost) &&
                 !db.isDeviceDeleted(circleHost)) {
                 allPeerIds.add(circleHost)
             }
             val primeTarget = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetDeviceId(context)
-            if ((isHost || scopedIds.contains(primeTarget)) && primeTarget.isNotBlank() && primeTarget != canonicalSelfId && primeTarget != myAgentId &&
+            if ((scopedIds.contains(primeTarget) || db.isDevicePairedWith(myAgentId, primeTarget)) &&
+                primeTarget.isNotBlank() && primeTarget != canonicalSelfId && primeTarget != myAgentId &&
                 !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, primeTarget) &&
                 !db.isDeviceDeleted(primeTarget)) {
                 allPeerIds.add(primeTarget)
@@ -643,30 +632,21 @@ class LocationRepository(internal val context: Context) {
                 }
             }
 
-            // 🛡️ Scoped Connected Devices: Enforce respective connected devices isolation
+            // 🛡️ Scoped Connected Devices: Enforce strict respective connected devices isolation (no isHost offlineRoster bypass)
             val scopedIds = if (focalAgentId.isNotBlank()) localDb.getConnectedDeviceIds(focalAgentId) else emptySet()
             for (s in scopedIds) {
                 addTarget(s)
             }
 
-            if (isHost) {
-                val offlineNodes = localDb.getOfflineRoster()
-                for (node in offlineNodes) {
-                    addTarget(node["uid_1"] as? String)
-                    addTarget(node["uid_2"] as? String)
-                    addTarget(node["connected_id"] as? String)
-                }
-            }
-
-            // 🧸 PRIME OBJECTIVE: Dynamically anchor Child / Protected Ward target ONLY if Host or explicitly paired
+            // 🧸 PRIME OBJECTIVE: Dynamically anchor Child / Protected Ward target ONLY if explicitly paired
             val primeTarget = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetDeviceId(context)
             if (primeTarget.isNotBlank() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, primeTarget) &&
-                (isHost || localDb.isDevicePairedWith(focalAgentId, primeTarget))) {
+                (scopedIds.contains(primeTarget) || localDb.isDevicePairedWith(focalAgentId, primeTarget))) {
                 addTarget(primeTarget)
             }
             val circleHost = com.jdroidx.jfindme.utils.RegistryManager.getCircleHostDeviceId(context)
             if (circleHost.isNotBlank() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, circleHost) &&
-                (isHost || localDb.isDevicePairedWith(focalAgentId, circleHost))) {
+                (scopedIds.contains(circleHost) || localDb.isDevicePairedWith(focalAgentId, circleHost))) {
                 addTarget(circleHost)
             }
 
@@ -812,6 +792,31 @@ class LocationRepository(internal val context: Context) {
                                         bearing = brg,
                                         allowDependents = allowDep
                                     )
+                                }
+
+                                // Cross-Platform iOS Peer Normalization (gated by RegistryManager SSOT)
+                                val peerPlatform = snapshot.child("platform").getValue(String::class.java)
+                                if (com.jdroidx.jfindme.utils.RegistryManager.isCrossPlatformIosSyncEnabled(context) &&
+                                    com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isAppleIOSPeer(peerPlatform)) {
+                                    val normalized = com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.normalizePeerPayload(
+                                        platform = peerPlatform ?: "ios",
+                                        brand = snapshot.child("brand").getValue(String::class.java) ?: "Apple",
+                                        model = snapshot.child("device_model").getValue(String::class.java)
+                                            ?: snapshot.child("model").getValue(String::class.java) ?: "iPhone",
+                                        osVersion = snapshot.child("os_version").getValue(String::class.java) ?: "iOS",
+                                        batteryPct = FirebaseComm.safeInt(snapshot.child("battery")) ?: rawLoc.batteryLevel,
+                                        isCharging = snapshot.child("charging").getValue(Boolean::class.java)
+                                            ?: snapshot.child("is_charging").getValue(Boolean::class.java) ?: rawLoc.isCharging,
+                                        latitude = rawLoc.latitude,
+                                        longitude = rawLoc.longitude,
+                                        altitude = rawLoc.altitude,
+                                        speed = rawLoc.speed
+                                    )
+                                    rawLoc = rawLoc.copy(
+                                        batteryLevel = (normalized["battery"] as? Int) ?: rawLoc.batteryLevel
+                                    ).apply {
+                                        isCharging = (normalized["charging"] as? Boolean) ?: rawLoc.isCharging
+                                    }
                                 }
 
                                 // If coordinates missing but currently inside safe zone, fallback to safe zone coordinates
@@ -1363,7 +1368,17 @@ class LocationRepository(internal val context: Context) {
         latestLocations.clear()
     }
 
-    fun updateMyLocation(userLocation: UserLocation) {
+    @JvmOverloads
+    fun updateMyLocation(userLocation: UserLocation, skipGeocode: Boolean = false) {
+        if (skipGeocode) {
+            val fallbackAddr = cachedHumanAddress ?: String.format(
+                Locale.US, "%.5f° %s, %.5f° %s",
+                kotlin.math.abs(userLocation.latitude), if (userLocation.latitude >= 0) "N" else "S",
+                kotlin.math.abs(userLocation.longitude), if (userLocation.longitude >= 0) "E" else "W"
+            )
+            finalizeLocationPush(userLocation, fallbackAddr)
+            return
+        }
         val currentTime = System.currentTimeMillis()
         val currentLocation = android.location.Location("").apply {
             latitude = userLocation.latitude

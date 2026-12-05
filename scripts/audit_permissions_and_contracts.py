@@ -395,6 +395,78 @@ def audit_navigation_and_history_invariants():
 
     return True
 
+
+def audit_battery_multi_os_and_closed_loop_invariants():
+    # Invariant 14: Battery Saver, Multi-OS Peer Sync, Transport Pre-Flight & Closed-Loop Reset
+    loc_engine = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "engine", "location", "LocationEngine.kt")
+    loc_gateway = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "engine", "location", "LocationAcquisitionGateway.kt")
+    loc_repo = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "data", "repository", "LocationRepository.kt")
+    offline_mgr = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "data", "remote", "OfflineSyncManager.kt")
+    sim_val = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "engine", "security", "SimTransportValidator.kt")
+
+    for p, lbl in [
+        (loc_engine, "LocationEngine.kt"),
+        (loc_gateway, "LocationAcquisitionGateway.kt"),
+        (loc_repo, "LocationRepository.kt"),
+        (offline_mgr, "OfflineSyncManager.kt"),
+        (sim_val, "SimTransportValidator.kt"),
+    ]:
+        if not os.path.exists(p):
+            print(f"❌ [FAIL] Missing required Battery/Multi-OS contract file: {lbl} ({p})")
+            return False
+
+    with open(loc_engine, "r", encoding="utf-8") as f:
+        le_content = f.read()
+    for sym in ["isPowerSaveMode", "isOsBatterySaverThrottleEnabled", "isNearGeofencePerimeter"]:
+        if sym not in le_content:
+            print(f"❌ [FAIL] LocationEngine.kt missing Battery Saver / Geofence guard '{sym}'.")
+            return False
+
+    with open(TRACKING_SVC_PATH, "r", encoding="utf-8") as f:
+        ts_content = f.read()
+    for sym in ["isOsBatterySaverThrottleEnabled", "ACTION_BATTERY_SAVER_POLICY_CHANGED"]:
+        if sym not in ts_content:
+            print(f"❌ [FAIL] TrackingService.kt missing Battery Saver SSOT/live sync token '{sym}'.")
+            return False
+
+    with open(SETTINGS_ACT_PATH, "r", encoding="utf-8") as f:
+        sa_content = f.read()
+    if sa_content.count('"pref_sync_wifi_only"') != 1:
+        print(f"❌ [FAIL] SettingsActivity.java must have exactly 1 'pref_sync_wifi_only' switch (found {sa_content.count('\"pref_sync_wifi_only\"')}).")
+        return False
+    if "ACTION_BATTERY_SAVER_POLICY_CHANGED" not in sa_content:
+        print("❌ [FAIL] SettingsActivity.java must broadcast ACTION_BATTERY_SAVER_POLICY_CHANGED when Battery Saver throttle is toggled.")
+        return False
+
+    with open(loc_gateway, "r", encoding="utf-8") as f:
+        lg_content = f.read()
+    if "auditTransportHealth" not in lg_content:
+        print("❌ [FAIL] LocationAcquisitionGateway.kt missing SimTransportValidator.auditTransportHealth pre-flight short-circuit.")
+        return False
+
+    with open(loc_repo, "r", encoding="utf-8") as f:
+        lr_content = f.read()
+    for sym in ["isCrossPlatformIosSyncEnabled", "normalizePeerPayload"]:
+        if sym not in lr_content:
+            print(f"❌ [FAIL] LocationRepository.kt missing cross-platform iOS peer sync guard '{sym}'.")
+            return False
+
+    with open(offline_mgr, "r", encoding="utf-8") as f:
+        om_content = f.read()
+    if "onOfflineRecoveryReset" not in om_content:
+        print("❌ [FAIL] OfflineSyncManager.kt missing TelemetryClosedLoopSentinel.onOfflineRecoveryReset trigger.")
+        return False
+
+    for p, lbl in [(PERM_MGR_PATH, "ProfilePermissionsManager.kt"), (sim_val, "SimTransportValidator.kt"), (TRACKING_SVC_PATH, "TrackingService.kt")]:
+        with open(p, "r", encoding="utf-8") as f:
+            if ".isIgnoringBatteryOptimizations(" in f.read():
+                print(f"❌ [FAIL] {lbl} contains raw PowerManager.isIgnoringBatteryOptimizations() call; must delegate to OEMPowerWhitelistManager.isBatteryOptimizationIgnored().")
+                return False
+
+    print("✅ [PASS] Battery Saver SSOT, Multi-OS Peer Sync, Transport Pre-Flight, and Closed-Loop Reset invariants verified.")
+    return True
+
+
 def run_all():
     print("=" * 60)
     print("🛡️ RUNNING PRE-FLIGHT PERMISSION & CONTRACT AUDIT")
@@ -425,6 +497,7 @@ def run_all():
         all_ok &= audit_sqlite_and_sync_invariants()
         all_ok &= audit_platform_and_multi_brand_invariants()
         all_ok &= audit_navigation_and_history_invariants()
+        all_ok &= audit_battery_multi_os_and_closed_loop_invariants()
     
     print("=" * 60)
     if all_ok:

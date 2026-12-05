@@ -189,121 +189,31 @@ object StealthAlarmSentinelEngine {
                     "STEALTH_ALARM_PULSE"
                 )
 
-                // 2. Attempt fast fused location fix (10s timeout)
-                var resolvedLat = 0.0
-                var resolvedLng = 0.0
-                var resolvedAcc = 100f
-                var resolvedAlt = 0.0
-                var resolvedSpeed = 0f
-                var resolvedBearing = 0f
+                // 2. Unified Location Acquisition (10s Tier 1 -> 3s Tier 2 -> Tier 3 Cell Anchor)
+                val acq = com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.acquireWithFallback(
+                    context = appContext,
+                    priority = com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                    freshTimeoutSec = 10L,
+                    cacheTimeoutSec = 3L
+                )
+                val resolvedLoc = acq.location
+                val resolvedLat = resolvedLoc?.latitude ?: 0.0
+                val resolvedLng = resolvedLoc?.longitude ?: 0.0
 
-                // [Variables] fusedClient, cts, locTask, loc | [Constants] TAG | [Dependencies] LocationServices, Tasks, Priority, CancellationTokenSource | [Integration Points] Active GNSS fix polling
-                try {
-                    val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(appContext, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                    val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(appContext, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                    if (hasFine || hasCoarse) {
-                        val fusedClient = LocationServices.getFusedLocationProviderClient(appContext)
-                        val cts = com.google.android.gms.tasks.CancellationTokenSource()
-                        // 🛡️ FORENSIC FIX: Use BALANCED_POWER_ACCURACY for periodic stealth pulses to eliminate
-                        // "Searching GPS" notification flashing in status bar every alarm tick.
-                        val locTask = fusedClient.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
-                        var loc: android.location.Location? = try {
-                            Tasks.await(locTask, 10, TimeUnit.SECONDS)
-                        } catch (e: Exception) { null }
-                        if (loc == null) {
-                            try {
-                                loc = Tasks.await(fusedClient.lastLocation, 3, TimeUnit.SECONDS)
-                            } catch (_: Exception) {}
-                        }
-                        if (loc != null && (loc.latitude != 0.0 || loc.longitude != 0.0)) {
-                            resolvedLat = loc.latitude
-                            resolvedLng = loc.longitude
-                            resolvedAcc = loc.accuracy
-                            resolvedAlt = loc.altitude
-                            resolvedSpeed = loc.speed
-                            resolvedBearing = loc.bearing
-                        }
-                    }
-                } catch (locEx: Exception) {
-                    SystemLogger.w(TAG, "Fused location unavailable during stealth pulse: ${locEx.message}")
-                }
-
-                // Fallback to SQLite last saved position if GPS cold
-                if (resolvedLat == 0.0 && resolvedLng == 0.0) {
-                    resolvedLat = RegistryManager.getLastKnownLatitude(appContext)
-                    resolvedLng = RegistryManager.getLastKnownLongitude(appContext)
-                }
-
-                // [Variables] resolvedBat, isCharging, isSos, userLoc, fallbackPayload | [Constants] TAG, forensicTs | [Dependencies] DeviceIdentityHelper, UserLocation, TelemetryFailoverRouter | [Integration Points] StealthAlarmReceiver, FirebaseComm, DatabaseHelper
-                val (resolvedBat, isCharging) = DeviceIdentityHelper.getResolvedBatteryAndCharging(appContext)
-                val isSos = prefs.getBoolean("is_sos_active", false)
-
-                if (resolvedLat != 0.0 && resolvedLng != 0.0) {
-                    val ssotAvatar = repo.getDeviceCentricAvatar(agentId)
-                    val resolvedAvatar = if (ssotAvatar.isNotEmpty() && ssotAvatar != "butterfly") ssotAvatar else "butterfly"
-                    val resolvedName = prefs.getString("user_nickname", "Family Member") ?: "Family Member"
-
-                    val userLoc = UserLocation(
-                        userId = agentId,
-                        deviceId = hwId,
-                        latitude = resolvedLat,
-                        longitude = resolvedLng,
-                        geohash = GeohashHelper.encode(resolvedLat, resolvedLng),
-                        bearing = resolvedBearing,
-                        speed = resolvedSpeed,
-                        accuracy = resolvedAcc,
-                        altitude = resolvedAlt,
-                        batteryLevel = resolvedBat,
-                        isSosActive = isSos,
-                        timestamp = forensicTs,
-                        allowDependents = prefs.getBoolean("allow_dependents", true),
-                        active_group = prefs.getString("active_group", "") ?: "",
-                        isForensicAudit = true,
-                        userName = resolvedName,
-                        avatar_id = resolvedAvatar
+                if (resolvedLoc != null && (resolvedLat != 0.0 || resolvedLng != 0.0)) {
+                    val userLoc = com.jdroidx.jfindme.data.model.UserLocationFactory.buildFromLocation(
+                        context = appContext,
+                        location = resolvedLoc,
+                        agentId = agentId,
+                        applyPrivacyPerturbation = true,
+                        timestampMs = now
                     )
-
                     val result = TelemetryFailoverRouter.dispatchLocationWithFailover(appContext, userLoc)
-                    SystemLogger.i(TAG, "Stealth Telemetry Dispatched: [${result.routeLabel}] - ${result.detailMessage}")
+                    SystemLogger.i(TAG, "Stealth Telemetry Dispatched (${acq.sourceTier}): [${result.routeLabel}] - ${result.detailMessage}")
                 } else {
-                    // 🛡️ CRITICAL CELLULAR-ONLY FALLBACK: When kid disables GPS and cold coordinates are 0.0,
-                    // push cellular baseband pulse to Firebase RTDB so parent map/console sees device is ALIVE with SIM info.
-                    val tier = com.jdroidx.jfindme.engine.security.PrivacyEngine.getPrivacyTier(appContext)
-                    val isGhost = com.jdroidx.jfindme.engine.security.PrivacyEngine.isGhostModeActive(appContext)
-                    if (tier == com.jdroidx.jfindme.engine.security.PrivacyEngine.PrivacyTier.FROZEN || isGhost) {
-                        SystemLogger.w(TAG, "Ghost Mode [FROZEN] active: Pure cellular fallback suppressed for privacy.")
-                        repo.logSecurityEvent("STEALTH_PULSE_SKIPPED", "Cellular fallback suppressed by Ghost Mode [FROZEN]", "INFO")
-                        return@launch
-                    }
-                    SystemLogger.w(TAG, "GPS unavailable (0,0); dispatching pure cellular baseband heartbeat.")
-                    val fallbackPayload = mutableMapOf<String, Any>(
-                        "last_heartbeat" to forensicTs,
-                        "last_seen" to forensicTs,
-                        "updated_at" to forensicTs,
-                        "status" to "ONLINE",
-                        "battery" to resolvedBat,
-                        "battery_pct" to resolvedBat,
-                        "active_route" to "TIER_3_CELLULAR_TOWER",
-                        "cellular_mcc_mnc" to "${cellData.mcc}-${cellData.mnc}",
-                        "cellular_lac_cid" to "${cellData.lac}-${cellData.cid}",
-                        "cellular_signal_dbm" to cellData.signalDbm,
-                        "cellular_operator" to cellData.operator,
-                        "cellular_network" to cellData.networkType,
-                        "location_status" to "GPS_REVOKED_CELL_TOWER_FALLBACK"
+                    com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.dispatchCellularOnlyHeartbeat(
+                        appContext, agentId, cellData, "TIER_3_CELLULAR_TOWER"
                     )
-
-                    try {
-                        // SSOT: Vitals, presence, and cellular fallback belong exclusively under telemetry/
-                        FirebaseComm.getTelemetryRef(agentId).updateChildren(fallbackPayload)
-                        FirebaseComm.getLiveRef(agentId).updateChildren(
-                            mapOf(
-                                "updated_at" to forensicTs,
-                                "location_status" to "CELL_TOWER_ONLY"
-                            )
-                        )
-                    } catch (fbEx: Exception) {
-                        SystemLogger.e(TAG, "Error pushing cellular-only fallback to Firebase: ${fbEx.message}")
-                    }
                 }
 
                 repo.logSecurityEvent("STEALTH_PULSE_SUCCESS", "Alarm pulse executed successfully. Route: ${cellData.operator}", "INFO")

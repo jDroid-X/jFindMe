@@ -33,18 +33,27 @@ class LocationEngine(private val context: Context, private val onLocationChanged
 
     private var trackingPriority = Priority.PRIORITY_BALANCED_POWER_ACCURACY
     private var updateInterval = 60000L
+    @Volatile
+    private var isNearGeofencePerimeter = false
 
     companion object {
         const val ACTION_REQUEST_PRECISE_DRIVING = "com.jdroidx.jfindme.ACTION_REQUEST_PRECISE_DRIVING"
     }
 
     private fun resolveEffectivePriority(desired: Int): Int {
-        return if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasPreciseLocationPermission(context)) {
-            desired
-        } else {
-            if (desired == Priority.PRIORITY_LOW_POWER) Priority.PRIORITY_LOW_POWER
+        val hasPrecise = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasPreciseLocationPermission(context)
+        if (!hasPrecise) {
+            return if (desired == Priority.PRIORITY_LOW_POWER) Priority.PRIORITY_LOW_POWER
             else Priority.PRIORITY_BALANCED_POWER_ACCURACY
         }
+        val isSosActive = RegistryManager.getBoolean(context, "is_sos_active", false)
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val isPowerSave = pm?.isPowerSaveMode == true
+        if (isPowerSave && RegistryManager.isOsBatterySaverThrottleEnabled(context) && !isSosActive && !isNearGeofencePerimeter) {
+            return if (desired == Priority.PRIORITY_LOW_POWER) Priority.PRIORITY_LOW_POWER
+            else Priority.PRIORITY_BALANCED_POWER_ACCURACY
+        }
+        return desired
     }
 
     private val HEARTBEAT_INTERVAL_MS = EngineRegistry.getHeartbeatInterval(EngineRegistry.ENGINE_LOCATION)
@@ -333,6 +342,7 @@ class LocationEngine(private val context: Context, private val onLocationChanged
     }
 
     fun setLowPowerMode(enabled: Boolean, nearGeofencePerimeter: Boolean = false) {
+        isNearGeofencePerimeter = nearGeofencePerimeter
         val userChoice = RegistryManager.getTrackingInterval(context)
         val desired = if (enabled && !nearGeofencePerimeter) Priority.PRIORITY_BALANCED_POWER_ACCURACY else Priority.PRIORITY_HIGH_ACCURACY
         trackingPriority = resolveEffectivePriority(desired)

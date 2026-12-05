@@ -93,9 +93,31 @@ object TelemetryClosedLoopSentinel {
         attachDownstreamFeedbackListener(appContext, agentId)
 
         val telemetryRef = FirebaseComm.getTelemetryRef(agentId)
+        val isCompleted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val timeoutHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val timeoutRunnable = Runnable {
+            if (isCompleted.compareAndSet(false, true)) {
+                val failures = consecutiveAckFailures.incrementAndGet()
+                val timeoutMsg = "ACK_TIMEOUT_${ACK_TIMEOUT_MS}ms"
+                SystemLogger.w(TAG, "CLOSED_LOOP_ACK_TIMEOUT: Packet $packetId timed out after ${ACK_TIMEOUT_MS}ms on $route. Consecutive=$failures")
+
+                val maxAllowed = RegistryManager.getMaxAckFailures(appContext)
+                if (failures >= maxAllowed) {
+                    SystemLogger.w(TAG, "CIRCUIT_BREAKER_TRIPPED: $failures consecutive ACK timeouts. Triggering emergency failover switch!")
+                    triggerEmergencyFailover(appContext, location, agentId, route)
+                }
+                onAckFailed?.invoke(timeoutMsg)
+            }
+        }
+        timeoutHandler.postDelayed(timeoutRunnable, ACK_TIMEOUT_MS)
 
         // Attach completion listener to close the verification loop
         telemetryRef.updateChildren(payload) { error, _ ->
+            timeoutHandler.removeCallbacks(timeoutRunnable)
+            if (!isCompleted.compareAndSet(false, true)) {
+                // Already handled by ACK_TIMEOUT_MS watchdog
+                return@updateChildren
+            }
             val rttMs = System.currentTimeMillis() - sendEpoch
 
             if (error == null) {
@@ -256,6 +278,13 @@ object TelemetryClosedLoopSentinel {
         } catch (e: Exception) {
             SystemLogger.e(TAG, "Emergency failover buffer error: ${e.message}")
         }
+    }
+
+    @JvmStatic
+    fun onOfflineRecoveryReset(context: Context) {
+        consecutiveAckFailures.set(0)
+        lastAckTimestamp = System.currentTimeMillis()
+        SystemLogger.i(TAG, "CLOSED_LOOP_RECOVERY_RESET: Offline queue drained -> normal telemetry cadence restored.")
     }
 
     @JvmStatic

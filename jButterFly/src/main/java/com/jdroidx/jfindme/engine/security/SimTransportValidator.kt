@@ -195,7 +195,7 @@ object SimTransportValidator {
         // Condition 5: Doze Mode & Battery Optimization
         // -------------------------------------------------------------
         val isIgnoringBatteryOptimizations = try {
-            pm?.isIgnoringBatteryOptimizations(appContext.packageName) == true
+            com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.isBatteryOptimizationIgnored(appContext)
         } catch (e: Exception) {
             false
         }

@@ -58,6 +58,18 @@
 - Added regression tests in `EnterpriseUnitTestSuite.kt`:
   - `testInVehicleHighFrequencyToggleLogic()`
   - `testSafeZoneDwellRelaxationLogic()`
+
+## Battery Saver, Multi-OS & Settings Synchronization Audit (2026-12-05)
+1. **Landed in Current Codebase (`BUILD SUCCESSFUL in 33s`, 19/19 Enterprise Contracts PASS)**:
+   - `LocationAcquisitionGateway.kt` + `UserLocationFactory.kt`: Unified Tier 1 -> Tier 2 -> Tier 3 (`500.0f` cell anchor) and `dispatchCellularOnlyHeartbeat()` on cold `(0.0, 0.0)` across `TrackingService`, `SimForensicWorker`, `LocationWatchdogWorker`, `StealthAlarmSentinelEngine`, `FCMService`, and `LocationReceiver`.
+   - `TelemetryFailoverRouter.kt` & `TelemetryClosedLoopSentinel.kt`: Added `NET_CAPABILITY_VALIDATED`, `N1_CELLULAR_2G_DEGRADED` (`skipGeocode = true` on `GSM_2G` / `<150 kbps`), `5000L` ACK timeout watchdog (`AtomicBoolean` + `Handler.postDelayed`), `Geocoder`-free offline buffering, `limit = 25` reconciliation batch cap, and SOS bypass on `isSyncWifiOnly()`.
+   - `GisSpatialEngine.kt` & `TrackingService.kt`: Added `PowerManager.isPowerSaveMode` in `computeAdaptivePollingInterval()`, `ACTION_POWER_SAVE_MODE_CHANGED` receiver in `registerScreenStateMonitor()`, and decoupled `presencePulseInterval = minOf(configuredPresenceInterval, staleWindowMs / 2L)` in `startSilentBatteryValidation()`.
+2. **All Settings <-> Workflow Synchronization & OOPS/MVC Deduplication Items Landed (`2026-12-05`)**:
+   - **Stage 0 (`SettingsModel.kt` -> `RegistryManager.kt`)**: Consolidated dual keys (`BatterySentinel` routed to `RegistryManager.setLowBatteryThreshold()`, `KEY_OS_BATTERY_SAVER_THROTTLE`, and legacy read-fallback in `isCrossPlatformIosSyncEnabled()`).
+   - **Stage 0/UI (`SettingsActivity.java` + `SettingsHierarchyRegistry.kt`)**: Added 3 switches (`OS Battery Saver Auto-Throttle` in `SUB_CADENCE`, `Wi-Fi Only Offline Queue Replay` and `Cross-Platform iOS Peer Sync` in `SUB_SPARK`) and updated Settings search keywords.
+   - **Stage 2 (`LocationEngine.kt` + `TrackingService.kt` + `LocationAcquisitionGateway.kt`)**: Wired `PowerManager.isPowerSaveMode` + `isOsBatterySaverThrottleEnabled` into `resolveEffectivePriority()` and `ACTION_POWER_SAVE_MODE_CHANGED` (with SOS & `isNearGeofencePerimeter` bypass), plus `SimTransportValidator.auditTransportHealth()` pre-flight short-circuit.
+   - **Stage 5/6 (`LocationRepository.kt` + `OfflineSyncManager.kt` + `TelemetryClosedLoopSentinel.kt`)**: Wired `isCrossPlatformIosSyncEnabled` + `PlatformCompatibilityGateway.normalizePeerPayload()` for iOS peer ingestion, and `TelemetryClosedLoopSentinel.onOfflineRecoveryReset()` on queue drain (`itemsProcessed > 0 && totalRemaining == 0`).
+   - **Deduplication & Regression Guard (`scripts/audit_permissions_and_contracts.py`)**: Consolidated 4 raw `isIgnoringBatteryOptimizations` calls onto `OEMPowerWhitelistManager.isBatteryOptimizationIgnored()`, delegated OEM normalization to `PlatformCompatibilityGateway`, and added **Invariant 14 (`audit_battery_multi_os_and_closed_loop_invariants`)** to `:jButterFly:verifyEnterpriseContracts`.
   - `testCriticalBatteryPreservationLogic()`
 
 

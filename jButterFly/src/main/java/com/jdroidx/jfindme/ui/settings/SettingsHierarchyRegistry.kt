@@ -93,7 +93,7 @@ object SettingsHierarchyRegistry {
             id = CATEGORY_LOCATION_CADENCE,
             title = "Location Tracking, Cadence & Kalman",
             iconRes = android.R.drawable.ic_menu_myplaces,
-            searchKeywords = "gps cadence ping battery optimizer stepper motion coprocessor duty cycle still vehicle walking displacement stealth dormant kalman smoothing ema",
+            searchKeywords = "gps cadence ping battery optimizer stepper motion coprocessor duty cycle still vehicle walking displacement stealth dormant kalman smoothing ema os battery saver throttle",
             summaryEvaluator = { ctx ->
                 val pingSec = RegistryManager.getTrackingInterval(ctx) / 1000L
                 val stealthMins = RegistryManager.getStealthIntervalMins(ctx)
@@ -164,7 +164,7 @@ object SettingsHierarchyRegistry {
             id = CATEGORY_VAULT_SPARK_FAILOVER,
             title = "Offline Vault, Spark Cloud, Failover & Jobs",
             iconRes = R.drawable.ic_system_audit,
-            searchKeywords = "offline queue wifi sync database vacuum retention geocode cache ttl spark quota bandwidth saver dead reckoning presence pulse device group fleet map ghost nodes roles failover ack sharing pairing circuit breaker sms unified id background jobs",
+            searchKeywords = "offline queue wifi sync database vacuum retention geocode cache ttl spark quota bandwidth saver dead reckoning presence pulse device group fleet map ghost nodes roles failover ack sharing pairing circuit breaker sms unified id background jobs ios cross platform peer",
             summaryEvaluator = { ctx ->
                 val tier = RegistryManager.getFirebasePlanTier(ctx)
                 val cap = RegistryManager.getSparkDailyDownloadMb(ctx)

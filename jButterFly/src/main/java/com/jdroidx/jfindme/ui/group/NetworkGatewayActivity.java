@@ -1534,7 +1534,8 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
             boolean isSpouse = !isChild && (upper.contains("SPOUSE") || upper.contains("WIFE") || upper.contains("HUSBAND") || upper.contains("PARTNER"));
             boolean isGuardian = !isChild && !isSpouse && (isAdm || upper.contains("FATHER") || upper.contains("MOTHER") || upper.contains("GUARDIAN") || upper.contains("PARENT") || upper.contains("ADMIN") || upper.contains("CO_GUARDIAN"));
-            boolean isFriend = !isChild && !isSpouse && !isGuardian && (isF || upper.contains("FRIEND") || upper.contains("COLLEAGUE") || upper.contains("PEER") || upper.contains("ACQUAINTANCE") || upper.contains("NEIGHBOR"));
+            boolean isFriend = !isChild && !isSpouse && !isGuardian && (isF || com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(role));
+            boolean isFamilyMember = !isChild && !isSpouse && !isGuardian && !isFriend && (upper.contains("FAMILY") || upper.contains("RELATIVE") || upper.contains("SIBLING") || upper.contains("BROTHER") || upper.contains("SISTER"));
 
             // 🛡️ Ground Truth SSOT Protection: Dynamic Prime Target child evaluation
             String primeTargetId = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetDeviceId(this);
@@ -1543,6 +1544,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                 isSpouse = false;
                 isGuardian = false;
                 isFriend = false;
+                isFamilyMember = false;
             }
 
             SystemLogger.INSTANCE.i(TAG, "rebuildRoster: ACCEPTED node " + uid + " (" + name + "), role=" + role + ", isChild=" + isChild + ", isSpouse=" + isSpouse + ", isGuardian=" + isGuardian + ", isFriend=" + isFriend);
@@ -1551,13 +1553,13 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                 children.add(node);
             } else if (isSpouse) {
                 spouses.add(node);
-            } else if (isGuardian) {
+            } else if (isGuardian || isFamilyMember) {
                 guardians.add(node);
             } else if (isFriend) {
                 friends.add(node);
             } else {
                 // 🛡️ Unclassified nodes default to Friends, not Guardians.
-                // Only explicit guardian/parent/admin roles belong in family guardians section.
+                // Only explicit family/guardian/parent/admin roles belong in family section.
                 friends.add(node);
             }
         }

@@ -205,8 +205,11 @@ object GisSpatialEngine {
             return maxOf(stillInterval, 600000L) // Minimum 10 min low-battery guard
         }
 
-        // 🔋 Pre-critical Battery Guardrail (Low battery threshold + 10%)
-        if (batteryPct in (lowBatThreshold + 1)..(lowBatThreshold + 10) && !isCharging) {
+        // 🔋 Pre-critical Battery Guardrail (Low battery threshold + 10%) OR OS Battery Saver Mode
+        val isOsPowerSave = try {
+            (ctx?.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true
+        } catch (_: Exception) { false }
+        if ((isOsPowerSave || batteryPct in (lowBatThreshold + 1)..(lowBatThreshold + 10)) && !isCharging) {
             return maxOf(walkingInterval * 2, 60000L) // 60s conservative power mode
         }
 

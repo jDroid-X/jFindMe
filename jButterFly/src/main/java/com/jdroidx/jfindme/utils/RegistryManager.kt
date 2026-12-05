@@ -303,6 +303,8 @@ object RegistryManager {
     const val DEFAULT_SENSOR_FAILOVER_TIMEOUT_MS = 20000L
     const val KEY_CROSS_PLATFORM_IOS_SYNC_ENABLED = "pref_cross_platform_ios_sync_enabled"
     const val DEFAULT_CROSS_PLATFORM_IOS_SYNC_ENABLED = true
+    const val KEY_OS_BATTERY_SAVER_THROTTLE = "pref_os_battery_saver_throttle"
+    const val DEFAULT_OS_BATTERY_SAVER_THROTTLE = true
 
     // 🛡️ UNIFIED DEVICE ID RTDB ARCHITECTURE
     // Default is true (Canonical single-path egress, zero HW_ duplication)
@@ -2224,11 +2226,29 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
         putLong(context, KEY_SENSOR_FAILOVER_TIMEOUT_MS, timeoutMs)
     }
 
-    @JvmStatic fun isCrossPlatformIosSyncEnabled(context: Context): Boolean =
-        getBoolean(context, KEY_CROSS_PLATFORM_IOS_SYNC_ENABLED, DEFAULT_CROSS_PLATFORM_IOS_SYNC_ENABLED)
+    @JvmStatic fun isCrossPlatformIosSyncEnabled(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.contains(KEY_CROSS_PLATFORM_IOS_SYNC_ENABLED)) {
+            return prefs.getBoolean(KEY_CROSS_PLATFORM_IOS_SYNC_ENABLED, DEFAULT_CROSS_PLATFORM_IOS_SYNC_ENABLED)
+        }
+        val legacyKey = com.jdroidx.jfindme.utils.ValuebaseRegistry.KEY_CROSS_PLATFORM_IOS_SYNC
+        if (prefs.contains(legacyKey)) {
+            val legacyVal = prefs.getBoolean(legacyKey, DEFAULT_CROSS_PLATFORM_IOS_SYNC_ENABLED)
+            putBoolean(context, KEY_CROSS_PLATFORM_IOS_SYNC_ENABLED, legacyVal)
+            return legacyVal
+        }
+        return DEFAULT_CROSS_PLATFORM_IOS_SYNC_ENABLED
+    }
 
     @JvmStatic fun setCrossPlatformIosSyncEnabled(context: Context, enabled: Boolean) {
         putBoolean(context, KEY_CROSS_PLATFORM_IOS_SYNC_ENABLED, enabled)
+    }
+
+    @JvmStatic fun isOsBatterySaverThrottleEnabled(context: Context): Boolean =
+        getBoolean(context, KEY_OS_BATTERY_SAVER_THROTTLE, DEFAULT_OS_BATTERY_SAVER_THROTTLE)
+
+    @JvmStatic fun setOsBatterySaverThrottleEnabled(context: Context, enabled: Boolean) {
+        putBoolean(context, KEY_OS_BATTERY_SAVER_THROTTLE, enabled)
     }
 
     // =========================================================================

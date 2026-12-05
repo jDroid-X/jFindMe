@@ -363,6 +363,44 @@ ROOT: APPLICATION MASTER PLAN
 │                   ├── 🗄️ [Master DB [<Online/Offline>]]₇․₂․₁․₁․₁: SQLite `safe_zones.default_radius` & `system_registry.pref_geofence_snap_center_enabled`
 │                   │    └── 🗄️ [Sub Master/Fact DB]₇․₂․₁․₁․₁․₂: `geofence_transition.centroid_snaps`
 │                   │         └── 🗄️ [Transaction DB]₇․₂․₁․₁․₁․₁․₂: `audit_log.geofence_geometry_changes`
+│    ├── 🖱️ [EL]₇․₃: Canonical 1-IN / 1-OUT / DWELL Alerting, Battery Batching & Per-Device Flag Enforcement
+│    │    ├── 🖥️ [FE]₇․₃․₁: SafeZone Creation, Multi-Device Allocation & Per-Device Alert Toggles (`GeofenceActivity`, `SafeZoneUserMapTable`) (validation and conditional rules (FR1...FRn) including testing pass/fail scenarios)
+│    │    │    ├── Validation & Conditional Rules:
+│    │    │    │    ├── FR₇․₃․₁․₁: Creator-only boundary editor tiles; connected devices view assigned SafeZones under Family & Friends.
+│    │    │    │    ├── FR₇․₃․₁․₂: Per-device alert toggles (`alert_on_entry`, `alert_on_exit`, `alert_on_dwell`) control notification dispatch independently per transition type.
+│    │    │    │    └── FR₇․₃․₁․₃: Battery-optimized OS geofence registration enforces 60s notification responsiveness batching (`setNotificationResponsiveness(60_000)`).
+│    │    │    ├── Testing Pass/Fail Scenarios:
+│    │    │    │    ├── Pass: Entering a SafeZone dispatches exactly 1 IN push (`fcm_queue`) + 1 structured history node (`targetDeviceRef/notifications`); exiting dispatches 1 OUT push.
+│    │    │    │    └── Fail: Duplicate RTDB `relationshipsRef/.../notifications` or `history` writes emit 2-4 parent alerts for one transition.
+│    │    │    └── ⚙️ [BE]₇․₃․₁․₁: `GeofenceHelper.addGeofence()` + `GeofenceBroadcastReceiver` Canonical 5-Gate Pipeline (validation and conditional rules (BFR1...BFRn) including logic for testing pass/fail scenarios)
+│    │    │         ├── Validation & Conditional Rules:
+│    │    │         │    ├── BFR₇․₃․₁․₁․₁: `GeofenceHelper.addGeofence(..., dwellMinutes)` enables `GEOFENCE_TRANSITION_DWELL` + `setLoiteringDelay(dwellMinutes * 60_000)` when `dwellMinutes > 0`.
+│    │    │         │    ├── BFR₇․₃․₁․₁․₂: `GeofenceBroadcastReceiver` enforces Identity Handshake -> Schedule Gate -> Dual-Store Latch (Prefs + `SafeZoneUserMapTable`) -> Jitter Debounce -> Global + Per-Device Alert Flags (`alert_on_entry`/`exit`/`dwell`).
+│    │    │         │    └── BFR₇․₃․₁․₁․₃: Single canonical cloud dispatch (`targetDeviceRef/notifications` + `fcm_queue` when `isGeofenceFcmRelayEnabled`); zero duplicate `relationshipsRef` writes.
+│    │    │         ├── Testing Pass/Fail Scenarios:
+│    │    │         │    ├── Pass: `DWELL` sets `event_type="DWELL"`, respects `alert_on_dwell`, and updates `SafeZoneUserMapTable.current_state`.
+│    │    │         │    └── Fail: App cache clear resets SharedPreferences latch and re-emits duplicate ENTER if SQLite fallback is absent.
+│    │    │         ├── 🗄️ [Master DB [<Online/Offline>]]₇․₃․₁․₁․₁: `safe_zone` (zone geometry, `dwell_minutes`, `is_alerts_enabled`)
+│    │    │         │    └── 🗄️ [Sub Master/Fact DB]₇․₃․₁․₁․₁․₂: `safe_zone_user_map` (`alert_on_entry`, `alert_on_exit`, `alert_on_dwell`, `current_state`, `last_transition_ts`)
+│    │    │         │         └── 🗄️ [Transaction DB]₇․₃․₁․₁․₁․₁․₂: `geofence_event` & RTDB `targetDeviceRef/notifications`
+│    └── 🖱️ [EL]₇․₄: Connection-Failure Offline Queue Backup & SQLite SSOT Latch Recovery
+│         └── 🖥️ [FE]₇․₄․₁: Offline Sync Status Badge & Pending Queue Counter (`OfflineSyncManager.pendingQueueCountLiveData`) (validation and conditional rules (FR1...FRn) including testing pass/fail scenarios)
+│              ├── Validation & Conditional Rules:
+│              │    ├── FR₇․₄․₁․₁: Local OS notification and SQLite `geofence_event` archival succeed immediately even when offline.
+│              │    └── FR₇․₄․₁․₂: Failed or offline `fcm_queue` / cloud dispatches enqueue into `pending_sync_queue` (`payload_type='GEOFENCE_ALERT'`).
+│              ├── Testing Pass/Fail Scenarios:
+│              │    ├── Pass: Airplane mode transition persists local `geofence_event` + `pending_sync_queue` row and flushes on reconnect.
+│              │    └── Fail: Cloud exception silently drops parent alert without queueing.
+│              └── ⚙️ [BE]₇․₄․₁․₁: `DeviceRepository.enqueuePendingSync()` + `OfflineSyncManager` Replay Engine (validation and conditional rules (BFR1...BFRn) including logic for testing pass/fail scenarios)
+│                   ├── Validation & Conditional Rules:
+│                   │    ├── BFR₇․₄․₁․₁․₁: `fcm_queue.addOnFailureListener` and `catch` block enqueue `GEOFENCE_ALERT` with zone coordinates into `PendingSyncQueueTable`.
+│                   │    └── BFR₇․₄․₁․₁․₂: Latch fallback reads `SafeZoneUserMapTable.current_state` when `SharedPreferences` latch is missing.
+│                   ├── Testing Pass/Fail Scenarios:
+│                   │    ├── Pass: Zero alert loss across network dropouts or app data cache clears.
+│                   │    └── Fail: Missing coordinates cause `OfflineSyncManager` to skip queued item.
+│                   ├── 🗄️ [Master DB [<Online/Offline>]]₇․₄․₁․₁․₁: `safe_zone` + `safe_zone_user_map`
+│                   │    └── 🗄️ [Sub Master/Fact DB]₇․₄․₁․₁․₁․₂: `pending_sync_queue` (`payload_type='GEOFENCE_ALERT'`)
+│                   │         └── 🗄️ [Transaction DB]₇․₄․₁․₁․₁․₁․₂: `geofence_event` (`sync_status`)
 │
 ├── 💼 [BR]₈: RAG Distress Telemetry & Spatial Proximity Thresholds (Settings Category 06)
 │    ├── 🖱️ [EL]₈․₁: Battery & Heartbeat Distress Thresholds

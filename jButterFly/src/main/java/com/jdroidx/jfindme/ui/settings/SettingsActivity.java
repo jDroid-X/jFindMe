@@ -1542,6 +1542,18 @@ public class SettingsActivity extends BaseActivityJava {
                 v -> showDisplacementDialog()
             ));
             content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_os_battery_saver_throttle",
+                "OS Battery Saver Auto-Throttle",
+                "Steps down high-accuracy GPS when Android Battery Saver is ON (SOS & <150m Geofence bypass).",
+                0,
+                () -> RegistryManager.isOsBatterySaverThrottleEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setOsBatterySaverThrottleEnabled(this, isChecked);
+                    sendBroadcast(new Intent(com.jdroidx.jfindme.service.TrackingService.ACTION_BATTERY_SAVER_POLICY_CHANGED).setPackage(getPackageName()));
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
                 this, bindingBridge, "pref_strict_accuracy_wait",
                 "Wait for High-Accuracy GNSS Fix (< 10m)",
                 "Delays publishing coarse fixes until satellite horizontal accuracy < 10m.",
@@ -2174,7 +2186,7 @@ public class SettingsActivity extends BaseActivityJava {
             content.addView(PreferenceViewFactory.createBoundSwitchCard(
                 this, bindingBridge, "pref_sync_wifi_only",
                 "Deferred Offline Sync on Wi-Fi Only",
-                "Restricts offline queue flush to unmetered Wi-Fi networks.",
+                "Restricts non-SOS offline queue flush to unmetered Wi-Fi networks (SOS always bypasses).",
                 0,
                 () -> RegistryManager.isSyncWifiOnly(this),
                 (sw, isChecked, g) -> {
@@ -2220,6 +2232,17 @@ public class SettingsActivity extends BaseActivityJava {
                 () -> RegistryManager.isSparkBandwidthSaverEnabled(this),
                 (sw, isChecked, g) -> {
                     RegistryManager.setSparkBandwidthSaverEnabled(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_cross_platform_ios_sync_enabled",
+                "Cross-Platform iOS Peer Sync",
+                "Normalizes incoming Apple iOS peer telemetry payloads via PlatformCompatibilityGateway.",
+                0,
+                () -> RegistryManager.isCrossPlatformIosSyncEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setCrossPlatformIosSyncEnabled(this, isChecked);
                     onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
                 }
             ));

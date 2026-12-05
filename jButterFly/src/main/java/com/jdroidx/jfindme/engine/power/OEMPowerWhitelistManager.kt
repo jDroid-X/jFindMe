@@ -36,12 +36,12 @@ object OEMPowerWhitelistManager {
 
     @JvmStatic
     fun getNormalizedManufacturer(): String {
-        return (Build.MANUFACTURER ?: "").lowercase().trim()
+        return com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.normalizedManufacturer
     }
 
     @JvmStatic
     fun getNormalizedBrand(): String {
-        return (Build.BRAND ?: "").lowercase().trim()
+        return com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.normalizedBrand
     }
 
     @JvmStatic
@@ -51,6 +51,43 @@ object OEMPowerWhitelistManager {
             return pm?.isIgnoringBatteryOptimizations(context.packageName) == true
         }
         return true
+    }
+
+    @JvmStatic
+    fun isAutoRevokeWhitelisted(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return try {
+                context.packageManager.isAutoRevokeWhitelisted
+            } catch (_: Throwable) {
+                true
+            }
+        }
+        return true
+    }
+
+    @JvmStatic
+    fun openAutoRevokeSettings(context: Context) {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Intent(Intent.ACTION_AUTO_REVOKE_PERMISSIONS).apply {
+                data = Uri.parse("package:${context.packageName}")
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:${context.packageName}")
+            }
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+            val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(fallback)
+            } catch (_: Throwable) { }
+        }
     }
 
     @JvmStatic
@@ -72,7 +109,8 @@ object OEMPowerWhitelistManager {
         if (softDisabled) return
 
         val isIgnored = isBatteryOptimizationIgnored(activity)
-        if (isIgnored) return
+        val isAutoRevokeOk = isAutoRevokeWhitelisted(activity)
+        if (isIgnored && isAutoRevokeOk && !isAggressiveOem()) return
 
         // Respect human-in-the-loop choice: if user only granted foreground location ("while using app"),
         // do not block their map with background autostart prompts until background tracking is activated

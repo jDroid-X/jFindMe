@@ -251,19 +251,22 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 val uid = it.getResolvedUserId()
                 val cleanUid = uid.replace("HW_", "").trim()
                 val role = roleDeviceCache.getOrPut(uid) { db.getRoleForDevice(uid) ?: "" }
+                val isFriendRole = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(role)
                 uid == selfAgentId || (safeUid.isNotEmpty() && uid == safeUid) || 
-                    isChildOrPrimeTarget(uid, it.role_family, it.userName) ||
-                    isChildOrPrimeTarget(cleanUid, it.role_family, it.userName) ||
-                    (!it.role_family.equals("None", true) && it.role_family.isNotBlank()) ||
-                    (!role.isNullOrBlank() && !role.contains("Friend", true)) ||
-                    (role.isBlank() && (it.role_family.isBlank() || it.role_family.equals("None", true)))
+                    (!isFriendRole && (
+                        isChildOrPrimeTarget(uid, it.role_family, it.userName) ||
+                        isChildOrPrimeTarget(cleanUid, it.role_family, it.userName) ||
+                        (!it.role_family.equals("None", true) && it.role_family.isNotBlank()) ||
+                        role.isNotBlank() ||
+                        (role.isBlank() && (it.role_family.isBlank() || it.role_family.equals("None", true)))
+                    ))
             }
             "FRIENDS" -> authorized.filter { 
                 val uid = it.getResolvedUserId()
                 val role = roleDeviceCache.getOrPut(uid) { db.getRoleForDevice(uid) ?: "" }
                 uid == selfAgentId || (safeUid.isNotEmpty() && uid == safeUid) || 
                     (!it.role_friend.equals("None", true) && it.role_friend.isNotBlank()) ||
-                    (role.contains("Friend", true))
+                    com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(role)
             }
             else -> authorized // ALL
         }.sortedWith(

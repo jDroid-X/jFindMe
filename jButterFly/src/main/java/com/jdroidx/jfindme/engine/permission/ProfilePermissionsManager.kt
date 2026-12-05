@@ -389,12 +389,7 @@ object ProfilePermissionsManager {
 
     @JvmStatic
     fun isBatteryOptimizationIgnored(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            pm?.isIgnoringBatteryOptimizations(context.packageName) == true
-        } else {
-            true
-        }
+        return com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.isBatteryOptimizationIgnored(context)
     }
 
     @JvmStatic

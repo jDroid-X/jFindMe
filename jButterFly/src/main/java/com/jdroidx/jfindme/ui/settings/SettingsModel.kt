@@ -443,8 +443,7 @@ object GeofenceSnapEngine {
 @Deprecated("Legacy shadow helper — delegate directly to RegistryManager SSOT")
 object BatterySentinel {
     fun setLowBatteryThreshold(context: Context, thresholdPct: Float) {
-        context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-            .edit().putFloat("low_battery_threshold", thresholdPct).apply()
+        com.jdroidx.jfindme.utils.RegistryManager.setLowBatteryThreshold(context, thresholdPct.toInt())
     }
 }
 

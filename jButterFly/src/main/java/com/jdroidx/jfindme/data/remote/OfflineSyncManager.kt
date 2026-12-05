@@ -242,15 +242,15 @@ class OfflineSyncManager private constructor(context: Context) {
             persistQueue()
             SystemLogger.d(TAG, "Offline: Location persisted to Secure Vault. Total: $totalPending (Limit: $maxQueue)")
             
-            // LOOP-005: Schedule WorkManager for deferred background sync
-            scheduleDeferredSync()
+            // LOOP-005: Schedule WorkManager for deferred background sync (bypass Wi-Fi-only for urgent SOS)
+            scheduleDeferredSync(isUrgent = location.isSosActive)
         }
     }
 
-    private fun scheduleDeferredSync() {
-        val networkType = if (RegistryManager.isSyncWifiOnly(context)) 
-            androidx.work.NetworkType.UNMETERED 
-        else 
+    private fun scheduleDeferredSync(isUrgent: Boolean = false) {
+        val networkType = if (!isUrgent && RegistryManager.isSyncWifiOnly(context))
+            androidx.work.NetworkType.UNMETERED
+        else
             androidx.work.NetworkType.CONNECTED
 
         val constraints = androidx.work.Constraints.Builder()
@@ -290,8 +290,8 @@ class OfflineSyncManager private constructor(context: Context) {
 
         try {
             val db = DatabaseHelper.getInstance(context)
-            // 🛡️ RECONNECTION RATE-LIMITER: Clamp to 100 records per cycle to prevent socket congestion
-            val deltaList = db.getBalanceDeltaQueue(windowStartTime, now, limit = 100)
+            // 🛡️ RECONNECTION RATE-LIMITER: Clamp to 25 records per cycle so 10s CountDownLatch succeeds on 2G/3G
+            val deltaList = db.getBalanceDeltaQueue(windowStartTime, now, limit = 25)
             if (deltaList.isEmpty()) {
                 SystemLogger.i(TAG, "Balance delta reconciliation: Zero pending records in previous ${hoursWindow}h window.")
                 return 0
@@ -505,6 +505,9 @@ class OfflineSyncManager private constructor(context: Context) {
             persistQueue()
             if (itemsProcessed > 0) {
                 listeners.forEach { it.onSyncFlushed(itemsProcessed) }
+                if (totalRemaining == 0) {
+                    com.jdroidx.jfindme.engine.sync.TelemetryClosedLoopSentinel.onOfflineRecoveryReset(context)
+                }
                 SystemLogger.i(TAG, "Successfully flushed $itemsProcessed offline trace points to Cloud Matrix.")
             }
         }

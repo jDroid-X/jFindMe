@@ -82,8 +82,8 @@ class FamilyFriendsViewModel : ViewModel() {
                     val isDecomOrDel = localDb.isDeviceDeleted(u1, activeGrp) || (u2.isNotEmpty() && localDb.isDeviceDeleted(u2, activeGrp)) ||
                         com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, u1) ||
                         (u2.isNotEmpty() && com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, u2))
-                    val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, selfAgentId)
-                    val inScope = if (isHost) true else (scopedIds.contains(u1) || (u2.isNotEmpty() && scopedIds.contains(u2)))
+                    val cleanU1 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(u1)
+                    val inScope = scopedIds.contains(u1) || scopedIds.contains(cleanU1) || (u2.isNotEmpty() && scopedIds.contains(u2))
                     isSelf || isDecomOrDel || !inScope
                 }.map { item ->
                     val rawRole = item["role_type"] as? String ?: "Unknown"
@@ -588,7 +588,11 @@ class FamilyFriendsViewModel : ViewModel() {
             val isSpouse = upper.contains("SPOUSE") || upper.contains("WIFE") || upper.contains("HUSBAND") || upper.contains("PARTNER")
             val isChild = isChildOrPrimeTarget(canonicalAgentId, roleTitle, name)
             val isAdmin = !isSpouse && !isChild && (upper.contains("MOTHER") || upper.contains("FATHER") || upper.contains("GUARDIAN") || upper.contains("ADMIN"))
-            val isFriend = !isSpouse && !isChild && !isAdmin && (upper.contains("FRIEND") || upper.contains("COLLEAGUE") || upper.contains("PEER") || upper.contains("ACQUAINTANCE") || upper.contains("NEIGHBOR") || nodeSnap.child("circle_type").getValue(String::class.java)?.contains("FRIEND", true) == true)
+            val isFriend = !isSpouse && !isChild && !isAdmin && (
+                nodeScope.equals("DIRECT_PAIR_ONLY", true) ||
+                com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(roleTitle) ||
+                nodeSnap.child("circle_type").getValue(String::class.java)?.contains("FRIEND", true) == true
+            )
             val category = classifyCategory(roleTitle, isAdmin, isFriend)
 
             val assignedZone = localDb.getAssignedSafeZoneForDevice(canonicalAgentId)
@@ -799,7 +803,7 @@ class FamilyFriendsViewModel : ViewModel() {
                 val u1 = item["uid_1"] as? String ?: ""
                 if (u1.isEmpty() || u1 == selfAgentId || u1 == selfAuthUid || (resolvedLocalAgentId != null && u1 == resolvedLocalAgentId) || seenAgentIds.contains(u1)) continue
                 val cleanU1 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(u1)
-                val inScope = if (isHost) true else (scopedIds.contains(u1) || scopedIds.contains(cleanU1))
+                val inScope = scopedIds.contains(u1) || scopedIds.contains(cleanU1)
                 if (!inScope) continue
                 seenAgentIds.add(u1)
 
@@ -868,10 +872,14 @@ class FamilyFriendsViewModel : ViewModel() {
                     }
                     seenAgentIds.add(cleanPeer)
                     val rRole = peerRelSnap.child("role").getValue(String::class.java) ?: "Member"
+                    val rScope = peerRelSnap.child("scope").getValue(String::class.java) ?: ""
                     val rName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(
                         context, cleanPeer, peerRelSnap.child("name").getValue(String::class.java)
                     )
-                    val isFr = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(rRole)
+                    val isFr = rScope.equals("DIRECT_PAIR_ONLY", true) ||
+                        com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(rRole)
+                    val rUpper = rRole.uppercase()
+                    val isAdm = !isFr && (rUpper.contains("GUARDIAN") || rUpper.contains("ADMIN") || rUpper.contains("MOTHER") || rUpper.contains("FATHER") || rUpper.contains("PARENT"))
                     val rMask = com.jdroidx.jfindme.engine.security.PrivacyEngine.parsePermissionsMask(
                         peerRelSnap.child("permissions_mask").getValue(String::class.java), rRole
                     )
@@ -885,10 +893,10 @@ class FamilyFriendsViewModel : ViewModel() {
                         displayName = rName,
                         roleTitle = rRole,
                         statusText = ragR.statusText,
-                        isAdministrator = false,
+                        isAdministrator = isAdm,
                         isFriend = isFr,
                         avatarId = localDb.getDeviceCentricAvatar(cleanPeer).ifBlank { "butterfly" },
-                        category = classifyCategory(rRole, false, isFr),
+                        category = classifyCategory(rRole, isAdm, isFr),
                         isOnline = (ragR.status == com.jdroidx.jfindme.utils.DeviceRagEngine.RagStatus.GREEN),
                         batteryPercent = batR,
                         lastSeenTimestamp = lastTsR,
@@ -977,11 +985,12 @@ class FamilyFriendsViewModel : ViewModel() {
         fun classifyCategory(role: String, isAdmin: Boolean, isFriend: Boolean): String {
             val upper = role.uppercase()
             return when {
+                isFriend || com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(role) -> "FRIEND"
                 upper.contains("SPOUSE") || upper.contains("WIFE") || upper.contains("HUSBAND") || upper.contains("PARTNER") -> "SPOUSE"
                 upper.contains("CHILD") || upper.contains("WARD") || upper.contains("SON") || upper.contains("DAUGHTER") || upper.contains("DEPENDENT") || upper.contains("KID") -> "DEPENDENT_CHILD"
                 isAdmin || upper.contains("CO_GUARDIAN") || upper.contains("CO-GUARDIAN") || upper.contains("GUARDIAN") || upper.contains("FATHER") || upper.contains("MOTHER") || upper.contains("PARENT") || upper.contains("ADMIN") -> "GUARDIAN"
-                isFriend || upper.contains("FRIEND") || upper.contains("COLLEAGUE") || upper.contains("PEER") || upper.contains("ACQUAINTANCE") || upper.contains("NEIGHBOR") -> "FRIEND"
-                else -> "FRIEND" // Default unclassified members to FRIEND; only explicit guardian/parent/admin roles go to Family tab
+                upper.contains("FAMILY") || upper.contains("RELATIVE") || upper.contains("SIBLING") || upper.contains("BROTHER") || upper.contains("SISTER") -> "FAMILY_MEMBER"
+                else -> "FRIEND" // Default unclassified members to FRIEND; explicit family/guardian/spouse/child roles go to Family tab
             }
         }
     }

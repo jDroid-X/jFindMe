@@ -376,8 +376,8 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             if (uid.equals(myUid) || uid.equals(finalAgentId) || (resolvedLocalAgentId != null && uid.equals(resolvedLocalAgentId))) {
                 continue;
             }
-            // [Variables] n, uid, cat | [Constants] "FRIEND" | [Dependencies] RosterNode | [Integration Points] updateTabBadges
-            if (n.isFriend() || "FRIEND".equalsIgnoreCase(n.getCategory())) {
+            // [Variables] n, uid, cat | [Constants] "FRIEND" | [Dependencies] RosterNode, PrivacyEngine | [Integration Points] updateTabBadges
+            if (n.isFriend() || "FRIEND".equalsIgnoreCase(n.getCategory()) || com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(n.getRoleTitle())) {
                 friendsCount++;
             } else {
                 familyCount++;
@@ -404,9 +404,10 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             return;
         }
 
-    List<RosterNode> admins = new ArrayList<>();
+        List<RosterNode> admins = new ArrayList<>();
         List<RosterNode> spouses = new ArrayList<>();
         List<RosterNode> children = new ArrayList<>();
+        List<RosterNode> familyMembers = new ArrayList<>();
 
         String myUid = FirebaseAuth.getInstance().getUid();
         String finalAgentId = RegistryManager.getAgentId(this);
@@ -424,13 +425,15 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                 continue;
             }
             String cleanNodeUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid);
-            if (!isHost && scopedIds != null && !scopedIds.isEmpty() && !scopedIds.contains(uid) && !scopedIds.contains(cleanNodeUid)) {
+            if (scopedIds != null && !scopedIds.isEmpty() && !scopedIds.contains(uid) && !scopedIds.contains(cleanNodeUid)) {
                 continue;
             }
-            // [Variables] cat, roleTitle, primeWardId, n, uid | [Constants] "GUARDIAN", "SPOUSE", "CHILD", "DEPENDENT_CHILD", "FRIEND" | [Dependencies] RosterNode, RegistryManager | [Integration Points] Family Tab Tree Branching Dynamic SSOT
-            if (matchesSearch(n) && !n.isFriend() && !"FRIEND".equalsIgnoreCase(n.getCategory())) {
+            // [Variables] cat, roleTitle, primeWardId, n, uid | [Constants] "GUARDIAN", "SPOUSE", "CHILD", "DEPENDENT_CHILD", "FAMILY_MEMBER", "FRIEND" | [Dependencies] RosterNode, RegistryManager, PrivacyEngine | [Integration Points] Family Tab Tree Branching Dynamic SSOT
+            boolean isFriendRole = n.isFriend() || "FRIEND".equalsIgnoreCase(n.getCategory()) || com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(n.getRoleTitle());
+            if (matchesSearch(n) && !isFriendRole) {
                 String cat = n.getCategory();
                 String roleTitle = n.getRoleTitle() != null ? n.getRoleTitle() : "";
+                String upperRole = roleTitle.toUpperCase();
                 String primeWardId = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetDeviceId(this);
                 com.jdroidx.jfindme.data.repository.DeviceRepository devRepo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
                 if ("SPOUSE".equalsIgnoreCase(cat) || "Spouse".equalsIgnoreCase(roleTitle) || "Wife".equalsIgnoreCase(roleTitle) || "Husband".equalsIgnoreCase(roleTitle) || "Partner".equalsIgnoreCase(roleTitle)) {
@@ -439,10 +442,8 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                     children.add(n);
                 } else if ("GUARDIAN".equalsIgnoreCase(cat) || devRepo.isGuardianOrParent(this, uid, roleTitle) || n.isAdministrator()) {
                     admins.add(n);
-                } else {
-                    // 🛡️ Unclassified MEMBER/FRIEND nodes: DO NOT force into Co-Guardians section.
-                    // These nodes render in the Friends tab via renderFriendsTab() category match.
-                    // Only explicitly marked guardian/parent/admin roles belong in Family admins.
+                } else if ("FAMILY_MEMBER".equalsIgnoreCase(cat) || upperRole.contains("FAMILY") || upperRole.contains("RELATIVE") || upperRole.contains("SIBLING") || upperRole.contains("BROTHER") || upperRole.contains("SISTER")) {
+                    familyMembers.add(n);
                 }
             }
         }
@@ -450,8 +451,9 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         applySorting(admins);
         applySorting(spouses);
         applySorting(children);
+        applySorting(familyMembers);
 
-        if (admins.isEmpty() && spouses.isEmpty() && children.isEmpty()) {
+        if (admins.isEmpty() && spouses.isEmpty() && children.isEmpty() && familyMembers.isEmpty()) {
             rosterContainer.addView(buildEmptyRosterView(true, !searchFilter.isEmpty()));
         } else {
             // 🧸 PRIME OBJECTIVE: Dependent Children (Riddhi) rendered FIRST at the very top of Roster!
@@ -463,6 +465,9 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             }
             if (!spouses.isEmpty() || searchFilter.isEmpty()) {
                 renderCollapsibleTreeBranch("💍 SPOUSE ENTITIES", spouses, "Spouse");
+            }
+            if (!familyMembers.isEmpty()) {
+                renderCollapsibleTreeBranch("👨\u200D👩\u200D👧\u200D👦 FAMILY MEMBERS", familyMembers, "Family Member");
             }
         }
     }
@@ -497,11 +502,12 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                 continue;
             }
             String cleanNodeUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid);
-            if (!isHost && scopedIds != null && !scopedIds.isEmpty() && !scopedIds.contains(uid) && !scopedIds.contains(cleanNodeUid)) {
+            if (scopedIds != null && !scopedIds.isEmpty() && !scopedIds.contains(uid) && !scopedIds.contains(cleanNodeUid)) {
                 continue;
             }
-            // [Variables] n, uid | [Constants] "FRIEND" | [Dependencies] RosterNode | [Integration Points] Friends Tab Inclusion
-            if (matchesSearch(n) && (n.isFriend() || "FRIEND".equalsIgnoreCase(n.getCategory()) || "MEMBER".equalsIgnoreCase(n.getCategory()))) {
+            // [Variables] n, uid | [Constants] "FRIEND" | [Dependencies] RosterNode, PrivacyEngine | [Integration Points] Friends Tab Inclusion
+            boolean isFriendRole = n.isFriend() || "FRIEND".equalsIgnoreCase(n.getCategory()) || com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(n.getRoleTitle());
+            if (matchesSearch(n) && isFriendRole) {
                 friends.add(n);
             }
         }

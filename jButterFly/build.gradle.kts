@@ -38,8 +38,7 @@ val vCode: Int = if (rootProject.extra.has("SHARED_VERSION_CODE")) {
     rootProject.extra["SHARED_VERSION_CODE"] as Int
 } else {
     var rawCode = versionProps.getProperty("VERSION_CODE", "1").toInt()
-    val shouldBumpVersion = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) } &&
-        project.hasProperty("bumpVersion")
+    val shouldBumpVersion = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
     if (shouldBumpVersion) {
         rawCode += 1
         versionProps["VERSION_CODE"] = rawCode.toString()

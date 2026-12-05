@@ -64,52 +64,29 @@ class LocationWatchdogWorker(context: Context, params: WorkerParameters) : Corou
                 }
             }
 
-            // 2. Fetch fresh GPS fix synchronously on worker thread via active getCurrentLocation with fallback to lastLocation
+            // 2. Unified Location Acquisition + TelemetryFailoverRouter Dispatch
             try {
-                val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(applicationContext, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(applicationContext, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                var loc: android.location.Location? = null
-                if (hasFine || hasCoarse) {
-                    val fusedClient = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(applicationContext)
-                    val cts = com.google.android.gms.tasks.CancellationTokenSource()
-                    val locTask = fusedClient.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
-                    loc = try {
-                        com.google.android.gms.tasks.Tasks.await(locTask, 10, java.util.concurrent.TimeUnit.SECONDS)
-                    } catch (e: Exception) { null }
-                    if (loc == null) {
-                        loc = try {
-                            com.google.android.gms.tasks.Tasks.await(fusedClient.lastLocation, 3, java.util.concurrent.TimeUnit.SECONDS)
-                        } catch (e: Exception) { null }
-                    }
-                }
-                if (loc != null) {
-                    val repository = com.jdroidx.jfindme.data.repository.LocationRepository(applicationContext)
-                    val prefs = applicationContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-                    val rawBaseId = prefs.getInt("equipped_avatar_id", 1)
-                    val dynamicIdx = com.jdroidx.jfindme.utils.AvatarLoader.getResolvedAvatarIndex(rawBaseId)
-                    val photoSeq = prefs.getInt("custom_avatar_seq", 1)
-                    val customAvatarTag = String.format(java.util.Locale.US, "AV_%s_%02d", finalId, photoSeq)
-                    val resolvedAvatarId = if (dynamicIdx == -1) customAvatarTag else "avatar_custom_$dynamicIdx"
-                    val deviceId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getHardwareUid(applicationContext)
-
-                    val userLoc = com.jdroidx.jfindme.data.model.UserLocation(
-                        userId = finalId,
-                        deviceId = deviceId,
-                        latitude = loc.latitude,
-                        longitude = loc.longitude,
-                        geohash = com.jdroidx.jfindme.engine.location.GeohashHelper.encode(loc.latitude, loc.longitude),
-                        bearing = loc.bearing,
-                        speed = loc.speed,
-                        accuracy = loc.accuracy,
-                        altitude = loc.altitude,
-                        timestamp = com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp(System.currentTimeMillis()),
-                        userName = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(applicationContext),
-                        avatar_id = resolvedAvatarId
+                val acq = com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.acquireWithFallback(
+                    context = applicationContext,
+                    priority = com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                    freshTimeoutSec = 10L,
+                    cacheTimeoutSec = 3L
+                )
+                val loc = acq.location
+                if (loc != null && (loc.latitude != 0.0 || loc.longitude != 0.0)) {
+                    val userLoc = com.jdroidx.jfindme.data.model.UserLocationFactory.buildFromLocation(
+                        context = applicationContext,
+                        location = loc,
+                        agentId = finalId,
+                        applyPrivacyPerturbation = true,
+                        timestampMs = timestamp
                     )
-                    repository.updateMyLocation(userLoc)
-                    SystemLogger.i(TAG, "Watchdog successfully pushed fresh background location: ${loc.latitude}, ${loc.longitude}")
+                    TelemetryFailoverRouter.dispatchLocationWithFailover(applicationContext, userLoc)
+                    SystemLogger.i(TAG, "Watchdog dispatched background location via Router (${acq.sourceTier}): ${loc.latitude}, ${loc.longitude}")
                 } else {
-                    SystemLogger.d(TAG, "Watchdog location fix returned null (GNSS hardware unavailable).")
+                    com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.dispatchCellularOnlyHeartbeat(
+                        applicationContext, finalId, acq.cellData, "WATCHDOG_CELL_ONLY"
+                    )
                 }
             } catch (e: Exception) {
                 SystemLogger.e(TAG, "Watchdog GPS fetch error", e)

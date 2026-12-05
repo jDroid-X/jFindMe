@@ -229,25 +229,9 @@ class TrackingService : Service() {
                 location
             }
 
-            // 🚀 Authoritative SSOT Background Avatar Sync & Vitals Logging
+            // 🚀 Authoritative SSOT Background Vitals Logging
             val repo = DeviceRepository.getInstance(applicationContext)
             val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
-            val ssotAvatar = repo.getDeviceCentricAvatar(myAgentId)
-            val ssotName = repo.getDeviceCentricName(myAgentId)
-            val rawBaseId = p.getInt("equipped_avatar_id", 1)
-            val dynamicIdx = com.jdroidx.jfindme.utils.AvatarLoader.getResolvedAvatarIndex(rawBaseId)
-            val resolvedAvatarId = if (ssotAvatar.isNotEmpty() && ssotAvatar != "butterfly" && ssotAvatar != "1") {
-                ssotAvatar
-            } else if (dynamicIdx > 0) {
-                "avatar_custom_$dynamicIdx"
-            } else {
-                "butterfly"
-            }
-            val resolvedUserName = if (ssotName.isNotEmpty() && !ssotName.startsWith("Agent_", true) && !ssotName.equals("Active Tracker", true)) {
-                ssotName
-            } else {
-                RegistryManager.getUserNickname(applicationContext)
-            }
 
             // Cache Device Vitals in local SQLite for offline health inspection
             try {
@@ -332,39 +316,13 @@ class TrackingService : Service() {
                 if (tier == com.jdroidx.jfindme.engine.security.PrivacyEngine.PrivacyTier.FROZEN) {
                     SystemLogger.d(TAG, "GHOST_MODE_ACTIVE: Location broadcast suppressed for $targetAgentId")
                 } else {
-                    val effectiveLat: Double
-                    val effectiveLng: Double
-                    if (tier == com.jdroidx.jfindme.engine.security.PrivacyEngine.PrivacyTier.FUZZY) {
-                        val perturbed = com.jdroidx.jfindme.engine.security.PrivacyEngine.applyFuzzyPerturbation(location.latitude, location.longitude)
-                        effectiveLat = perturbed.first
-                        effectiveLng = perturbed.second
-                    } else {
-                        effectiveLat = location.latitude
-                        effectiveLng = location.longitude
-                    }
-
-                    val (curBattery, isCharging) = getResolvedBatteryAndCharging()
-                    val userLocation = UserLocation(
-                        userId = targetAgentId,
-                        deviceId = deviceId, 
-                        latitude = effectiveLat,
-                        longitude = effectiveLng,
-                        geohash = com.jdroidx.jfindme.engine.location.GeohashHelper.encode(effectiveLat, effectiveLng),
-                        bearing = location.bearing,
-                        speed = location.speed,
-                        accuracy = location.accuracy,
-                        altitude = location.altitude,
-                        batteryLevel = curBattery,
-                        isSosActive = isSos,
-                        timestamp = timeStampSign,
-                        allowDependents = p.getBoolean("allow_dependents", true),
-                        active_group = p.getString("active_group", "") ?: "",
-                        isForensicAudit = true,
-                        userName = resolvedUserName,
-                        avatar_id = resolvedAvatarId
-                    ).apply {
-                        this.isCharging = isCharging
-                    }
+                    val userLocation = com.jdroidx.jfindme.data.model.UserLocationFactory.buildFromLocation(
+                        context = applicationContext,
+                        location = smoothedLocation,
+                        agentId = targetAgentId,
+                        applyPrivacyPerturbation = true,
+                        timestampMs = currentTime
+                    )
                     com.jdroidx.jfindme.engine.sync.TelemetryFailoverRouter.dispatchLocationWithFailover(applicationContext, userLocation)
                 }
             }
@@ -1293,71 +1251,46 @@ class TrackingService : Service() {
             val wakeLock = powerManager.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "jFindMe::LocateImmediateWakeLock")
             wakeLock.acquire(15000L)
 
-            val fusedClient = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(this)
-            val cts = com.google.android.gms.tasks.CancellationTokenSource()
-
             val locatePriority = if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasPreciseLocationPermission(this)) {
                 com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY
             } else {
                 com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY
             }
-            fusedClient.getCurrentLocation(locatePriority, cts.token)
-                .addOnSuccessListener { loc ->
-                    if (loc != null) {
-                        SystemLogger.i(TAG, "IMMEDIATE_GPS_FIX_PUBLISHED: Lat=${loc.latitude}, Lng=${loc.longitude}")
-                        val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
-                        val deviceId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getHardwareUid(applicationContext)
-                        val userName = RegistryManager.getUserNickname(applicationContext)
-                        val repo = DeviceRepository.getInstance(applicationContext)
-                        val ssotAvatar = repo.getDeviceCentricAvatar(myAgentId)
-                        val rawBaseId = RegistryManager.getEquippedAvatarId(applicationContext)
-                        val dynamicIdx = com.jdroidx.jfindme.utils.AvatarLoader.getResolvedAvatarIndex(rawBaseId)
-                        val resolvedAvatarId = if (ssotAvatar.isNotEmpty() && ssotAvatar != "butterfly") {
-                            ssotAvatar
-                        } else if (dynamicIdx > 0) {
-                            "avatar_custom_$dynamicIdx"
-                        } else {
-                            "butterfly"
-                        }
 
-                        val (curBattery, isCharging) = getResolvedBatteryAndCharging()
-                        val prefs = getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-                        val isSosActive = prefs.getBoolean("is_sos_active", false)
-
-                        // P0 FIX: Route through unified repository path instead of raw duplicate writes.
-                        // This eliminates 2x bandwidth by using the single syncPartitionedLocationTrace() path.
-                        val userLocation = UserLocation(
-                            userId = myAgentId,
-                            deviceId = deviceId,
-                            latitude = loc.latitude,
-                            longitude = loc.longitude,
-                            bearing = loc.bearing,
-                            speed = loc.speed,
-                            accuracy = loc.accuracy,
-                            altitude = loc.altitude,
-                            batteryLevel = curBattery,
-                            isSosActive = isSosActive,
-                            timestamp = FirebaseComm.getForensicTimestamp(),
-                            allowDependents = RegistryManager.getAllowDependents(applicationContext),
-                            active_group = RegistryManager.getActiveGroup(applicationContext),
-                            isForensicAudit = true,
-                            userName = userName,
-                            avatar_id = resolvedAvatarId
-                        ).apply {
-                            this.isCharging = isCharging
-                        }
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
+                    val acq = com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.acquireWithFallback(
+                        context = applicationContext,
+                        priority = locatePriority,
+                        freshTimeoutSec = 8L,
+                        cacheTimeoutSec = 2L
+                    )
+                    val loc = acq.location
+                    if (loc != null && (loc.latitude != 0.0 || loc.longitude != 0.0)) {
+                        SystemLogger.i(TAG, "IMMEDIATE_GPS_FIX_PUBLISHED (${acq.sourceTier}): Lat=${loc.latitude}, Lng=${loc.longitude}")
+                        val userLocation = com.jdroidx.jfindme.data.model.UserLocationFactory.buildFromLocation(
+                            context = applicationContext,
+                            location = loc,
+                            agentId = myAgentId,
+                            applyPrivacyPerturbation = true
+                        )
                         RegistryManager.setLastKnownLatitude(applicationContext, loc.latitude)
                         RegistryManager.setLastKnownLongitude(applicationContext, loc.longitude)
                         com.jdroidx.jfindme.engine.sync.TelemetryFailoverRouter.dispatchLocationWithFailover(applicationContext, userLocation)
-                        // 🦋 Closed-Loop Telemetry: Update proximity, ETA & status for active Butterfly Points (Convert m/s to km/h)
                         val speedKmh = com.jdroidx.jfindme.utils.SpeedTelemetryFormatter.toKmh(loc.speed)
                         com.jdroidx.jfindme.engine.map.ButterflyPointEngine.processLocalLocationUpdate(applicationContext, loc.latitude, loc.longitude, speedKmh)
+                    } else {
+                        com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.dispatchCellularOnlyHeartbeat(
+                            applicationContext, myAgentId, acq.cellData, "IMMEDIATE_CELL_FALLBACK"
+                        )
                     }
+                } catch (inner: Exception) {
+                    SystemLogger.e(TAG, "Immediate location fetch error: ${inner.message}")
+                } finally {
                     if (wakeLock.isHeld) wakeLock.release()
                 }
-                .addOnFailureListener {
-                    if (wakeLock.isHeld) wakeLock.release()
-                }
+            }
         } catch (e: Exception) {
             SystemLogger.e(TAG, "Immediate location fetch exception: ${e.message}")
         }
@@ -1403,9 +1336,11 @@ class TrackingService : Service() {
                     effectiveInterval.coerceIn(15000L, 300000L)
                 }
 
-                // 🔋 Forensic Stationary Power Breaker:
+                // 🔋 Forensic Stationary Power Breaker & RAG-Safe Presence Decoupling:
                 val deadReckoningThreshold = RegistryManager.getDeadReckoningRadiusMeters(applicationContext)
-                val presencePulseInterval = RegistryManager.getPresencePulseIntervalMs(applicationContext)
+                val configuredPresenceInterval = RegistryManager.getPresencePulseIntervalMs(applicationContext)
+                val staleWindowMs = RegistryManager.getStaleInactiveMinutes(applicationContext).coerceAtLeast(2) * 60_000L
+                val presencePulseInterval = minOf(configuredPresenceInterval, staleWindowMs / 2L)
                 val stationarySpeedThreshold = RegistryManager.getStationarySpeedThresholdMps(applicationContext)
                 val lastLoc = lastUploadedLocation
                 val isPhysicallyStationary = !isSosActive && lastLoc != null && (lastLoc.speed < stationarySpeedThreshold)
@@ -1473,88 +1408,33 @@ class TrackingService : Service() {
                     refreshAuthTokenIfExpiring()
 
                     try {
-                        var resolvedLoc: android.location.Location? = null
-                        val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(applicationContext, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                        val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(applicationContext, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                        
-                        // Tier 1: Fresh Balanced Fused Location (2-second fast budget)
-                        if (hasFine || hasCoarse) {
-                            try {
-                                val task = fusedClient.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, null)
-                                resolvedLoc = com.google.android.gms.tasks.Tasks.await(task, 2, java.util.concurrent.TimeUnit.SECONDS)
-                            } catch (timeoutEx: Exception) {
-                                SystemLogger.d(TAG, "Tier 1 fresh location timed out, proceeding to Tier 2 cache: ${timeoutEx.message}")
-                            }
-                        }
-
-                        // Tier 2: Fused Provider Cached Last Location (instantaneous)
-                        if ((hasFine || hasCoarse) && (resolvedLoc == null || resolvedLoc.latitude == 0.0 && resolvedLoc.longitude == 0.0)) {
-                            try {
-                                val lastTask = fusedClient.lastLocation
-                                resolvedLoc = com.google.android.gms.tasks.Tasks.await(lastTask, 1, java.util.concurrent.TimeUnit.SECONDS)
-                            } catch (lastEx: Exception) {
-                                SystemLogger.d(TAG, "Tier 2 lastLocation fallback error: ${lastEx.message}")
-                            }
-                        }
-
-                        // Tier 3: SIM Telephony / Cell-Tower Sentinel Cached Coordinates
-                        if (resolvedLoc == null || (resolvedLoc.latitude == 0.0 && resolvedLoc.longitude == 0.0)) {
-                            val cachedLat = RegistryManager.getLastKnownLatitude(applicationContext)
-                            val cachedLng = RegistryManager.getLastKnownLongitude(applicationContext)
-                            if (cachedLat != 0.0 && cachedLng != 0.0) {
-                                resolvedLoc = android.location.Location("cell_tower_engine").apply {
-                                    latitude = cachedLat
-                                    longitude = cachedLng
-                                    accuracy = 100.0f
-                                    time = now
-                                }
-                                SystemLogger.i(TAG, "Tier 3 Cell Tower fallback activated: $cachedLat, $cachedLng")
-                            }
-                        }
-
-                        if (resolvedLoc != null && resolvedLoc.latitude != 0.0 && resolvedLoc.longitude != 0.0) {
+                        val acq = com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.acquireWithFallback(
+                            context = applicationContext,
+                            priority = com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                            freshTimeoutSec = 2L,
+                            cacheTimeoutSec = 1L
+                        )
+                        val resolvedLoc = acq.location
+                        if (resolvedLoc != null && (resolvedLoc.latitude != 0.0 || resolvedLoc.longitude != 0.0)) {
                             lastUploadedLocation = android.location.Location(resolvedLoc)
                             lastLocationFixEpoch = now
-                            val timeStampSign = FirebaseComm.getForensicTimestamp(now)
-                            val repo = DeviceRepository.getInstance(applicationContext)
-                            val ssotAvatar = repo.getDeviceCentricAvatar(myAgentId)
-                            val rawBaseId = prefs.getInt("equipped_avatar_id", 1)
-                            val dynamicIdx = com.jdroidx.jfindme.utils.AvatarLoader.getResolvedAvatarIndex(rawBaseId)
-                            val resolvedAvatarId = if (ssotAvatar.isNotEmpty() && ssotAvatar != "butterfly") {
-                                ssotAvatar
-                            } else if (dynamicIdx > 0) {
-                                "avatar_custom_$dynamicIdx"
-                            } else {
-                                "butterfly"
-                            }
-
-                            val isSosActive = prefs.getBoolean("is_sos_active", false)
-                            val userLoc = UserLocation(
-                                userId = myAgentId,
-                                deviceId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getHardwareUid(applicationContext),
-                                latitude = resolvedLoc.latitude,
-                                longitude = resolvedLoc.longitude,
-                                bearing = resolvedLoc.bearing,
-                                speed = resolvedLoc.speed,
-                                accuracy = resolvedLoc.accuracy,
-                                altitude = resolvedLoc.altitude,
-                                batteryLevel = level,
-                                isSosActive = isSosActive,
-                                timestamp = timeStampSign,
-                                allowDependents = prefs.getBoolean("allow_dependents", true),
-                                active_group = prefs.getString("active_group", "") ?: "",
-                                isForensicAudit = true,
-                                userName = RegistryManager.getUserNickname(applicationContext),
-                                avatar_id = resolvedAvatarId
-                            ).apply {
-                                this.isCharging = isCharging
-                            }
+                            val userLoc = com.jdroidx.jfindme.data.model.UserLocationFactory.buildFromLocation(
+                                context = applicationContext,
+                                location = resolvedLoc,
+                                agentId = myAgentId,
+                                applyPrivacyPerturbation = true,
+                                timestampMs = now
+                            )
                             RegistryManager.setLastKnownLatitude(applicationContext, resolvedLoc.latitude)
                             RegistryManager.setLastKnownLongitude(applicationContext, resolvedLoc.longitude)
-                            repository.updateMyLocation(userLoc)
+                            com.jdroidx.jfindme.engine.sync.TelemetryFailoverRouter.dispatchLocationWithFailover(applicationContext, userLoc)
                             // 🦋 Closed-Loop Telemetry: Update proximity, ETA & status for active Butterfly Points (Convert m/s to km/h)
                             val speedKmh = com.jdroidx.jfindme.utils.SpeedTelemetryFormatter.toKmh(resolvedLoc.speed)
                             com.jdroidx.jfindme.engine.map.ButterflyPointEngine.processLocalLocationUpdate(applicationContext, resolvedLoc.latitude, resolvedLoc.longitude, speedKmh)
+                        } else {
+                            com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.dispatchCellularOnlyHeartbeat(
+                                applicationContext, myAgentId, acq.cellData, "TRACKING_CELL_FALLBACK"
+                            )
                         }
                     } catch (e: Exception) {
                         SystemLogger.d(TAG, "Background fused location tick completed with fallback: ${e.message}")
@@ -1610,9 +1490,8 @@ class TrackingService : Service() {
     }
 
     private fun requestBatteryOptimizationBypass() {
-        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+            if (!com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.isBatteryOptimizationIgnored(this)) {
                 SystemLogger.w(TAG, "BATTERY_OPTIMIZATION_IN_EFFECT: Attempting Silent Handshake...")
                 // Note: Direct pop-up suppression requires DeviceOwner status. 
                 // For standard L7 deployments, we use ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
@@ -1746,10 +1625,16 @@ class TrackingService : Service() {
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
+            addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            addAction(ACTION_BATTERY_SAVER_POLICY_CHANGED)
         }
         screenReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 val action = intent.action ?: return
+                if (action == android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED || action == ACTION_BATTERY_SAVER_POLICY_CHANGED) {
+                    applyOsPowerSavePolicy(context)
+                    return
+                }
                 if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
                     val now = System.currentTimeMillis()
                     // 🔋 45s Debounce Guard: Prevents duplicate telemetry flooding on rapid lock toggles
@@ -1767,6 +1652,19 @@ class TrackingService : Service() {
             } else {
                 registerReceiver(it, filter)
             }
+        }
+    }
+
+    private fun applyOsPowerSavePolicy(context: Context) {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val isPowerSave = pm?.isPowerSaveMode == true
+        val throttleEnabled = RegistryManager.isOsBatterySaverThrottleEnabled(context)
+        val isSosActive = RegistryManager.getBoolean(context, "is_sos_active", false)
+        val applyOsPowerSave = isPowerSave && throttleEnabled && !isSosActive && !isNearGeofencePerimeter
+        SystemLogger.i(TAG, "OS Battery Saver evaluated: isPowerSave=$isPowerSave, throttleEnabled=$throttleEnabled, apply=$applyOsPowerSave")
+        locationEngine?.setLowPowerMode(applyOsPowerSave || isLowPowerMode || isInsideSafeZoneDwell, nearGeofencePerimeter = isNearGeofencePerimeter)
+        if (applyOsPowerSave) {
+            StealthAlarmSentinelEngine.scheduleNextStealthPulse(applicationContext, 15L)
         }
     }
 
@@ -2051,6 +1949,7 @@ class TrackingService : Service() {
         private const val TAG = "TrackingService"
         const val ACTION_START_TRACKING = "com.jdroidx.jfindme.ACTION_START_TRACKING"
         const val ACTION_STOP_TRACKING = "com.jdroidx.jfindme.ACTION_STOP_TRACKING"
+        const val ACTION_BATTERY_SAVER_POLICY_CHANGED = "com.jdroidx.jfindme.ACTION_BATTERY_SAVER_POLICY_CHANGED"
         private const val CHANNEL_ID = "tracking_channel_v3"
         private const val SERVICE_NOTIFICATION_ID = 101
 
@@ -2161,8 +2060,7 @@ class TrackingService : Service() {
         @JvmStatic
         fun requestBatteryOptimizationExemption(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-                if (pm != null && !pm.isIgnoringBatteryOptimizations(context.packageName)) {
+                if (!com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.isBatteryOptimizationIgnored(context)) {
                     try {
                         val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
                             data = android.net.Uri.parse("package:${context.packageName}")

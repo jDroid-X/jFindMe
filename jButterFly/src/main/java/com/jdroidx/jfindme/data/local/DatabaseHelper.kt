@@ -1599,6 +1599,8 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                         LEFT JOIN ${UserIdentityTable.TABLE_NAME} i ON m.${GroupMemberTable.COL_IDENTITY_ID} = i.${UserIdentityTable.COL_ID}
                         WHERE m.${GroupMemberTable.COL_GROUP_ID} = ?
                           AND (m.${GroupMemberTable.COL_AGENT_ID} = ? OR i.${UserIdentityTable.COL_UID_1} = ?)
+                          AND (m.${GroupMemberTable.COL_CIRCLE_TYPE} IS NULL OR UPPER(m.${GroupMemberTable.COL_CIRCLE_TYPE}) != 'FRIENDS')
+                          AND (m.${GroupMemberTable.COL_ROLE} IS NULL OR (UPPER(m.${GroupMemberTable.COL_ROLE}) NOT LIKE '%FRIEND%' AND UPPER(m.${GroupMemberTable.COL_ROLE}) NOT LIKE '%COLLEAGUE%' AND UPPER(m.${GroupMemberTable.COL_ROLE}) NOT LIKE '%PEER%'))
                           AND (m.${GroupMemberTable.COL_STATUS} IS NULL OR (m.${GroupMemberTable.COL_STATUS} != 'DELETED' AND m.${GroupMemberTable.COL_STATUS} != 'UNLINKED'))
                         LIMIT 1
                     """.trimIndent()
@@ -4739,6 +4741,8 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                         LEFT JOIN ${UserIdentityTable.TABLE_NAME} i ON m.${GroupMemberTable.COL_IDENTITY_ID} = i.${UserIdentityTable.COL_ID}
                         WHERE m.${GroupMemberTable.COL_GROUP_ID} = ?
                           AND (m.${GroupMemberTable.COL_AGENT_ID} = ? OR i.${UserIdentityTable.COL_UID_1} = ?)
+                          AND (m.${GroupMemberTable.COL_CIRCLE_TYPE} IS NULL OR UPPER(m.${GroupMemberTable.COL_CIRCLE_TYPE}) != 'FRIENDS')
+                          AND (m.${GroupMemberTable.COL_ROLE} IS NULL OR (UPPER(m.${GroupMemberTable.COL_ROLE}) NOT LIKE '%FRIEND%' AND UPPER(m.${GroupMemberTable.COL_ROLE}) NOT LIKE '%COLLEAGUE%' AND UPPER(m.${GroupMemberTable.COL_ROLE}) NOT LIKE '%PEER%'))
                           AND (m.${GroupMemberTable.COL_STATUS} IS NULL OR (m.${GroupMemberTable.COL_STATUS} != 'DELETED' AND m.${GroupMemberTable.COL_STATUS} != 'UNLINKED'))
                         LIMIT 1
                     """.trimIndent()

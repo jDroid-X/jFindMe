@@ -47,15 +47,7 @@ class LocationReceiver : BroadcastReceiver() {
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
                         val locationResult = LocationResult.extractResult(intent) ?: return@launch
-                        val repository = LocationRepository(appContext)
                         val targetAgentId = DeviceIdentityHelper.getOrGenerateAgentId(appContext)
-                        val deviceId = DeviceIdentityHelper.getHardwareUid(appContext)
-                        val prefs = appContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-                        val db = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(appContext)
-                        val ssotAvatar = db.getDeviceCentricAvatar(targetAgentId)
-                        val resolvedAvatarId = if (ssotAvatar.isNotEmpty() && ssotAvatar != "butterfly") ssotAvatar else (prefs.getString("user_avatar_id", "butterfly") ?: "butterfly")
-                        val resolvedUserName = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(appContext)
-                        val forensicTs = com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp(System.currentTimeMillis())
 
                         // 🔒 PRIVACY GATE: If Ghost Mode (FROZEN) is active, suppress OS broadcast completely
                         val tier = com.jdroidx.jfindme.engine.security.PrivacyEngine.getPrivacyTier(appContext)
@@ -69,22 +61,11 @@ class LocationReceiver : BroadcastReceiver() {
                             SystemLogger.d(TAG, "OS_PENDING_INTENT_LOCATION_FIX: Lat=${location.latitude}, Lng=${location.longitude}")
 
                             try {
-                                val userLoc = UserLocation(
-                                    userId = targetAgentId,
-                                    deviceId = deviceId,
-                                    latitude = location.latitude,
-                                    longitude = location.longitude,
-                                    geohash = GeohashHelper.encode(location.latitude, location.longitude),
-                                    timestamp = forensicTs,
-                                    bearing = location.bearing,
-                                    speed = location.speed,
-                                    accuracy = location.accuracy,
-                                    altitude = location.altitude,
-                                    allowDependents = prefs.getBoolean("allow_dependents", true),
-                                    active_group = prefs.getString("active_group", "") ?: "",
-                                    isForensicAudit = true,
-                                    userName = resolvedUserName,
-                                    avatar_id = resolvedAvatarId
+                                val userLoc = com.jdroidx.jfindme.data.model.UserLocationFactory.buildFromLocation(
+                                    context = appContext,
+                                    location = location,
+                                    agentId = targetAgentId,
+                                    applyPrivacyPerturbation = true
                                 )
                                 com.jdroidx.jfindme.engine.sync.TelemetryFailoverRouter.dispatchLocationWithFailover(appContext, userLoc)
                             } catch (repoEx: Exception) {

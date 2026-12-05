@@ -6,6 +6,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.jdroidx.jfindme.engine.alert.AlertManager
 import com.jdroidx.jfindme.data.remote.FirebaseComm
 import com.jdroidx.jfindme.utils.SystemLogger
+import kotlinx.coroutines.launch
 
 /**
  * ============================================================================
@@ -308,39 +309,43 @@ class FCMService : FirebaseMessagingService() {
      */
     @android.annotation.SuppressLint("MissingPermission")
     private fun requestImmediateLocationAndBroadcast() {
+        val powerManager = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+        val wakeLock = powerManager.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "jFindMe::FcmLocationWakeLock")
         try {
-            val powerManager = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
-            val wakeLock = powerManager.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "jFindMe::FcmLocationWakeLock")
             wakeLock.acquire(15000L) // 15-second burst
-
-            val fusedClient = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(this)
-            val cts = com.google.android.gms.tasks.CancellationTokenSource()
-            
-            fusedClient.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, cts.token)
-                .addOnSuccessListener { loc ->
-                    if (loc != null) {
-                        SystemLogger.i(TAG, "IMMEDIATE_GPS_FIX: Lat=${loc.latitude}, Lng=${loc.longitude}")
-                        val agentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
-                        val prefs = getSharedPreferences("system_registry", MODE_PRIVATE)
-                        val liveMap = mapOf(
-                            "latitude" to loc.latitude,
-                            "longitude" to loc.longitude,
-                            "speed" to loc.speed,
-                            "bearing" to loc.bearing,
-                            "accuracy" to loc.accuracy,
-                            "altitude" to loc.altitude,
-                            "updated_at" to FirebaseComm.getForensicTimestamp()
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                try {
+                    val agentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
+                    val acq = com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.acquireWithFallback(
+                        context = applicationContext,
+                        priority = com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY,
+                        freshTimeoutSec = 8L,
+                        cacheTimeoutSec = 2L
+                    )
+                    val loc = acq.location
+                    if (loc != null && (loc.latitude != 0.0 || loc.longitude != 0.0)) {
+                        SystemLogger.i(TAG, "IMMEDIATE_FCM_FIX (${acq.sourceTier}): Lat=${loc.latitude}, Lng=${loc.longitude}")
+                        val userLoc = com.jdroidx.jfindme.data.model.UserLocationFactory.buildFromLocation(
+                            context = applicationContext,
+                            location = loc,
+                            agentId = agentId,
+                            applyPrivacyPerturbation = true
                         )
-
-                        FirebaseComm.devicesRef.child(agentId).child("device").child("live").updateChildren(liveMap)
+                        com.jdroidx.jfindme.engine.sync.TelemetryFailoverRouter.dispatchLocationWithFailover(applicationContext, userLoc)
+                    } else {
+                        com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.dispatchCellularOnlyHeartbeat(
+                            applicationContext, agentId, acq.cellData, "FCM_WAKEUP_CELL_ONLY"
+                        )
                     }
+                } catch (inner: Exception) {
+                    SystemLogger.e(TAG, "Immediate location fetch failed", inner)
+                } finally {
                     if (wakeLock.isHeld) wakeLock.release()
                 }
-                .addOnFailureListener {
-                    if (wakeLock.isHeld) wakeLock.release()
-                }
+            }
         } catch (e: Exception) {
-            SystemLogger.e(TAG, "Immediate location fetch failed", e)
+            SystemLogger.e(TAG, "Immediate location wakeLock failed", e)
+            if (wakeLock.isHeld) wakeLock.release()
         }
     }
 

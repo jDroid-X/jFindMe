@@ -149,56 +149,17 @@ class SimForensicWorker(
             }
 
             // =================================================================
-            // 3. Proactively Acquire Location Fix (Fused GNSS + Network Provider)
+            // 3. Unified Location Acquisition (Tier 1 Fused -> Tier 2 Cache -> Tier 3 Cell Anchor)
             // =================================================================
-            var resolvedLat = 0.0
-            var resolvedLng = 0.0
-            var resolvedAcc = 100f
-            var resolvedAlt = 0.0
-            var resolvedSpeed = 0f
-            var resolvedBearing = 0f
-
-            try {
-                // [Variables] fusedClient, cts, currentLocTask, loc, lastLocTask | [Constants] 7, 3 | [Dependencies] LocationServices, Priority, Tasks | [Integration Points] SimForensicWorker active background GPS acquisition
-                val fusedClient = LocationServices.getFusedLocationProviderClient(context)
-                val cts = com.google.android.gms.tasks.CancellationTokenSource()
-                val currentLocTask = fusedClient.getCurrentLocation(
-                    com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-                    cts.token
-                )
-                var loc = try {
-                    Tasks.await(currentLocTask, 7, TimeUnit.SECONDS)
-                } catch (_: Exception) {
-                    null
-                }
-                if (loc == null || (loc.latitude == 0.0 && loc.longitude == 0.0)) {
-                    val lastLocTask = fusedClient.lastLocation
-                    loc = try {
-                        Tasks.await(lastLocTask, 3, TimeUnit.SECONDS)
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-                if (loc != null && (loc.latitude != 0.0 || loc.longitude != 0.0)) {
-                    resolvedLat = loc.latitude
-                    resolvedLng = loc.longitude
-                    resolvedAcc = loc.accuracy
-                    resolvedAlt = loc.altitude
-                    resolvedSpeed = loc.speed
-                    resolvedBearing = loc.bearing
-                }
-            } catch (locEx: Exception) {
-                SystemLogger.w(TAG, "Fused location fetch error in worker: ${locEx.message}")
-            }
-
-            // Fallback to SQLite last saved position via DualModeCoordinator SSOT if GPS hardware is completely cold
-            val (safeLat, safeLng) = com.jdroidx.jfindme.engine.location.DualModeCoordinator.resolveSimCoordinates(
-                resolvedLat, resolvedLng,
-                RegistryManager.getLastKnownLatitude(context),
-                RegistryManager.getLastKnownLongitude(context)
+            val acq = com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.acquireWithFallback(
+                context = context,
+                priority = com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                freshTimeoutSec = 7L,
+                cacheTimeoutSec = 3L
             )
-            resolvedLat = safeLat
-            resolvedLng = safeLng
+            val resolvedLoc = acq.location
+            val resolvedLat = resolvedLoc?.latitude ?: 0.0
+            val resolvedLng = resolvedLoc?.longitude ?: 0.0
 
             // =================================================================
             // 4. Commit Cellular Transaction to Local Database
@@ -216,40 +177,15 @@ class SimForensicWorker(
             )
 
             // =================================================================
-            // 5. Interchangeable Failover Telemetry Dispatch
+            // 5. Interchangeable Failover Telemetry Dispatch (or Cellular-Only Heartbeat on Cold 0,0)
             // =================================================================
-            if (resolvedLat != 0.0 && resolvedLng != 0.0) {
-                val ssotAvatar = dbHelper.getDeviceCentricAvatar(agentId)
-                val rawBaseId = prefs.getInt("equipped_avatar_id", 1)
-                val dynamicIdx = com.jdroidx.jfindme.utils.AvatarLoader.getResolvedAvatarIndex(rawBaseId)
-                val photoSeq = prefs.getInt("custom_avatar_seq", 1)
-                val customAvatarTag = String.format(java.util.Locale.US, "AV_%s_%02d", agentId, photoSeq)
-                val resolvedAvatarId = if (ssotAvatar.isNotEmpty() && ssotAvatar != "butterfly") {
-                    ssotAvatar
-                } else if (dynamicIdx == -1) {
-                    customAvatarTag
-                } else if (dynamicIdx > 0) {
-                    "avatar_custom_$dynamicIdx"
-                } else {
-                    "butterfly"
-                }
-
-                val userLoc = UserLocation(
-                    userId = agentId,
-                    deviceId = hwId,
-                    latitude = resolvedLat,
-                    longitude = resolvedLng,
-                    geohash = com.jdroidx.jfindme.engine.location.GeohashHelper.encode(resolvedLat, resolvedLng),
-                    bearing = resolvedBearing,
-                    speed = resolvedSpeed,
-                    accuracy = resolvedAcc,
-                    altitude = resolvedAlt,
-                    timestamp = timeStampSign,
-                    allowDependents = prefs.getBoolean("allow_dependents", true),
-                    active_group = prefs.getString("active_group", "") ?: "",
-                    isForensicAudit = true,
-                    userName = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(context),
-                    avatar_id = resolvedAvatarId
+            if (resolvedLoc != null && (resolvedLat != 0.0 || resolvedLng != 0.0)) {
+                val userLoc = com.jdroidx.jfindme.data.model.UserLocationFactory.buildFromLocation(
+                    context = context,
+                    location = resolvedLoc,
+                    agentId = agentId,
+                    applyPrivacyPerturbation = true,
+                    timestampMs = now
                 )
 
                 // Dispatch via TelemetryFailoverRouter across interchangeable tiers (Cellular -> Wi-Fi -> SMS -> SQLite)
@@ -258,6 +194,10 @@ class SimForensicWorker(
 
                 RegistryManager.setLastKnownLatitude(context, resolvedLat)
                 RegistryManager.setLastKnownLongitude(context, resolvedLng)
+            } else {
+                com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.dispatchCellularOnlyHeartbeat(
+                    context, agentId, cellData, "SIM_WORKER_CELL_ONLY"
+                )
             }
 
             // =================================================================
