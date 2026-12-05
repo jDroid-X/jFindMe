@@ -2619,7 +2619,10 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 currentIds.add(gId);
 
                 if (zone.isZoneActive()) {
-                    geofenceHelper.addGeofence(gId, zone.getLat(), zone.getLng(), (float) zone.getRadius());
+                    com.jdroidx.jfindme.data.model.SafeZoneModel szModel =
+                            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this).getSafeZoneById(gId);
+                    int dwellMinutes = (szModel != null) ? szModel.getDwellThresholdMinutes() : 0;
+                    geofenceHelper.addGeofence(gId, zone.getLat(), zone.getLng(), (float) zone.getRadius(), dwellMinutes);
                 } else {
                     geofenceHelper.removeGeofence(gId);
                 }

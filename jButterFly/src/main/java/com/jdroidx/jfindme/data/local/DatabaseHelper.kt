@@ -6926,7 +6926,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
     ): Boolean {
         return try {
             val db = writableDatabase
-            var prevStage = "NONE"
+            db.beginTransaction()
+            try {
+                var prevStage = "NONE"
             var recipientDev = ""
             var attempt = 1
             var masterDev = ""
@@ -6980,8 +6982,12 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 "CLOUD_FIREBASE", reason
             )
 
-            syncSharingToLegacyTables(masterDev, submasterDev, targetDev, relType, newStage)
-            true
+                syncSharingToLegacyTables(masterDev, submasterDev, targetDev, relType, newStage)
+                db.setTransactionSuccessful()
+                true
+            } finally {
+                db.endTransaction()
+            }
         } catch (e: Exception) {
             SystemLogger.e("DatabaseHelper", "updateDeviceSharingStage failed: ${e.message}")
             false
@@ -7139,11 +7145,16 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
     ) {
         if (submasterDev.isBlank() || targetDev.isBlank()) return
         val isApproved = (status == "ACTIVE" || status == "ACCEPTED" || status == "APPROVED")
-        if (!isApproved) return
         try {
             val db = writableDatabase
             val pairId1 = "PAIR_${submasterDev}_${targetDev}"
             val pairId2 = "PAIR_${masterDev}_${submasterDev}"
+            if (!isApproved) {
+                val revokeStatus = if (status.isNotBlank()) status else "REVOKED"
+                val cv = ContentValues().apply { put("status", revokeStatus) }
+                db.update(com.jdroidx.jfindme.data.local.tables.DevicePairingTable.TABLE_NAME, cv, "pair_id IN (?, ?)", arrayOf(pairId1, pairId2))
+                return
+            }
             val activeStatus = "PAIRED"
 
             // 1. Maintain DevicePairingTable only after explicit acceptance/activation

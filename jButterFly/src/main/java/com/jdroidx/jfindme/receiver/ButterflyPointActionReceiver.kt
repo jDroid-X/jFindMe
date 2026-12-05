@@ -32,6 +32,7 @@ class ButterflyPointActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_ACCEPT = "com.jdroidx.jfindme.ACTION_BUTTERFLY_ACCEPT"
         const val ACTION_REJECT = "com.jdroidx.jfindme.ACTION_BUTTERFLY_REJECT"
+        const val ACTION_STATE_CHANGED = "com.jdroidx.jfindme.ACTION_BUTTERFLY_STATE_CHANGED"
         const val EXTRA_POINT_ID = "point_id"
         const val EXTRA_NOTIFICATION_ID = "notification_id"
         private const val TAG = "ButterflyPointActionReceiver"
@@ -70,6 +71,7 @@ class ButterflyPointActionReceiver : BroadcastReceiver() {
                     }
                 } catch (_: Exception) {}
                 Toast.makeText(context, "Butterfly Point Accepted", Toast.LENGTH_SHORT).show()
+                context.sendBroadcast(Intent(ACTION_STATE_CHANGED).setPackage(context.packageName))
             }
             ACTION_REJECT -> {
                 SystemLogger.w(TAG, "Operator REJECTED Butterfly Point: $pointId")
@@ -81,6 +83,7 @@ class ButterflyPointActionReceiver : BroadcastReceiver() {
                     rejectionReason = "Declined via quick notification"
                 )
                 Toast.makeText(context, "Butterfly Point Declined", Toast.LENGTH_SHORT).show()
+                context.sendBroadcast(Intent(ACTION_STATE_CHANGED).setPackage(context.packageName))
             }
         }
     }

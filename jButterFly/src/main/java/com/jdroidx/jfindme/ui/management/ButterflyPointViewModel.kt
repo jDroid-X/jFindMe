@@ -93,4 +93,33 @@ class ButterflyPointViewModel(application: Application) : BaseViewModel(applicat
             loadAllData(context)
         }
     }
+
+    /**
+     * Invites additional connected peers to an existing Butterfly Point.
+     */
+    fun invitePeers(context: Context, pointId: String, newDeviceIds: List<String>) {
+        if (newDeviceIds.isEmpty()) return
+        val selfId = DeviceIdentityHelper.getOrGenerateAgentId(context)
+        ButterflyPointEngine.inviteAdditionalDevices(context, pointId, newDeviceIds, selfId) {
+            loadAllData(context)
+            Unit
+        }
+    }
+
+    /**
+     * Sends a nudge / poke ping to a peer for an active Butterfly Point.
+     */
+    fun nudgePeer(context: Context, targetDeviceId: String, pointName: String) {
+        ButterflyPointEngine.nudgeParticipant(context, targetDeviceId, pointName)
+    }
+
+    /**
+     * Revokes a participant's invitation from an active Butterfly Point.
+     */
+    fun revokePeer(context: Context, pointId: String, targetDeviceId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            ButterflyPointEngine.revokeDeviceInvitation(context, pointId, targetDeviceId)
+            loadAllData(context)
+        }
+    }
 }

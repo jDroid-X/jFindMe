@@ -1,8 +1,11 @@
 package com.jdroidx.jfindme.ui.management;
 
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -36,10 +39,12 @@ import com.jdroidx.jfindme.ui.base.UiScalingMatrixTable;
 import com.jdroidx.jfindme.ui.map.MapActivity;
 import com.jdroidx.jfindme.utils.AngelLoader;
 import com.jdroidx.jfindme.utils.DeviceIdentityHelper;
+import com.jdroidx.jfindme.utils.RegistryManager;
 import com.jdroidx.jfindme.utils.ReverseGeocodeEngine;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -71,6 +76,8 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
     private EditText etPointName;
     private EditText etAddress;
     private TextView tvCoordBadge;
+    private TextView btnPickDateTime;
+    private final Calendar scheduleCal = Calendar.getInstance();
 
     private double selectedLat = 0.0;
     private double selectedLng = 0.0;
@@ -82,6 +89,15 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
     private final Set<String> selectedPeerIds = new HashSet<>();
     private final List<TextView> durationChips = new ArrayList<>();
     private final List<TextView> radiusChips = new ArrayList<>();
+
+    private final android.content.BroadcastReceiver butterflyStateReceiver = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(android.content.Context context, Intent intent) {
+            if (viewModel != null && !isFinishing()) {
+                viewModel.loadAllData(ButterflyPointActivity.this);
+            }
+        }
+    };
 
     @Override
     protected View createLayout() {
@@ -204,11 +220,31 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
         addrRow.addView(btnSearchAddr, findLp);
         studioCard.addView(addrRow);
 
-        TextView btnMyGps = createPillButton("📍 USE MY CURRENT GPS", getCardColor(), getGradientStart(), v -> snapToCurrentUserGps());
+        LinearLayout gpsPresetRow = new LinearLayout(this);
+        gpsPresetRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams gpsLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         gpsLp.setMargins(0, scale(8), 0, scale(18));
-        studioCard.addView(btnMyGps, gpsLp);
+
+        TextView btnMyGps = createPillButton("📍 MY GPS", getCardColor(), getGradientStart(), v -> snapToCurrentUserGps());
+        LinearLayout.LayoutParams myGpsLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+        myGpsLp.setMargins(0, 0, scale(6), 0);
+        gpsPresetRow.addView(btnMyGps, myGpsLp);
+
+        TextView btnPeerGps = createPillButton("👥 PEER GPS", getCardColor(), getGradientStart(), v -> snapToPeerGps());
+        LinearLayout.LayoutParams peerGpsLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+        peerGpsLp.setMargins(scale(6), 0, 0, 0);
+        gpsPresetRow.addView(btnPeerGps, peerGpsLp);
+        studioCard.addView(gpsPresetRow, gpsLp);
+
+        // Date & Time Selector
+        studioCard.addView(createSubLabel("MEETING DATE & TIME"));
+        scheduleCal.setTimeInMillis(System.currentTimeMillis() + 3600_000L);
+        btnPickDateTime = createPillButton("📅 " + formatScheduleLabel(), getCardColor(), getTextColor(), v -> openDateTimePicker());
+        LinearLayout.LayoutParams dtLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dtLp.setMargins(0, scale(8), 0, scale(18));
+        studioCard.addView(btnPickDateTime, dtLp);
 
         // Duration Selector Row
         studioCard.addView(createSubLabel("RENDEZVOUS DURATION"));
@@ -315,6 +351,18 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
 
         viewModel.loadAllData(this);
 
+        // Sync defaults from Settings (RegistryManager)
+        double regRadius = RegistryManager.getButterflyArrivalRadius(this);
+        if (regRadius > 0) {
+            selectedRadiusMeters = regRadius;
+            refreshRadiusChipStyles();
+        }
+        int regExpiryHours = RegistryManager.getButterflyExpiryHours(this);
+        if (regExpiryHours > 0) {
+            selectedDurationMin = regExpiryHours * 60;
+            refreshChipStyles(durationChips, DURATIONS_MIN, selectedDurationMin);
+        }
+
         if (!isFinishing() && !isDestroyed()) {
             SupportMapFragment oldFrag = (SupportMapFragment) getSupportFragmentManager().findFragmentById(ID_MAP_FRAGMENT);
             if (oldFrag != null) {
@@ -324,6 +372,25 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
             getSupportFragmentManager().beginTransaction().add(ID_MAP_FRAGMENT, mapFragment).commitAllowingStateLoss();
             mapFragment.getMapAsync(this);
         }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        android.content.IntentFilter filter = new android.content.IntentFilter("com.jdroidx.jfindme.ACTION_BUTTERFLY_STATE_CHANGED");
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(butterflyStateReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(butterflyStateReceiver, filter);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        try {
+            unregisterReceiver(butterflyStateReceiver);
+        } catch (IllegalArgumentException ignored) {}
     }
 
     @Override
@@ -427,8 +494,48 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
         String address = etAddress != null ? etAddress.getText().toString().trim() : "Pinned Coordinate";
 
         long now = System.currentTimeMillis();
-        long expiry = now + (selectedDurationMin * 60L * 1000L);
+        long schedTs = scheduleCal.getTimeInMillis();
+        if (schedTs <= now) {
+            UiArchitect.showValidationDialog(this, "Invalid Meeting Time", "Meeting date & time must be in the future.", null);
+            return;
+        }
+        int maxDays = RegistryManager.getButterflyMaxAvailabilityDays(this);
+        long maxHorizonMs = now + (maxDays * 24L * 3600L * 1000L);
+        if (schedTs > maxHorizonMs) {
+            UiArchitect.showValidationDialog(this, "Horizon Exceeded", "Meeting time cannot exceed " + maxDays + " days.", null);
+            return;
+        }
+
+        // Duplicate Active Anchor Check
+        List<ButterflyPoint> existingPts = viewModel != null ? viewModel.getActivePoints().getValue() : null;
+        if (existingPts != null) {
+            for (ButterflyPoint existingPt : existingPts) {
+                double dMeters = ButterflyPointEngine.calculateHaversineDistance(
+                        existingPt.getLat(), existingPt.getLng(), selectedLat, selectedLng);
+                if (dMeters < Math.max(50.0, selectedRadiusMeters)) {
+                    UiArchitect.showValidationDialog(this, "Duplicate Butterfly Point",
+                            "An active Butterfly Point (\"" + existingPt.getPointName() + "\") already exists within " + ((int) dMeters) + "m.", null);
+                    return;
+                }
+            }
+        }
+
+        // Max Distance Safety Guard
         String selfId = DeviceIdentityHelper.getOrGenerateAgentId(this);
+        UserLocation myLoc = DeviceRepository.getInstance(this).getDeviceLatestLocation(selfId);
+        if (myLoc != null && (myLoc.getLatitude() != 0.0 || myLoc.getLongitude() != 0.0)) {
+            double distMeters = ButterflyPointEngine.calculateHaversineDistance(
+                    myLoc.getLatitude(), myLoc.getLongitude(), selectedLat, selectedLng);
+            double maxDistKm = RegistryManager.getButterflyMaxDistanceKm(this);
+            if (maxDistKm > 0 && distMeters > (maxDistKm * 1000.0)) {
+                UiArchitect.showValidationDialog(this, "Distance Exceeds Limit",
+                        "Selected point is " + ButterflyPointEngine.formatDistance(distMeters, false)
+                                + " away, exceeding the configured max distance of " + ((int) maxDistKm) + " km.", null);
+                return;
+            }
+        }
+
+        long expiry = Math.min(maxHorizonMs, schedTs + (selectedDurationMin * 60L * 1000L));
         String pointId = "BP_" + now;
         String nowStr = String.valueOf(now);
 
@@ -440,7 +547,7 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
         point.setAddress(address);
         point.setLat(selectedLat);
         point.setLng(selectedLng);
-        point.setRendezvousTimestamp(now);
+        point.setRendezvousTimestamp(schedTs);
         point.setExpiryTimestamp(expiry);
         point.setArrivalRadiusMeters(selectedRadiusMeters);
         point.setIconType("BUTTERFLY_STANDARD");
@@ -460,6 +567,18 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
                         AngelLoader.hide(this);
                         Toast.makeText(this, "🦋 Butterfly Point Dispatched!", Toast.LENGTH_SHORT).show();
                         viewModel.loadAllData(this);
+
+        // Sync defaults from Settings (RegistryManager)
+        double regRadius = RegistryManager.getButterflyArrivalRadius(this);
+        if (regRadius > 0) {
+            selectedRadiusMeters = regRadius;
+            refreshRadiusChipStyles();
+        }
+        int regExpiryHours = RegistryManager.getButterflyExpiryHours(this);
+        if (regExpiryHours > 0) {
+            selectedDurationMin = regExpiryHours * 60;
+            refreshChipStyles(durationChips, DURATIONS_MIN, selectedDurationMin);
+        }
                     });
                     return kotlin.Unit.INSTANCE;
                 },
@@ -488,7 +607,7 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
             return;
         }
 
-        SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a", Locale.getDefault());
+        SimpleDateFormat sdf = new SimpleDateFormat("EEE, dd MMM • hh:mm a", Locale.getDefault());
         for (ButterflyPoint pt : points) {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -496,15 +615,20 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
             int p = scale(22);
             card.setPadding(p, p, p, p);
 
+            long diffMs = pt.getRendezvousTimestamp() - System.currentTimeMillis();
+            String timeBadge = diffMs > 0 ? ("In " + (diffMs / 60000L) + "m") : "Overdue";
+
             TextView tvName = new TextView(this);
-            tvName.setText("🦋 " + pt.getPointName() + " • " + (pt.isActive() ? "ACTIVE" : "PAUSED"));
+            tvName.setText("🦋 " + pt.getPointName() + " • " + (pt.isActive() ? "ACTIVE" : "PAUSED") + " (" + timeBadge + ")");
             tvName.setTextColor(getGradientStart());
             tvName.setTypeface(null, Typeface.BOLD);
             UiArchitect.applyText(this, tvName, "TEXT_TITLE");
             card.addView(tvName);
 
             TextView tvAddr = new TextView(this);
-            tvAddr.setText(pt.getAddress() + "\nRadius: " + ((int) pt.getArrivalRadiusMeters()) + "m • Expires: " + sdf.format(new Date(pt.getExpiryTimestamp())));
+            tvAddr.setText(pt.getAddress()
+                    + "\nMeet: " + sdf.format(new Date(pt.getRendezvousTimestamp()))
+                    + " • Radius: " + ((int) pt.getArrivalRadiusMeters()) + "m • Exp: " + sdf.format(new Date(pt.getExpiryTimestamp())));
             tvAddr.setTextColor(getSecondaryTextColor());
             UiArchitect.applyText(this, tvAddr, "TEXT_MINI");
             tvAddr.setPadding(0, scale(8), 0, scale(10));
@@ -512,18 +636,32 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
 
             java.util.Map<String, com.jdroidx.jfindme.data.model.ButterflyDeviceEntry> devs = pt.getDevicesSnapshot();
             if (devs != null && !devs.isEmpty()) {
-                StringBuilder peerSb = new StringBuilder();
+                LinearLayout peersCol = new LinearLayout(this);
+                peersCol.setOrientation(LinearLayout.VERTICAL);
+                peersCol.setPadding(0, 0, 0, scale(10));
                 for (com.jdroidx.jfindme.data.model.ButterflyDeviceEntry d : devs.values()) {
-                    if (peerSb.length() > 0) peerSb.append("  |  ");
+                    com.jdroidx.jfindme.utils.DeviceRagEngine.RagStatus rag =
+                            ButterflyPointEngine.evaluateButterflyRag(this, d, pt.getRendezvousTimestamp());
+                    String ragDot = rag == com.jdroidx.jfindme.utils.DeviceRagEngine.RagStatus.GREEN ? "🟢"
+                            : (rag == com.jdroidx.jfindme.utils.DeviceRagEngine.RagStatus.AMBER ? "🟡"
+                            : (rag == com.jdroidx.jfindme.utils.DeviceRagEngine.RagStatus.RED ? "🔴" : "⚪"));
                     String dName = (d.getDeviceName() != null && !d.getDeviceName().isEmpty()) ? d.getDeviceName() : d.getDeviceId();
-                    peerSb.append("• ").append(dName).append(": ").append(d.getStatus());
+                    String distStr = d.getDistanceMeters() > 0.0
+                            ? (" • " + ButterflyPointEngine.formatDistance(d.getDistanceMeters(), false))
+                            : "";
+                    String etaStr = d.getEtaMinutes() > 0 ? (" (~" + d.getEtaMinutes() + "m ETA)") : "";
+                    String reasonStr = (d.getRagReason() != null && !d.getRagReason().isEmpty())
+                            ? (" [" + d.getRagReason() + "]") : "";
+
+                    TextView tvPeer = new TextView(this);
+                    tvPeer.setText(ragDot + " " + dName + ": " + d.getStatus() + distStr + etaStr + reasonStr + "  ⚙");
+                    tvPeer.setTextColor(getTextColor());
+                    UiArchitect.applyText(this, tvPeer, "TEXT_MINI");
+                    tvPeer.setPadding(0, scale(4), 0, scale(4));
+                    tvPeer.setOnClickListener(v -> showPeerSopDialog(pt, d));
+                    peersCol.addView(tvPeer);
                 }
-                TextView tvPeers = new TextView(this);
-                tvPeers.setText(peerSb.toString());
-                tvPeers.setTextColor(getTextColor());
-                UiArchitect.applyText(this, tvPeers, "TEXT_MINI");
-                tvPeers.setPadding(0, 0, 0, scale(12));
-                card.addView(tvPeers);
+                card.addView(peersCol);
             }
 
             LinearLayout actionsRow = new LinearLayout(this);
@@ -534,6 +672,8 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
                 mapIntent.putExtra("EXTRA_FOCUS_BUTTERFLY_POINT_ID", pt.getPointId());
                 startActivity(mapIntent);
             }));
+            actionsRow.addView(createActionBadge("NAVIGATE", Color.parseColor("#0EA5E9"), Color.WHITE, v -> openTurnByTurnNavigation(pt)));
+            actionsRow.addView(createActionBadge("+ INVITE", getCardColor(), getGradientStart(), v -> showInviteMorePeersDialog(pt)));
             actionsRow.addView(createActionBadge("+30m", getCardColor(), getGradientStart(), v -> {
                 viewModel.extendPoint(this, pt.getPointId(), 30L);
                 Toast.makeText(this, "Extended by 30 mins", Toast.LENGTH_SHORT).show();
@@ -748,6 +888,157 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
         refreshRadiusChipStyles();
         if (googleMap != null) {
             renderMapPreviewPin();
+        }
+    }
+
+    /**
+     * Multi-select dialog to invite additional connected peers to an active Butterfly Point.
+     */
+    private void showInviteMorePeersDialog(ButterflyPoint pt) {
+        if (pt == null || viewModel == null) return;
+        List<ButterflyPointViewModel.PeerCandidate> allPeers = viewModel.getPeers().getValue();
+        if (allPeers == null || allPeers.isEmpty()) {
+            Toast.makeText(this, "No connected peers available to invite.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Set<String> alreadyInvited = new HashSet<>();
+        if (pt.getDevicesSnapshot() != null) {
+            for (String k : pt.getDevicesSnapshot().keySet()) {
+                alreadyInvited.add(DeviceIdentityHelper.toCanonicalAgentId(k));
+            }
+        }
+        List<ButterflyPointViewModel.PeerCandidate> uninvited = new ArrayList<>();
+        for (ButterflyPointViewModel.PeerCandidate c : allPeers) {
+            if (!alreadyInvited.contains(DeviceIdentityHelper.toCanonicalAgentId(c.getUid()))) {
+                uninvited.add(c);
+            }
+        }
+        if (uninvited.isEmpty()) {
+            Toast.makeText(this, "All connected devices are already invited.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[uninvited.size()];
+        boolean[] checked = new boolean[uninvited.size()];
+        for (int i = 0; i < uninvited.size(); i++) {
+            ButterflyPointViewModel.PeerCandidate c = uninvited.get(i);
+            labels[i] = c.getDisplayName() + " (" + c.getRole() + ")";
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Invite Peers to " + pt.getPointName())
+                .setMultiChoiceItems(labels, checked, (dialog, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("INVITE", (dialog, which) -> {
+                    List<String> toInvite = new ArrayList<>();
+                    for (int i = 0; i < uninvited.size(); i++) {
+                        if (checked[i]) toInvite.add(uninvited.get(i).getUid());
+                    }
+                    if (toInvite.isEmpty()) {
+                        Toast.makeText(this, "Select at least 1 peer.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    viewModel.invitePeers(this, pt.getPointId(), toInvite);
+                    Toast.makeText(this, "Invited " + toInvite.size() + " peer(s).", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("CANCEL", null)
+                .show();
+    }
+
+    private String formatScheduleLabel() {
+        SimpleDateFormat sdf = new SimpleDateFormat("EEE, dd MMM yyyy @ HH:mm", Locale.getDefault());
+        return sdf.format(scheduleCal.getTime());
+    }
+
+    private void openDateTimePicker() {
+        new DatePickerDialog(this, (dp, year, month, day) -> {
+            scheduleCal.set(Calendar.YEAR, year);
+            scheduleCal.set(Calendar.MONTH, month);
+            scheduleCal.set(Calendar.DAY_OF_MONTH, day);
+            new TimePickerDialog(this, (tp, hour, minute) -> {
+                scheduleCal.set(Calendar.HOUR_OF_DAY, hour);
+                scheduleCal.set(Calendar.MINUTE, minute);
+                if (btnPickDateTime != null) {
+                    btnPickDateTime.setText("📅 " + formatScheduleLabel());
+                }
+            }, scheduleCal.get(Calendar.HOUR_OF_DAY), scheduleCal.get(Calendar.MINUTE), true).show();
+        }, scheduleCal.get(Calendar.YEAR), scheduleCal.get(Calendar.MONTH), scheduleCal.get(Calendar.DAY_OF_MONTH)).show();
+    }
+
+    private void snapToPeerGps() {
+        List<ButterflyPointViewModel.PeerCandidate> peers = viewModel != null ? viewModel.getPeers().getValue() : null;
+        if (peers == null || peers.isEmpty()) {
+            Toast.makeText(this, "No connected peers available.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[peers.size()];
+        for (int i = 0; i < peers.size(); i++) {
+            labels[i] = peers.get(i).getDisplayName() + " (" + peers.get(i).getRole() + ")";
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Snap Pin to Peer GPS")
+                .setItems(labels, (dialog, which) -> {
+                    ButterflyPointViewModel.PeerCandidate chosen = peers.get(which);
+                    UserLocation loc = DeviceRepository.getInstance(this).getDeviceLatestLocation(chosen.getUid());
+                    if (loc == null || (loc.getLatitude() == 0.0 && loc.getLongitude() == 0.0)) {
+                        Toast.makeText(this, "No GPS fix available for " + chosen.getDisplayName(), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    selectedLat = loc.getLatitude();
+                    selectedLng = loc.getLongitude();
+                    updateCoordBadge();
+                    renderMapPreviewPin();
+                    ReverseGeocodeEngine.resolveAddress(this, selectedLat, selectedLng, addr -> runOnUiThread(() -> {
+                        if (addr != null && !addr.isEmpty() && etAddress != null) {
+                            etAddress.setText(addr);
+                        }
+                    }));
+                })
+                .setNegativeButton("CANCEL", null)
+                .show();
+    }
+
+    private void showPeerSopDialog(ButterflyPoint pt, com.jdroidx.jfindme.data.model.ButterflyDeviceEntry dev) {
+        String dName = (dev.getDeviceName() != null && !dev.getDeviceName().isEmpty()) ? dev.getDeviceName() : dev.getDeviceId();
+        String status = dev.getStatus() != null ? dev.getStatus() : "";
+        boolean isRevoked = ButterflyPointDeviceMapTable.STATUS_REVOKED.equalsIgnoreCase(status);
+        boolean canReinvite = isRevoked
+                || ButterflyPointDeviceMapTable.STATUS_PENDING.equalsIgnoreCase(status)
+                || ButterflyPointDeviceMapTable.STATUS_TIMED_OUT.equalsIgnoreCase(status);
+
+        List<UiArchitect.OptionItem> opts = new ArrayList<>();
+        opts.add(new UiArchitect.OptionItem("🔔 Nudge / Poke Node", "Send arrival reminder ping to " + dName, android.R.drawable.ic_popup_reminder));
+        if (canReinvite) {
+            opts.add(new UiArchitect.OptionItem("🔄 Re-invite Peer", "Resend Butterfly Point invitation to " + dName, android.R.drawable.ic_menu_send));
+        }
+        if (!isRevoked) {
+            opts.add(new UiArchitect.OptionItem("❌ Revoke Invitation", "Remove " + dName + " from this rendezvous", android.R.drawable.ic_delete));
+        }
+        UiArchitect.showRichOptionsDialog(this, "SOP: " + dName, opts.toArray(new UiArchitect.OptionItem[0]), (idx, label) -> {
+            if (label.contains("Nudge")) {
+                viewModel.nudgePeer(this, dev.getDeviceId(), pt.getPointName());
+                Toast.makeText(this, "Nudge sent to " + dName, Toast.LENGTH_SHORT).show();
+            } else if (label.contains("Re-invite")) {
+                viewModel.invitePeers(this, pt.getPointId(), java.util.Collections.singletonList(dev.getDeviceId()));
+                Toast.makeText(this, "Re-invited " + dName, Toast.LENGTH_SHORT).show();
+            } else if (label.contains("Revoke")) {
+                UiArchitect.showConfirmationDialog(this, "Revoke Invitation",
+                        "Revoke rendezvous invitation for " + dName + "?", "REVOKE", "KEEP",
+                        () -> viewModel.revokePeer(this, pt.getPointId(), dev.getDeviceId()), null);
+            }
+        });
+    }
+
+    private void openTurnByTurnNavigation(ButterflyPoint pt) {
+        try {
+            Uri uri = Uri.parse("google.navigation:q=" + pt.getLat() + "," + pt.getLng());
+            Intent navIntent = new Intent(Intent.ACTION_VIEW, uri);
+            navIntent.setPackage("com.google.android.apps.maps");
+            startActivity(navIntent);
+        } catch (Exception ex) {
+            try {
+                Uri fallback = Uri.parse("geo:" + pt.getLat() + "," + pt.getLng() + "?q=" + pt.getLat() + "," + pt.getLng() + "(" + Uri.encode(pt.getPointName()) + ")");
+                startActivity(new Intent(Intent.ACTION_VIEW, fallback));
+            } catch (Exception ex2) {
+                Toast.makeText(this, "Unable to launch navigation: " + ex2.getMessage(), Toast.LENGTH_SHORT).show();
+            }
         }
     }
 }

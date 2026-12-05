@@ -478,7 +478,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         btnHistory.setClickable(true);
         btnHistory.setOnClickListener(v -> {
             triggerHapticFeedback();
-            showDeviceSharingHistoryDialog();
+            startActivity(new Intent(this, DeviceSharingActivity.class));
         });
         header.addView(btnHistory);
 
@@ -497,76 +497,6 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         header.addView(btnSync);
 
         return header;
-    }
-
-    /**
-     * 📜 Displays comprehensive Device Sharing History & Audit Trail.
-     */
-    private void showDeviceSharingHistoryDialog() {
-        java.util.List<java.util.Map<String, Object>> history = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this).getDeviceSharingHistory();
-        
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("📜 Device Sharing Audit History (" + history.size() + ")");
-
-        if (history.isEmpty()) {
-            builder.setMessage("No device sharing transactions recorded yet.\n\nTransactions and silent handshakes will appear here automatically.");
-            builder.setPositiveButton("CLOSE", null);
-            showSafeDialog(builder.create());
-            return;
-        }
-
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout listRoot = new LinearLayout(this);
-        listRoot.setOrientation(LinearLayout.VERTICAL);
-        int pad = scale(16);
-        listRoot.setPadding(pad, pad, pad, pad);
-
-        for (java.util.Map<String, Object> item : history) {
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            UiArchitect.applyCard(this, card, "CARD_STANDARD");
-            card.setPadding(scale(12), scale(10), scale(12), scale(10));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.setMargins(0, 0, 0, scale(10));
-            card.setLayoutParams(lp);
-
-            String stage = String.valueOf(item.get("new_stage"));
-            String actor = String.valueOf(item.get("actor_device_id"));
-            String recipient = String.valueOf(item.get("recipient_device_id"));
-            String role = String.valueOf(item.get("relationship_type"));
-            String reason = String.valueOf(item.get("notes_or_reason"));
-            String time = String.valueOf(item.get("forensic_timestamp"));
-
-            TextView tvTitle = new TextView(this);
-            String badge = "ACTIVE".equalsIgnoreCase(stage) ? "🟢 ACTIVE" : ("TIMED_OUT".equalsIgnoreCase(stage) ? "🔴 TIMED OUT" : ("REVOKED".equalsIgnoreCase(stage) ? "⚪ REVOKED" : "🟡 " + stage));
-            tvTitle.setText(badge + " • Role: " + role);
-            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
-            tvTitle.setTextColor(getTextColor());
-            tvTitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
-            card.addView(tvTitle);
-
-            TextView tvFlow = new TextView(this);
-            tvFlow.setText("Peer: " + actor + " ➔ " + recipient + " | " + time);
-            tvFlow.setTextColor(getSecondaryTextColor());
-            tvFlow.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
-            card.addView(tvFlow);
-
-            if (reason != null && !reason.isEmpty() && !reason.equals("null")) {
-                TextView tvNotes = new TextView(this);
-                tvNotes.setText("Details: " + reason);
-                tvNotes.setTextColor(getSecondaryTextColor());
-                tvNotes.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
-                tvNotes.setPadding(0, scale(4), 0, 0);
-                card.addView(tvNotes);
-            }
-
-            listRoot.addView(card);
-        }
-
-        scroll.addView(listRoot);
-        builder.setView(scroll);
-        builder.setPositiveButton("DONE", null);
-        showSafeDialog(builder.create());
     }
 
     private View buildCompactIdentityStrip() {

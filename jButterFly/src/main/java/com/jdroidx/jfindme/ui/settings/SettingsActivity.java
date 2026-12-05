@@ -4190,10 +4190,9 @@ public class SettingsActivity extends BaseActivityJava {
                 dialog.dismiss();
                 if (which >= 0 && which < roles.length) {
                     String chosenRole = roles[which];
-                    RegistryManager.setRoleFamily(this, chosenRole);
-                    if (chosenRole.equalsIgnoreCase("Friend")) {
-                        RegistryManager.setRoleFriend(this, chosenRole);
-                    }
+                    boolean isFriendRole = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(chosenRole);
+                    RegistryManager.setRoleFamily(this, isFriendRole ? "None" : chosenRole);
+                    RegistryManager.setRoleFriend(this, isFriendRole ? chosenRole : "None");
                     try {
                         String selfAgent = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
                         com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this)

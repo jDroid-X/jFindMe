@@ -1316,8 +1316,9 @@ public class PersonDetailsActivity extends BaseActivityJava {
         String existingFam = (currentRoleFamily != null && !currentRoleFamily.isEmpty() && !currentRoleFamily.equals("None")) ? currentRoleFamily : getIntent().getStringExtra("TARGET_ROLE_FAMILY");
         String existingFri = (currentRoleFriend != null && !currentRoleFriend.isEmpty() && !currentRoleFriend.equals("None")) ? currentRoleFriend : getIntent().getStringExtra("TARGET_ROLE_FRIEND");
         String fallbackRole = getIntent().getStringExtra("TARGET_ROLE");
-        if (existingFam == null && fallbackRole != null && !fallbackRole.toLowerCase().contains("friend")) existingFam = fallbackRole;
-        if (existingFri == null && fallbackRole != null && fallbackRole.toLowerCase().contains("friend")) existingFri = fallbackRole;
+        boolean isFallbackFriend = fallbackRole != null && com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(fallbackRole);
+        if (existingFam == null && fallbackRole != null && !isFallbackFriend) existingFam = fallbackRole;
+        if (existingFri == null && fallbackRole != null && isFallbackFriend) existingFri = fallbackRole;
 
         payload.put("role_family", existingFam != null ? existingFam : "None"); 
         payload.put("role_friend", existingFri != null ? existingFri : "None");

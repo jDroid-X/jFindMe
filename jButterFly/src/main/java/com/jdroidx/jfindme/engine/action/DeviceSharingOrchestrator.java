@@ -471,4 +471,283 @@ public final class DeviceSharingOrchestrator {
             }
         }
     }
+
+    /**
+     * 📲 Unified SSOT Incoming Invitation Accept / Decline (B8 fix).
+     */
+    public static void acceptInvitation(BaseActivityJava activity, String shareId, String sharerName, Runnable onDone) {
+        if (activity == null || shareId == null) return;
+        String selfDevId = DeviceIdentityHelper.getOrGenerateAgentId(activity);
+        PairingRepository.acceptDeviceSharingInvitation(activity, shareId, selfDevId, "Accepted by recipient");
+        MasterDataSyncSentinel.notifyMasterDataChanged(activity, MasterDataSyncSentinel.CATEGORY_ROSTER, MasterDataSyncSentinel.TYPE_UPSERT, shareId);
+        UiArchitect.showSlideNotificationBanner(activity, "DEVICE SHARING ACCEPTED", "Synced with " + sharerName, false, 3500, null, null);
+        if (onDone != null) onDone.run();
+    }
+
+    public static void declineInvitation(BaseActivityJava activity, String shareId, String sharerName, Runnable onDone) {
+        if (activity == null || shareId == null) return;
+        String selfDevId = DeviceIdentityHelper.getOrGenerateAgentId(activity);
+        PairingRepository.declineDeviceSharingInvitation(activity, shareId, selfDevId, "Declined by recipient");
+        MasterDataSyncSentinel.notifyMasterDataChanged(activity, MasterDataSyncSentinel.CATEGORY_ROSTER, MasterDataSyncSentinel.TYPE_UPSERT, shareId);
+        UiArchitect.showSlideNotificationBanner(activity, "INVITATION DECLINED", "Sharing request from " + sharerName + " was declined.", false, 3000, null, null);
+        if (onDone != null) onDone.run();
+    }
+
+    /**
+     * 🔑 Unified SSOT 1-Code Multi-Device Pairing Generator (B5 fix).
+     * Always prompts Step 2 Family/Friends Role via DeviceRoleCatalog (never hardcodes "MEMBER").
+     */
+    public static void generateMultiDevicePairingCode(BaseActivityJava activity, String targetUid, String targetName) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        String selfAgentId = DeviceIdentityHelper.getOrGenerateAgentId(activity);
+        String myGrp = RegistryManager.getEffectiveActiveGroup(activity);
+        UiArchitect.showFamilyVsFriendsRoleDialog(activity, "Pairing Code Scenario: Family or Friends?", roleEntry -> {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            String selectedRole = roleEntry.getTitle();
+            AngelLoader.show(activity);
+            AngelLoader.setStatus(activity, "Generating " + selectedRole + " Pairing Code...");
+            PairingRepository.startMultiDevicePairingSession(
+                selfAgentId,
+                targetUid,
+                myGrp,
+                selectedRole,
+                5,
+                code -> {
+                    activity.runOnUiThread(() -> {
+                        if (activity.isFinishing() || activity.isDestroyed()) return;
+                        AngelLoader.hide(activity);
+                        if (code == null || code.trim().isEmpty()) {
+                            UiArchitect.showValidationDialog(activity, "Generation Failed", "Unable to generate pairing code. Please check network connection.", null);
+                            return;
+                        }
+                        String msg = "6-Digit Pairing Code: " + code + "\nRole: " + roleEntry.getIcon() + " " + selectedRole
+                            + "\n\nAll 3/4/5 devices can enter this exact same code simultaneously in Network Gateway to attach to "
+                            + targetName + " in circle [" + myGrp + "].\n\nCode valid for 30 minutes.";
+                        UiArchitect.showConfirmationDialog(activity, "Multi-Device Pairing Code", msg, "Copy Code", "Done", () -> {
+                            android.content.ClipboardManager cm = (android.content.ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                            if (cm != null) {
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Pairing Code", code));
+                            }
+                            Toast.makeText(activity, "📋 Code Copied: " + code, Toast.LENGTH_SHORT).show();
+                        }, null);
+                    });
+                }
+            );
+        });
+    }
+
+    /**
+     * 📱 Unified SSOT Multi-Device Batch Fleet Link (B4 fix).
+     * Uses DeviceRoleCatalog SSOT roles + Step 3 Permissions (DEFAULT_SHARING_GPS / SOS) instead of hardcoded role arrays.
+     */
+    public static void openBatchFleetLinkFlow(
+        BaseActivityJava activity,
+        String targetUid,
+        String targetName,
+        List<Pair<String, String>> candidates,
+        Runnable onComplete
+    ) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        List<DeviceRoleEntry> catalogRoles = com.jdroidx.jfindme.data.model.DeviceRoleCatalog.INSTANCE.getAllRoles();
+        String[] roleTitles = new String[catalogRoles.size()];
+        for (int i = 0; i < catalogRoles.size(); i++) {
+            DeviceRoleEntry e = catalogRoles.get(i);
+            roleTitles[i] = e.getIcon() + " " + e.getTitle();
+        }
+
+        if (candidates == null || candidates.isEmpty()) {
+            UiArchitect.showInputPromptDialog(activity, "Connect Another Device", "Enter Agent ID / Hardware Token of device to connect with " + targetName + ":", "", manualId -> {
+                if (manualId != null && !manualId.trim().isEmpty()) {
+                    String cleanId = FirebaseComm.sanitizeAgentId(manualId);
+                    openBatchStep3AndExecute(activity, targetUid, targetName, Collections.singletonList(cleanId), Collections.singletonList("Co-Parent / Guardian"), true, onComplete);
+                } else {
+                    UiArchitect.showValidationDialog(activity, "Invalid ID", "Target Agent ID cannot be empty.", null);
+                }
+            });
+            return;
+        }
+
+        UiArchitect.showCompoundDeviceRoleDialog(activity, targetUid, targetName, candidates, roleTitles, (selectedDeviceIds, selectedRoles) -> {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            String primaryRaw = !selectedRoles.isEmpty() ? selectedRoles.get(0) : "Co-Parent / Guardian";
+            String cleanPrimary = primaryRaw.replaceAll("[^a-zA-Z /]", "").trim();
+            DeviceRoleEntry matched = com.jdroidx.jfindme.data.model.DeviceRoleCatalog.INSTANCE.getRoleById(cleanPrimary);
+            boolean isFam = matched == null || matched.isFamily();
+            openBatchStep3AndExecute(activity, targetUid, targetName, selectedDeviceIds, selectedRoles, isFam, onComplete);
+        });
+    }
+
+    private static void openBatchStep3AndExecute(
+        BaseActivityJava activity,
+        String sourceUid,
+        String sourceName,
+        List<String> targetIds,
+        List<String> roles,
+        boolean isFamily,
+        Runnable onComplete
+    ) {
+        String primaryRole = !roles.isEmpty() ? roles.get(0).replaceAll("[^a-zA-Z /]", "").trim() : "Member";
+        UiArchitect.showStep3SharingPermissionsDialog(
+            activity,
+            sourceName,
+            targetIds.size() + " Device(s)",
+            primaryRole,
+            primaryRole,
+            isFamily,
+            isFamily ? "🛡️" : "🤝",
+            "Batch mesh sharing permissions for " + targetIds.size() + " selected device(s).",
+            (allowGps, allowSos) -> executeBatchDeviceConnection(activity, sourceUid, sourceName, targetIds, roles, allowGps, allowSos, onComplete),
+            null
+        );
+    }
+
+    private static void executeBatchDeviceConnection(
+        BaseActivityJava activity,
+        String sourceUid,
+        String sourceName,
+        List<String> targetIds,
+        List<String> roles,
+        boolean allowGps,
+        boolean allowSos,
+        Runnable onComplete
+    ) {
+        ConnectivityManager cm = (ConnectivityManager) activity.getSystemService(Context.CONNECTIVITY_SERVICE);
+        NetworkInfo netInfo = (cm != null) ? cm.getActiveNetworkInfo() : null;
+        if (netInfo == null || !netInfo.isConnected()) {
+            AngelLoader.hide(activity);
+            UiArchitect.showConfirmationDialog(
+                activity,
+                "📡 No Internet Connection Detected",
+                "Batch Device Sharing requires an active internet connection.\n\nWould you like to switch to Offline P2P Gateway?",
+                "Open P2P Gateway",
+                "Cancel",
+                () -> {
+                    Intent p2pIntent = new Intent(activity, NetworkGatewayActivity.class);
+                    p2pIntent.putExtra("SELECT_TAB", NetworkGatewayActivity.TAB_NEARBY_P2P);
+                    activity.startActivity(p2pIntent);
+                },
+                null
+            );
+            return;
+        }
+
+        int permMask = (allowGps ? PrivacyEngine.PERM_GPS : 0x00) | (allowSos ? PrivacyEngine.PERM_SIREN : 0x00);
+        DeviceRepository repo = DeviceRepository.getInstance(activity);
+        String selfDevId = DeviceIdentityHelper.getOrGenerateAgentId(activity);
+        String cleanSrc = FirebaseComm.sanitizeAgentId(sourceUid);
+        String primaryRole = !roles.isEmpty() ? roles.get(0).replaceAll("[^a-zA-Z /]", "").trim() : "Member";
+        if (primaryRole.isEmpty()) primaryRole = "Member";
+        for (int i = 0; i < targetIds.size(); i++) {
+            String cleanT = FirebaseComm.sanitizeAgentId(targetIds.get(i));
+            String perDevRole = (i < roles.size() && roles.get(i) != null)
+                ? roles.get(i).replaceAll("[^a-zA-Z /]", "").trim()
+                : primaryRole;
+            if (perDevRole.isEmpty()) perDevRole = primaryRole;
+            repo.updateMemberPermissionsMask(cleanT, permMask);
+            repo.upsertDeviceSharing("DSH_" + cleanSrc + "_" + cleanT, selfDevId, cleanSrc, cleanT, perDevRole, permMask, "REQUESTED", false);
+        }
+
+        String myGrp = RegistryManager.getEffectiveActiveGroup(activity);
+        AngelLoader.show(activity);
+        AngelLoader.setStatus(activity, "Connecting " + targetIds.size() + " devices with 24h sync...");
+
+        PairingRepository.executeClosedLoopBatchDeviceSharing(
+            activity,
+            myGrp,
+            cleanSrc,
+            targetIds,
+            roles,
+            new PairingRepository.BatchDeviceSharingSyncCallback() {
+                @Override
+                public void onBatchDispatched(String syncSessionId, int totalDevices) {
+                    activity.runOnUiThread(() -> AngelLoader.setStatus(activity, "Dispatched 24h sync to " + totalDevices + " devices... Awaiting ACKs..."));
+                }
+
+                @Override
+                public void onBatchProgress(int syncedCount, int totalDevices) {
+                    activity.runOnUiThread(() -> AngelLoader.setStatus(activity, "Synchronized " + syncedCount + " of " + totalDevices + " devices..."));
+                }
+
+                @Override
+                public void onBatchComplete(int syncedCount, int totalDevices, long latencyMs) {
+                    activity.runOnUiThread(() -> {
+                        AngelLoader.hide(activity);
+                        MasterDataSyncSentinel.notifyMasterDataChanged(activity, MasterDataSyncSentinel.CATEGORY_ROSTER, MasterDataSyncSentinel.TYPE_UPSERT, cleanSrc);
+                        if (onComplete != null) onComplete.run();
+                        String msg = "Successfully synchronized all " + syncedCount + " devices (" + latencyMs + "ms).";
+                        UiArchitect.showSlideNotificationBanner(activity, "BATCH SHARING COMPLETE", msg, false, 4500, null, null);
+                        Toast.makeText(activity, "✅ " + msg, Toast.LENGTH_LONG).show();
+                    });
+                }
+
+                @Override
+                public void onBatchTimeout(int syncedCount, int totalDevices, String diagnosticReason) {
+                    activity.runOnUiThread(() -> {
+                        AngelLoader.hide(activity);
+                        MasterDataSyncSentinel.notifyMasterDataChanged(activity, MasterDataSyncSentinel.CATEGORY_ROSTER, MasterDataSyncSentinel.TYPE_UPSERT, cleanSrc);
+                        if (onComplete != null) onComplete.run();
+                        String msg = "Command delivered to Cloud SSOT. " + syncedCount + " of " + totalDevices + " confirmed; remaining queued for 24h sync.";
+                        UiArchitect.showSlideNotificationBanner(activity, "BATCH SYNC QUEUED (24H)", msg, false, 5500, null, null);
+                        Toast.makeText(activity, "⏳ " + syncedCount + "/" + totalDevices + " confirmed; offline devices queued for 24h sync", Toast.LENGTH_LONG).show();
+                    });
+                }
+
+                @Override
+                public void onBatchFailed(String errorMessage) {
+                    activity.runOnUiThread(() -> {
+                        AngelLoader.hide(activity);
+                        UiArchitect.showValidationDialog(activity, "Batch Sync Failed", errorMessage, null);
+                    });
+                }
+            },
+            permMask
+        );
+    }
+
+    /**
+     * 👨‍👩‍👧 Unified SSOT Co-Parent / Co-Guardian Linkage (B6 fix).
+     * Records into device_sharing table + MasterDataSyncSentinel alongside PairingRepository.linkCoParentToChild.
+     */
+    public static void linkCoParent(
+        BaseActivityJava activity,
+        String coParentId,
+        String coParentName,
+        String childUid,
+        String childName,
+        Runnable onDone
+    ) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        String selfAgentId = DeviceIdentityHelper.getOrGenerateAgentId(activity);
+        String myGrp = RegistryManager.getEffectiveActiveGroup(activity);
+        String cleanCoParent = FirebaseComm.sanitizeAgentId(coParentId);
+        String cleanChild = FirebaseComm.sanitizeAgentId(childUid);
+        AngelLoader.show(activity);
+        AngelLoader.setStatus(activity, "Linking Co-Parent to " + childName + "...");
+
+        PairingRepository.linkCoParentToChild(
+            myGrp,
+            cleanCoParent,
+            cleanChild,
+            coParentName,
+            childName,
+            (success, errorMsg) -> {
+                activity.runOnUiThread(() -> {
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                    AngelLoader.hide(activity);
+                    if (Boolean.TRUE.equals(success)) {
+                        DeviceRepository repo = DeviceRepository.getInstance(activity);
+                        repo.logCoGuardianPairing(cleanCoParent, cleanChild, selfAgentId);
+                        String shareId = "DSH_" + cleanCoParent + "_" + cleanChild;
+                        repo.upsertDeviceSharing(shareId, selfAgentId, cleanCoParent, cleanChild, "Co-Parent / Guardian", PrivacyEngine.PERM_GPS | PrivacyEngine.PERM_SIREN, "ACTIVE", true);
+                        MasterDataSyncSentinel.notifyMasterDataChanged(activity, MasterDataSyncSentinel.CATEGORY_ROSTER, MasterDataSyncSentinel.TYPE_UPSERT, shareId);
+                        UiArchitect.showSlideNotificationBanner(activity, "CO-GUARDIAN LINKED", coParentName + " is now linked as co-guardian for " + childName + "!", false, 4000, null, null);
+                        Toast.makeText(activity, "✅ Co-Guardian relationship established for " + childName + "!", Toast.LENGTH_LONG).show();
+                        if (onDone != null) onDone.run();
+                    } else {
+                        UiArchitect.showValidationDialog(activity, "Link Failed", "Unable to link co-parent: " + (errorMsg != null ? errorMsg : "Unknown error"), null);
+                    }
+                });
+            }
+        );
+    }
 }

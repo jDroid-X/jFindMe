@@ -48,6 +48,9 @@ import java.util.concurrent.Executors;
  */
 public class DeviceSharingActivity extends BaseActivityJava {
 
+    public static final String EXTRA_TARGET_UID = "EXTRA_TARGET_UID";
+    public static final String EXTRA_TARGET_NAME = "EXTRA_TARGET_NAME";
+
     private static final int TAB_ALL = 0;
     private static final int TAB_ACTIVE = 1;
     private static final int TAB_PENDING = 2;
@@ -167,6 +170,20 @@ public class DeviceSharingActivity extends BaseActivityJava {
             registerReceiver(syncReceiver, filter);
         }
         DeviceSharingOrchestrator.syncCloudAcksAndRefresh(this, this::loadAndRender);
+        Intent launchIntent = getIntent();
+        if (launchIntent != null && launchIntent.hasExtra(EXTRA_TARGET_UID)) {
+            String targetUid = launchIntent.getStringExtra(EXTRA_TARGET_UID);
+            String targetName = launchIntent.getStringExtra(EXTRA_TARGET_NAME);
+            launchIntent.removeExtra(EXTRA_TARGET_UID);
+            if (targetUid != null && !targetUid.trim().isEmpty()) {
+                String safeName = (targetName != null && !targetName.trim().isEmpty()) ? targetName : targetUid;
+                getWindow().getDecorView().post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        DeviceSharingOrchestrator.openStep1PickDeviceC(this, targetUid, safeName, null, this::loadAndRender);
+                    }
+                });
+            }
+        }
     }
 
     @Override
@@ -214,9 +231,10 @@ public class DeviceSharingActivity extends BaseActivityJava {
 
     private void loadAndRender() {
         dbExecutor.execute(() -> {
+            com.jdroidx.jfindme.data.repository.DeviceRepository repo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
             DatabaseHelper db = DatabaseHelper.getInstance(this);
-            List<DeviceSharingRecord> records = db.getAllDeviceSharingRecords();
-            List<Map<String, Object>> history = db.getDeviceSharingHistory();
+            List<DeviceSharingRecord> records = repo.getAllDeviceSharingRecords();
+            List<Map<String, Object>> history = repo.getDeviceSharingHistory();
             String selfDevId = DeviceIdentityHelper.getOrGenerateAgentId(this);
 
             runOnUiThread(() -> {

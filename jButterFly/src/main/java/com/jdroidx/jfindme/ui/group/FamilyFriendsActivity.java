@@ -1109,7 +1109,22 @@ public class FamilyFriendsActivity extends BaseActivityJava {
      * Step 3: Closed-Loop Angel Butterfly Handshake with physical peer ACK and retry/exit watchdog
      */
     private void showDeviceSharingHubForNode(RosterNode node) {
-        showConnectBToCDialogForNode(node);
+        if (node == null || node.getUid() == null || !isSafe()) return;
+        String devBUid = node.getUid();
+        String devBName = (node.getDisplayName() != null) ? node.getDisplayName() : "Device " + devBUid;
+        Intent intent = new Intent(this, DeviceSharingActivity.class);
+        intent.putExtra(DeviceSharingActivity.EXTRA_TARGET_UID, devBUid);
+        intent.putExtra(DeviceSharingActivity.EXTRA_TARGET_NAME, devBName);
+        startActivity(intent);
+    }
+
+    private void refreshRosterAfterShare() {
+        if (!isSafe()) return;
+        if (activeTab == TAB_FAMILY) renderFamilyTab();
+        else renderFriendsTab();
+        if (viewModel != null) {
+            viewModel.initializeCloudSync(this);
+        }
     }
 
     // [Variables] devBUid, devBName, myGrp, candidates, items | [Constants] None | [Dependencies] DeviceRepository, PairingRepository, UiArchitect, AngelLoader | [Integration Points] FamilyFriendsActivity
@@ -1181,337 +1196,13 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         showSafeDialog(unlinkDialog);
     }
 
-    // [Variables] selfAgentId, myGrp, code, msg | [Constants] None | [Dependencies] PairingRepository, AngelLoader, UiArchitect | [Integration Points] FamilyFriendsActivity, NetworkGatewayActivity
-    private void generateMultiDevicePairingCodeForNode(String targetUid, String targetName) {
-        String selfAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
-        String myGrp = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(this);
-        com.jdroidx.jfindme.utils.AngelLoader.show(this);
-        com.jdroidx.jfindme.utils.AngelLoader.setStatus(this, "Generating Multi-Device Pairing Code...");
-
-        com.jdroidx.jfindme.data.repository.PairingRepository.startMultiDevicePairingSession(
-            selfAgentId,
-            targetUid,
-            myGrp,
-            "MEMBER",
-            5,
-            code -> {
-                runOnUiThread(() -> {
-                    if (!isSafe()) return;
-                    com.jdroidx.jfindme.utils.AngelLoader.hide(this);
-                    if (code == null || code.trim().isEmpty()) {
-                        UiArchitect.showValidationDialog(this, "Generation Failed", "Unable to generate pairing code. Please check network connection.", null);
-                        return;
-                    }
-                    String msg = "6-Digit Pairing Code: " + code + "\n\nAll 3/4/5 devices can enter this exact same code simultaneously in Network Gateway to attach closely to " + targetName + " in circle [" + myGrp + "].\n\nCode valid for 30 minutes.";
-                    UiArchitect.showConfirmationDialog(this, "Multi-Device Pairing Code", msg, "Copy Code", "Done", () -> {
-                        android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Pairing Code", code));
-                        Toast.makeText(this, "📋 Code Copied: " + code, Toast.LENGTH_SHORT).show();
-                    }, null);
-                });
-            }
-        );
-    }
-
-    private void showConnectBToCDialogForNode(RosterNode node) {
-        if (node == null || node.getUid() == null) return;
-        if (!isSafe()) return;
-        // [Variables] devBUid, devBName, selfAgentId, selfUid, seenIds, candidates, displayList, items | [Constants] None | [Dependencies] DeviceRepository, RegistryManager, FirebaseAuth | [Integration Points] Device Sharing Wizard
-        String devBUid = node.getUid();
-        String devBName = (node.getDisplayName() != null) ? node.getDisplayName() : "Device " + devBUid;
-        String selfAgentId = RegistryManager.getAgentId(this);
-        String selfUid = FirebaseAuth.getInstance().getUid();
-        Set<String> seenIds = new HashSet<>();
-        if (currentRoster != null) {
-            for (RosterNode rn : currentRoster) {
-                if (rn.getUid() != null) seenIds.add(rn.getUid().toUpperCase(Locale.getDefault()));
-            }
-        }
-
-        String selfAgentForUnlink = RegistryManager.getAgentId(this);
-        Set<String> excludedSet = new HashSet<>();
-        excludedSet.add(devBUid);
-        if (selfAgentForUnlink != null && !selfAgentForUnlink.isEmpty()) excludedSet.add(selfAgentForUnlink);
-        List<Pair<String, String>> candidates = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this)
-                .resolveFleetCandidates(excludedSet, java.util.Collections.emptyList(), false, true, null);
-
-        Set<String> connectedToB = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this).getConnectedDeviceIds(devBUid);
-        List<String> displayList = new ArrayList<>();
-        for (Pair<String, String> c : candidates) {
-            boolean isLinked = connectedToB.contains(c.first.toUpperCase(Locale.getDefault()));
-            displayList.add("📱 " + c.second + " (" + c.first + ")" + (isLinked ? " [LINKED - Tap to Manage]" : ""));
-        }
-        final int candidateCount = candidates.size();
-        displayList.add("📋 Multi-Device Fleet Selection (Tickbox Selection)...");
-        displayList.add("👨‍👩‍👧 Link Secondary Parent / Co-Guardian...");
-        displayList.add("🔑 Generate 1-Code Multi-Device Attachment...");
-        displayList.add("⌨️ Enter Device C ID Manually...");
-
-        String[] items = displayList.toArray(new String[0]);
-        android.app.AlertDialog step1Dialog = new android.app.AlertDialog.Builder(this)
-            .setTitle("📱 Device Sharing: Share " + devBName + " (Step 1 of 3)")
-            .setItems(items, (dialog, which) -> {
-                dialog.dismiss();
-                if (!isSafe()) return;
-                if (which < candidateCount) {
-                    Pair<String, String> chosen = candidates.get(which);
-                    boolean isLinked = connectedToB.contains(chosen.first.toUpperCase(Locale.getDefault()));
-                    if (isLinked) {
-                        String[] mngOptions = new String[] {
-                            "🔄 Re-sync / Update Relationship Role",
-                            "🗑️ Remove " + devBName + " from " + chosen.second + " (Unlink Peer)"
-                        };
-                        android.app.AlertDialog mngDialog = new android.app.AlertDialog.Builder(this)
-                            .setTitle("Device Pairing Management: " + devBName + " ↔ " + chosen.second)
-                            .setItems(mngOptions, (mDialog, mWhich) -> {
-                                mDialog.dismiss();
-                                if (!isSafe()) return;
-                                if (mWhich == 0) {
-                                    showRelationshipChoiceDialogForNode(devBUid, devBName, chosen.first, chosen.second);
-                                } else {
-                                    AngelLoader.show(this);
-                                    AngelLoader.setStatus(this, "Unlinking " + devBName + " ↔ " + chosen.second + "...");
-                                    PairingRepository.unlinkPeerDevices(this, RegistryManager.getEffectiveActiveGroup(this), devBUid, chosen.first, (success, err) -> {
-                                        runOnUiThread(() -> {
-                                            if (!isSafe()) return;
-                                            AngelLoader.hide(this);
-                                            if (success) {
-                                                String msg = "Successfully removed " + devBName + " from " + chosen.second + ".";
-                                                UiArchitect.showSlideNotificationBanner(this, "DEVICE UNLINKED", msg, false, 4500, null, null);
-                                                Toast.makeText(this, "✅ " + msg, Toast.LENGTH_LONG).show();
-                                                if (viewModel != null) viewModel.initializeCloudSync(FamilyFriendsActivity.this);
-                                            } else {
-                                                UiArchitect.showValidationDialog(this, "Unlink Failed", err != null ? err : "Failed to unlink devices", null);
-                                            }
-                                        });
-                                        return null;
-                                    });
-                                }
-                            })
-                            .setNegativeButton("CANCEL", null)
-                            .create();
-                        showSafeDialog(mngDialog);
-                    } else {
-                        showRelationshipChoiceDialogForNode(devBUid, devBName, chosen.first, chosen.second);
-                    }
-                } else {
-                    int offset = which - candidateCount;
-                    switch (offset) {
-                        case 0:
-                            showConnectDeviceDialogForNode(node);
-                            break;
-                        case 1:
-                            showLinkCoParentDialog(node);
-                            break;
-                        case 2:
-                            generateMultiDevicePairingCodeForNode(devBUid, devBName);
-                            break;
-                        case 3:
-                        default:
-                            UiArchitect.showInputPromptDialog(this, "Manual Device C Entry", "Enter Device C Agent ID to pair with " + devBName + ":", "", manualId -> {
-                                if (manualId != null && !manualId.trim().isEmpty()) {
-                                    String cleanCId = manualId.trim();
-                                    if (cleanCId.equalsIgnoreCase(devBUid)) {
-                                        UiArchitect.showSlideNotificationBanner(this, "INVALID TARGET DEVICE", "Target Device ID cannot be identical to Source Device (" + devBName + ").", true, 4000, null, null);
-                                        return;
-                                    }
-                                    if (cleanCId.equalsIgnoreCase(selfAgentId) || (selfUid != null && cleanCId.equalsIgnoreCase(selfUid))) {
-                                        UiArchitect.showSlideNotificationBanner(this, "INVALID TARGET DEVICE", "Target Device ID cannot be your own agent ID.", true, 4000, null, null);
-                                        return;
-                                    }
-                                    if (seenIds.contains(cleanCId.toUpperCase())) {
-                                        UiArchitect.showSlideNotificationBanner(this, "DEVICE ALREADY IN CIRCLE", "Device " + cleanCId + " is already in the circle.", true, 4000, null, null);
-                                        return;
-                                    }
-                                    showRelationshipChoiceDialogForNode(devBUid, devBName, cleanCId, "Device " + cleanCId);
-                                }
-                            });
-                            break;
-                    }
-                }
-            })
-            .setNegativeButton("CANCEL", null)
-            .create();
-        showSafeDialog(step1Dialog);
-    }
-
     /**
-     * [Variables] devBUid, devBName, devCUid, devCName, catOptions, familyEntries, friendEntries, familyRoles, friendRoles, chosenEntry, roleB, roleC
-     * [Constants] None
-     * [Dependencies] UiArchitect, AlertDialog, DeviceRoleCatalog, DeviceRoleEntry
-     * [Integration Points] FamilyFriendsActivity, PairingRepository
-     * Step 2: Choose Family vs Friends relationship with role selection from SSOT DeviceRoleCatalog.
-     */
-    private void showRelationshipChoiceDialogForNode(String devBUid, String devBName, String devCUid, String devCName) {
-        UiArchitect.showFamilyVsFriendsRoleDialog(this, "Step 2 of 3: " + devBName + " ↔ " + devCName, chosenEntry -> {
-            if (!isSafe()) return;
-            String roleB;
-            String roleC;
-            if (chosenEntry.isFamily()) {
-                if ("CO_PARENT".equalsIgnoreCase(chosenEntry.getId())) {
-                    roleB = "Guardian";
-                    roleC = "Child";
-                } else if ("DEPENDENT_CHILD".equalsIgnoreCase(chosenEntry.getId())) {
-                    roleB = "Child";
-                    roleC = "Guardian";
-                } else if ("SPOUSE".equalsIgnoreCase(chosenEntry.getId())) {
-                    roleB = "Spouse";
-                    roleC = "Spouse";
-                } else if ("ELDER_CARE".equalsIgnoreCase(chosenEntry.getId())) {
-                    roleB = "Elder Care";
-                    roleC = "Guardian";
-                } else {
-                    roleB = chosenEntry.getTitle();
-                    roleC = chosenEntry.getTitle();
-                }
-            } else {
-                roleB = chosenEntry.getTitle();
-                roleC = chosenEntry.getTitle();
-            }
-            showSharingPermissionsWizardForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, chosenEntry.isFamily(), chosenEntry.getIcon(), chosenEntry.getDescription());
-        });
-    }
-
-    private void showSharingPermissionsWizardForNode(String devBUid, String devBName, String devCUid, String devCName, String roleB, String roleC, boolean isFamily, String icon, String desc) {
-        UiArchitect.showStep3SharingPermissionsDialog(
-            this, devBName, devCName, roleB, roleC, isFamily, icon, desc,
-            (allowGps, allowSos) -> executeDirectBToCConnectionForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, allowGps, allowSos),
-            () -> showRelationshipChoiceDialogForNode(devBUid, devBName, devCUid, devCName)
-        );
-    }
-
-    // [Variables] devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, selfDevId, myGrp, STANDARD_SYNC_TIMEOUT_MS, startTime, isFinished, timeoutHandler, timeoutRunnable, latency, metaMsg, reasonMsg, failMsg
-    // [Constants] STANDARD_SYNC_TIMEOUT_MS
-    // [Dependencies] PairingRepository, DatabaseHelper, FirebaseComm, UiArchitect, AngelLoader, RegistryManager
-    // [Integration Points] FamilyFriendsActivity, MapActivity, PairingRepository
-    // [Variables] devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, selfDevId, myGrp, famRoleB, frRoleB, famRoleC, frRoleC, profUpdateB, profUpdateC, metaMsg | [Constants] None | [Dependencies] PairingRepository, AngelLoader, UiArchitect, DatabaseHelper, FirebaseComm | [Integration Points] FamilyFriendsActivity, PairingRepository, TrackingService, FCMService
-    private void executeDirectBToCConnectionForNode(String devBUid, String devBName, String devCUid, String devCName, String roleB, String roleC, boolean isFamily) {
-        executeDirectBToCConnectionForNode(devBUid, devBName, devCUid, devCName, roleB, roleC, isFamily, true, true);
-    }
-
-    private void executeDirectBToCConnectionForNode(String devBUid, String devBName, String devCUid, String devCName, String roleB, String roleC, boolean isFamily, boolean allowGps, boolean allowSos) {
-        if (!isSafe()) return;
-        String selfDevId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
-        String myGrp = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(this);
-
-        // 🛡️ LOCAL-FIRST OPTIMISTIC COMMIT (OOPS MVC SSOT):
-        // Immediately commit relationship & sharing to SQLite so UI transitions smoothly without popup cycling
-        com.jdroidx.jfindme.data.repository.DeviceRepository repoLocal = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
-        com.jdroidx.jfindme.data.local.DatabaseHelper sLocalDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this);
-
-        String famRoleB = isFamily ? roleB : "None";
-        String frRoleB = isFamily ? "None" : roleB;
-        String famRoleC = isFamily ? roleC : "None";
-        String frRoleC = isFamily ? "None" : roleC;
-
-        repoLocal.updateCitizenRole(devBUid, famRoleB, frRoleB, !isFamily, myGrp);
-        repoLocal.updateCitizenRole(devCUid, famRoleC, frRoleC, !isFamily, myGrp);
-
-        repoLocal.saveRosterNode(devBUid, devBName, roleB, "LIVE", false, !isFamily);
-        repoLocal.saveRosterNode(devCUid, devCName, roleC, "LIVE", false, !isFamily);
-
-        int permMask = (allowGps ? com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GPS : 0x00)
-            | (allowSos ? com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_SIREN : 0x00);
-        String shareId = "DSH_" + devBUid + "_" + devCUid;
-        repoLocal.upsertDeviceSharing(shareId, devBUid, devCUid, selfDevId, roleB, permMask, "REQUESTED", false);
-        repoLocal.updateMemberPermissionsMask(devCUid, permMask);
-
-        try {
-            String pairId = "PAIR_" + devBUid + "_" + devCUid;
-            com.jdroidx.jfindme.data.local.tables.DevicePairingTable.logPairingWithRoles(
-                sLocalDb.getWritableDatabase(),
-                pairId,
-                devBUid,
-                devCUid,
-                roleB,
-                roleC,
-                "",
-                "PAIRED"
-            );
-            sLocalDb.appendValidLinkedAgent(devBUid, devCUid);
-            sLocalDb.appendValidLinkedAgent(devCUid, devBUid);
-        } catch (Exception ex) {
-            com.jdroidx.jfindme.utils.SystemLogger.e(TAG, "Local pairing log notice: " + ex.getMessage());
-        }
-
-        // Firebase Cloud profile updates dispatched asynchronously
-        try {
-            java.util.Map<String, Object> profUpdateB = new java.util.HashMap<>();
-            profUpdateB.put("role_family", famRoleB);
-            profUpdateB.put("role_friend", frRoleB);
-            profUpdateB.put("role_title", roleB);
-            profUpdateB.put("is_friend", !isFamily);
-            com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(devBUid).updateChildren(profUpdateB);
-
-            java.util.Map<String, Object> profUpdateC = new java.util.HashMap<>();
-            profUpdateC.put("role_family", famRoleC);
-            profUpdateC.put("role_friend", frRoleC);
-            profUpdateC.put("role_title", roleC);
-            profUpdateC.put("is_friend", !isFamily);
-            com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(devCUid).updateChildren(profUpdateC);
-
-            com.jdroidx.jfindme.data.remote.FirebaseComm.getRelationshipsRef().child(myGrp).child("signals").child("refresh_roster").setValue(System.currentTimeMillis());
-        } catch (Exception ex) {
-            com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "Cloud profile update note: " + ex.getMessage());
-        }
-
-        // Immediate deterministic UI resolution: Dismiss loaders, show banner, refresh roster
-        com.jdroidx.jfindme.utils.AngelLoader.hide(this);
-        String metaMsg = "Device " + devBName + " connected with " + devCName + " [" + roleB + " ↔ " + roleC + "] in " + myGrp;
-        UiArchitect.showSlideNotificationBanner(this, "DEVICES CONNECTED & SHARED", metaMsg, false, 4500, null, null);
-        Toast.makeText(this, "✅ " + metaMsg, Toast.LENGTH_LONG).show();
-
-        if (activeTab == TAB_FAMILY) renderFamilyTab();
-        else renderFriendsTab();
-
-        if (viewModel != null) {
-            viewModel.initializeCloudSync(this);
-        }
-
-        // Background peer command dispatch & passive ACK listener (non-blocking)
-        com.jdroidx.jfindme.data.repository.PairingRepository.executeClosedLoopDeviceSharing(
-            this,
-            myGrp,
-            devBUid,
-            devCUid,
-            roleB,
-            roleC,
-            new com.jdroidx.jfindme.data.repository.PairingRepository.DeviceSharingSyncCallback() {
-                @Override
-                public void onSyncDispatched(String syncSessionId) {
-                    com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Background sync dispatched: " + syncSessionId);
-                }
-
-                @Override
-                public void onSyncComplete(String devAId, String devBId, long latencyMs) {
-                    com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Background mutual sync complete: " + devAId + " <-> " + devBId + " (" + latencyMs + "ms)");
-                }
-
-                @Override
-                public void onSyncTimeout(String diagnosticReason) {
-                    com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "Background sync queued for offline retry: " + diagnosticReason);
-                }
-
-                @Override
-                public void onSyncFailed(String errorMessage) {
-                    com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "Background sync failed: " + errorMessage);
-                }
-            },
-            permMask
-        );
-    }
-
-    /**
-     * [Variables] candidates, seenIds, allNodes, roles, roleJoined, confirmMsg, myGrp, primaryRole, remaining, successCount, STANDARD_SYNC_TIMEOUT_MS, startTime, isFinished, timeoutHandler, timeoutRunnable, latency, msg, reasonMsg
-     * [Constants] STANDARD_SYNC_TIMEOUT_MS
-     * [Dependencies] UiArchitect, PairingRepository, DatabaseHelper, AngelLoader, RegistryManager
-     * [Integration Points] FamilyFriendsActivity, PairingRepository, DatabaseHelper
-     * 🔗 Displays Compound Device & Role Connector Modal Dialog from Family & Friends roster.
+     * 🔗 Displays Compound Device & Role Connector Modal Dialog via unified DeviceSharingOrchestrator (B4 fix).
      */
     private void showConnectDeviceDialogForNode(RosterNode node) {
-        if (node == null) return;
+        if (node == null || !isSafe()) return;
         String targetUid = node.getUid();
-        String targetName = node.getDisplayName();
+        String targetName = (node.getDisplayName() != null) ? node.getDisplayName() : "Device " + targetUid;
 
         List<Pair<String, String>> candidates = new ArrayList<>();
         Set<String> seenIds = new HashSet<>();
@@ -1527,92 +1218,8 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             }
         }
 
-        String[] roles = new String[]{
-            "🛡️ Parent / Primary Guardian",
-            "👨‍👩‍👧 Co-Parent / Secondary Guardian",
-            "👶 Child / Dependent Ward",
-            "💍 Spouse / Partner",
-            "🤝 Friend / Peer Member",
-            "🚨 Emergency Contact"
-        };
-
-        UiArchitect.showCompoundDeviceRoleDialog(this, targetUid, targetName, candidates, roles, (selectedDeviceIds, selectedRoles) -> {
-            String roleJoined = TextUtils.join(", ", selectedRoles);
-            String confirmMsg = "Connect " + targetName + " (" + targetUid + ") to " + selectedDeviceIds.size() + " device(s) with role(s):\n" + roleJoined + "?\n\nThis will link them mutually in your active mesh.";
-            
-            UiArchitect.showConfirmationDialog(this, "Confirm Connection", confirmMsg, "Connect Now", "Cancel", () -> {
-                executeBatchDeviceConnectionForNode(node, selectedDeviceIds, selectedRoles);
-            }, null);
-        });
-    }
-
-    // [Variables] node, selectedDeviceIds, selectedRoles, myGrp, primaryRole
-    // [Constants] None
-    // [Dependencies] PairingRepository, AngelLoader, UiArchitect, DatabaseHelper
-    // [Integration Points] FamilyFriendsActivity, PairingRepository
-    private void executeBatchDeviceConnectionForNode(RosterNode node, List<String> selectedDeviceIds, List<String> selectedRoles) {
-        String targetUid = node.getUid();
-        String targetName = (node.getDisplayName() != null && !node.getDisplayName().isEmpty()) ? node.getDisplayName() : "Device " + targetUid;
-        String myGrp = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(this);
-        String primaryRole = !selectedRoles.isEmpty() ? selectedRoles.get(0).replaceAll("[^a-zA-Z /]", "").trim() : "Member";
-
-        com.jdroidx.jfindme.utils.AngelLoader.show(this);
-        com.jdroidx.jfindme.utils.AngelLoader.setStatus(this, "Connecting " + selectedDeviceIds.size() + " devices...");
-
-        com.jdroidx.jfindme.data.repository.PairingRepository.executeClosedLoopBatchDeviceSharing(
-            this,
-            myGrp,
-            targetUid,
-            selectedDeviceIds,
-            selectedRoles,
-            new com.jdroidx.jfindme.data.repository.PairingRepository.BatchDeviceSharingSyncCallback() {
-                @Override
-                public void onBatchDispatched(String syncSessionId, int totalDevices) {
-                    runOnUiThread(() -> com.jdroidx.jfindme.utils.AngelLoader.setStatus(FamilyFriendsActivity.this, "Awaiting physical acknowledgments (" + totalDevices + " devices)..."));
-                }
-
-                @Override
-                public void onBatchProgress(int syncedCount, int totalDevices) {
-                    runOnUiThread(() -> com.jdroidx.jfindme.utils.AngelLoader.setStatus(FamilyFriendsActivity.this, "Syncing: " + syncedCount + " of " + totalDevices + " devices confirmed..."));
-                }
-
-                @Override
-                public void onBatchComplete(int syncedCount, int totalDevices, long latencyMs) {
-                    runOnUiThread(() -> {
-                        com.jdroidx.jfindme.utils.AngelLoader.hide(FamilyFriendsActivity.this);
-                        if (viewModel != null) {
-                            viewModel.initializeCloudSync(FamilyFriendsActivity.this);
-                        }
-                        String msg = targetName + " is synced with " + syncedCount + " of " + totalDevices + " devices as [" + primaryRole + "] | Circle: " + myGrp + " | Latency: " + latencyMs + "ms";
-                        UiArchitect.showSlideNotificationBanner(FamilyFriendsActivity.this, "DEVICES SYNCHRONIZED", msg, false, 5000, null, null);
-                        Toast.makeText(FamilyFriendsActivity.this, "✅ " + msg, Toast.LENGTH_LONG).show();
-                    });
-                }
-
-                @Override
-                public void onBatchTimeout(int syncedCount, int totalDevices, String diagnosticReason) {
-                    runOnUiThread(() -> {
-                        com.jdroidx.jfindme.utils.AngelLoader.hide(FamilyFriendsActivity.this);
-                        UiArchitect.showConfirmationDialog(
-                            FamilyFriendsActivity.this,
-                            "⚠️ Device Sharing: Batch Timeout",
-                            diagnosticReason + "\n\nWould you like to retry synchronization or exit and try later?",
-                            "RETRY",
-                            "EXIT (TRY LATER)",
-                            () -> executeBatchDeviceConnectionForNode(node, selectedDeviceIds, selectedRoles),
-                            null
-                        );
-                    });
-                }
-
-                @Override
-                public void onBatchFailed(String errorMessage) {
-                    runOnUiThread(() -> {
-                        com.jdroidx.jfindme.utils.AngelLoader.hide(FamilyFriendsActivity.this);
-                        UiArchitect.showValidationDialog(FamilyFriendsActivity.this, "Batch Sync Error", errorMessage, null);
-                    });
-                }
-            }
+        com.jdroidx.jfindme.engine.action.DeviceSharingOrchestrator.openBatchFleetLinkFlow(
+            this, targetUid, targetName, candidates, this::refreshRosterAfterShare
         );
     }
 
@@ -1785,7 +1392,10 @@ public class FamilyFriendsActivity extends BaseActivityJava {
      * ⚡ Executes Co-Parent atomic relationship binding across Firebase and local SQLite with Closed-Loop Handshake
      */
     private void executeCoParentLink(String coParentId, String coParentName, RosterNode childNode) {
-        executeDirectBToCConnectionForNode(childNode.getUid(), childNode.getDisplayName(), coParentId, coParentName, "Child", "Parent / Guardian", true);
+        if (childNode == null) return;
+        com.jdroidx.jfindme.engine.action.DeviceSharingOrchestrator.linkCoParent(
+            this, coParentId, coParentName, childNode.getUid(), childNode.getDisplayName(), this::refreshRosterAfterShare
+        );
     }
 
     private void showAddMemberOptionsDialog() {

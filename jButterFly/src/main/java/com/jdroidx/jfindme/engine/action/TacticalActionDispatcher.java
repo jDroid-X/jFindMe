@@ -161,6 +161,7 @@ public class TacticalActionDispatcher {
             new UiArchitect.OptionGroup("Navigation", new UiArchitect.OptionItem[]{
                 new UiArchitect.OptionItem("Track Live", "Center & lock live camera", android.R.drawable.ic_menu_mylocation),
                 new UiArchitect.OptionItem("Navigate", "Google Maps directions", android.R.drawable.ic_dialog_map),
+                new UiArchitect.OptionItem("Meet Point", "Set Friends Meeting Point with target", R.drawable.ic_nav_map),
                 new UiArchitect.OptionItem("History", "Timeline & telemetry logs", R.drawable.ic_location_history),
                 new UiArchitect.OptionItem("Copy GPS", "Copy latitude & longitude", android.R.drawable.ic_menu_save)
             }),

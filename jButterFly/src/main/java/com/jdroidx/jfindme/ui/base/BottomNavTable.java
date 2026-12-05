@@ -61,6 +61,7 @@ public class BottomNavTable {
 
     static {
         registry.put("NAV_NOTICE", new NavRecord("NAV_NOTICE", "Notice",  com.jdroidx.jfindme.R.drawable.ic_nav_notice, "Alerts Matrix", true, Color.GRAY, 25f, "LIGHT", "OPEN_NOTIF", true));
+        registry.put("NAV_INBOX",  new NavRecord("NAV_INBOX",  "Inbox",   android.R.drawable.ic_dialog_email, "Unified Inbox", true, Color.CYAN, 25f, "LIGHT", "OPEN_INBOX", true));
         registry.put("NAV_ALERT",  new NavRecord("NAV_ALERT",  "Alert",   android.R.drawable.ic_dialog_alert, "System Alerts", true, Color.YELLOW, 25f, "LIGHT", "OPEN_ALERT", true));
         registry.put("NAV_DEVICE", new NavRecord("NAV_DEVICE", "Map",     com.jdroidx.jfindme.R.drawable.ic_nav_map, "Active Nodes", true, Color.BLUE, 25f, "HEAVY", "OPEN_MAP", true));
         registry.put("NAV_ME",     new NavRecord("NAV_ME",     "Profile", com.jdroidx.jfindme.R.drawable.ic_nav_profile, "Identity Hub", true, Color.MAGENTA, 25f, "LIGHT", "OPEN_PROFILE", true));
@@ -243,6 +244,12 @@ public class BottomNavTable {
         if (action == null) return;
         
         switch (action) {
+            case "OPEN_INBOX":
+                if (!activity.getClass().getSimpleName().contains("InboxActivity")) {
+                    activity.startActivity(new android.content.Intent(activity, com.jdroidx.jfindme.ui.management.InboxActivity.class)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+                }
+                break;
             case "OPEN_NOTIF":
             case "OPEN_EMAIL": // Legacy support
                 if (!activity.getClass().getSimpleName().contains("NotifActivity")) {

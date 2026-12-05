@@ -1250,13 +1250,15 @@ class PairingRepository {
          * Angel Butterfly remains flapping until all peers physically ACK, or watchdog fires timeout feedback.
          */
         @JvmStatic
+        @JvmOverloads
         fun executeClosedLoopBatchDeviceSharing(
             context: android.content.Context,
             hostGroupId: String,
             sourceDevId: String,
             targetDevIds: List<String>,
             roles: List<String>,
-            callback: BatchDeviceSharingSyncCallback
+            callback: BatchDeviceSharingSyncCallback,
+            permissionsMask: Int? = null
         ) {
             val cleanSource = FirebaseComm.sanitizeAgentId(sourceDevId)
             val selfDevId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
@@ -1275,21 +1277,26 @@ class PairingRepository {
             val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
             val isResolved = java.util.concurrent.atomic.AtomicBoolean(false)
             val ackedCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val ackedTargets = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
             val listeners = mutableListOf<Pair<com.google.firebase.database.DatabaseReference, ValueEventListener>>()
-            val primaryRole = if (roles.isNotEmpty()) roles[0].replace(Regex("[^a-zA-Z /]"), "").trim() else "Member"
+            val primaryRole = if (roles.isNotEmpty()) roles[0].replace(Regex("[^a-zA-Z /]"), "").trim().ifEmpty { "Member" } else "Member"
+            val resolveRoleForIndex = { idx: Int ->
+                roles.getOrNull(idx)?.replace(Regex("[^a-zA-Z /]"), "")?.trim()?.ifEmpty { primaryRole } ?: primaryRole
+            }
 
-            val primaryMask = com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(primaryRole)
             val localDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
-            for (tId in targetDevIds) {
+            targetDevIds.forEachIndexed { idx, tId ->
                 val cleanT = FirebaseComm.sanitizeAgentId(tId)
+                val deviceRole = resolveRoleForIndex(idx)
+                val effectiveMask = permissionsMask ?: com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(deviceRole)
                 val shareId = "DSH_${cleanSource}_${cleanT}"
                 localDb.upsertDeviceSharing(
                     shareId = shareId,
                     masterDev = selfDevId,
                     submasterDev = cleanSource,
                     targetDev = cleanT,
-                    relType = primaryRole,
-                    mask = primaryMask,
+                    relType = deviceRole,
+                    mask = effectiveMask,
                     status = com.jdroidx.jfindme.data.local.tables.DeviceSharingTransactionTable.STAGE_REQUESTED,
                     isActive = false,
                     retryCount = 0
@@ -1321,6 +1328,7 @@ class PairingRepository {
                         "Diagnostic Reason: One or more target devices failed to acknowledge within SLA threshold (devices offline, sleeping, or restricted)."
                     for (tId in targetDevIds) {
                         val cleanT = FirebaseComm.sanitizeAgentId(tId)
+                        if (ackedTargets.contains(cleanT)) continue
                         val shareId = "DSH_${cleanSource}_${cleanT}"
                         localDb.updateDeviceSharingStage(
                             shareId,
@@ -1332,9 +1340,12 @@ class PairingRepository {
                     com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).saveSysLog("WARN", "PairingRepository", diagReason)
                     mainHandler.post { callback.onBatchTimeout(count, total, diagReason) }
 
-                    // 🛡️ CONTINUOUS 24-HOUR BACKGROUND SENTINEL: Arm passive listeners for unreached batch devices
-                    for (tId in targetDevIds) {
-                        armPersistent24hAckSentinel(context, tId, cleanSource, syncSessionId, primaryRole, null)
+                    // 🛡️ CONTINUOUS 24-HOUR BACKGROUND SENTINEL: Arm passive listeners ONLY for unreached batch devices
+                    targetDevIds.forEachIndexed { idx, tId ->
+                        val cleanT = FirebaseComm.sanitizeAgentId(tId)
+                        if (!ackedTargets.contains(cleanT)) {
+                            armPersistent24hAckSentinel(context, cleanT, cleanSource, syncSessionId, resolveRoleForIndex(idx), null)
+                        }
                     }
                 }
             }
@@ -1366,7 +1377,9 @@ class PairingRepository {
             for (tId in targetDevIds) {
                 val cleanTId = FirebaseComm.sanitizeAgentId(tId)
                 if (cleanTId == selfDevId) {
-                    ackedCount.incrementAndGet()
+                    if (ackedTargets.add(cleanTId)) {
+                        ackedCount.incrementAndGet()
+                    }
                     continue
                 }
                 val ref = FirebaseComm.getDeviceRef(cleanTId).child("commands_ack").child("device_sync")
@@ -1376,8 +1389,17 @@ class PairingRepository {
                         val incomingSession = snapshot.child("sync_session_id").getValue(String::class.java)
                         if ("ACKNOWLEDGED".equals(status, ignoreCase = true) &&
                             (incomingSession == null || incomingSession == syncSessionId || incomingSession.startsWith("SYNC_"))) {
-                            ackedCount.incrementAndGet()
-                            checkCompletion()
+                            if (ackedTargets.add(cleanTId)) {
+                                val shareId = "DSH_${cleanSource}_${cleanTId}"
+                                localDb.updateDeviceSharingStage(
+                                    shareId,
+                                    com.jdroidx.jfindme.data.local.tables.DeviceSharingTransactionTable.STAGE_ACTIVE,
+                                    cleanTId,
+                                    "Batch peer synchronization acknowledged"
+                                )
+                                ackedCount.incrementAndGet()
+                                checkCompletion()
+                            }
                         }
                     }
                     override fun onCancelled(error: DatabaseError) {}
@@ -1387,12 +1409,12 @@ class PairingRepository {
             }
 
             val dispatchedCount = java.util.concurrent.atomic.AtomicInteger(0)
-            for (tId in targetDevIds) {
+            targetDevIds.forEachIndexed { idx, tId ->
                 linkDevicesWithRoles(
                     hostGroupId,
                     cleanSource,
                     tId,
-                    primaryRole,
+                    resolveRoleForIndex(idx),
                     null,
                     pairingCode = syncSessionId,
                     callback = object : ResultCallback {

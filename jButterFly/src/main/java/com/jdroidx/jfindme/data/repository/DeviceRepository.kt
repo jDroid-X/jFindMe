@@ -220,6 +220,11 @@ class DeviceRepository private constructor(private val context: Context) {
     fun getDeviceSharingHistory(): List<Map<String, Any>> = db.getDeviceSharingHistory()
 
     /**
+     * 📋 Returns all triadic device sharing records via Repository SSOT.
+     */
+    fun getAllDeviceSharingRecords(): List<com.jdroidx.jfindme.data.model.DeviceSharingRecord> = db.getAllDeviceSharingRecords()
+
+    /**
      * Resolves actionable candidate fleet devices for pairing/sharing workflows.
      * Combines live locations, offline roster, and paired nodes, filtering out excluded IDs.
      */

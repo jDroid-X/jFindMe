@@ -39,12 +39,17 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
             val geofenceTransition = geofencingEvent.geofenceTransition
 
             if (geofenceTransition == Geofence.GEOFENCE_TRANSITION_ENTER ||
-                geofenceTransition == Geofence.GEOFENCE_TRANSITION_EXIT) {
+                geofenceTransition == Geofence.GEOFENCE_TRANSITION_EXIT ||
+                geofenceTransition == Geofence.GEOFENCE_TRANSITION_DWELL) {
 
                 val triggeringGeofences = geofencingEvent.triggeringGeofences ?: emptyList()
 
                 for (geofence in triggeringGeofences) {
-                    val transitionName = if (geofenceTransition == Geofence.GEOFENCE_TRANSITION_ENTER) "ENTERED" else "EXITED"
+                    val transitionName = when (geofenceTransition) {
+                        Geofence.GEOFENCE_TRANSITION_ENTER -> "ENTERED"
+                        Geofence.GEOFENCE_TRANSITION_DWELL -> "DWELLING"
+                        else -> "EXITED"
+                    }
                     
                     // 🚀 QA Edge-Computing Split: Extract the Targeted Device Name physically from the Android Hardware Object
                     val parts = geofence.requestId.split("___")
@@ -81,15 +86,60 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                         continue
                     }
 
+                    // 🔷 POLYGON GEOMETRY GUARD: Verify exact ray-casting boundary for polygon SafeZones
+                    try {
+                        val zoneGeoModel = db.getSafeZoneById(rawZoneId)
+                        val triggerLoc = geofencingEvent.triggeringLocation
+                        if (zoneGeoModel != null && zoneGeoModel.isPolygon && triggerLoc != null &&
+                            (geofenceTransition == Geofence.GEOFENCE_TRANSITION_ENTER || geofenceTransition == Geofence.GEOFENCE_TRANSITION_DWELL)) {
+                            val vertices = com.jdroidx.jfindme.engine.location.PolygonGeofenceHelper.parseVertices(zoneGeoModel.polygonPointsJson)
+                            if (vertices.size >= com.jdroidx.jfindme.engine.location.PolygonGeofenceHelper.MIN_POLYGON_VERTICES &&
+                                !com.jdroidx.jfindme.engine.location.PolygonGeofenceHelper.isPointInPolygon(triggerLoc.latitude, triggerLoc.longitude, vertices)) {
+                                SystemLogger.i(TAG, "GEOFENCE_POLYGON_OUTSIDE: Bounding circle triggered for '$zoneName', but point is outside polygon vertices — suppressed.")
+                                continue
+                            }
+                        }
+                    } catch (e: Exception) {
+                        SystemLogger.w(TAG, "Polygon guard skipped: ${e.message}")
+                    }
+
                     // 🛑 ZERO-DUPLICATE DORMANCY STATE LATCH: 
                     // Once an 'IN' or 'OUT' notification is emitted for a given zone, it enters a dormant state.
                     // No further notifications will be emitted until the device transitions to the opposite state.
                     // 🧬 SSOT Latch Key: Bound to permanent hardware Agent ID rather than transient Firebase Auth token
                     val stateKey = "GEOFENCE_LATCH_STATE_${rawZoneId}_${myAgentId}"
                     val stateTimeKey = "GEOFENCE_LATCH_TIME_${rawZoneId}_${myAgentId}"
-                    val lastState = prefs.getString(stateKey, null)
-                    val lastTime = prefs.getLong(stateTimeKey, 0L)
+                    var lastState = prefs.getString(stateKey, null)
+                    var lastTime = prefs.getLong(stateTimeKey, 0L)
                     val now = System.currentTimeMillis()
+
+                    // Fallback to SQLite SafeZoneUserMapTable SSOT if SharedPreferences latch is missing
+                    if (lastState == null) {
+                        try {
+                            db.readableDatabase.rawQuery(
+                                "SELECT ${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_CURRENT_STATE}, " +
+                                "${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_LAST_TRANSITION_TS} " +
+                                "FROM ${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.TABLE_NAME} " +
+                                "WHERE ${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_ZONE_ID} = ? " +
+                                "ORDER BY CASE WHEN ${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_IDENTITY_ID} = ? THEN 0 " +
+                                "WHEN ${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_IDENTITY_ID} = ? THEN 1 ELSE 2 END LIMIT 1",
+                                arrayOf(rawZoneId, myAgentId, myUid)
+                            ).use { cursor ->
+                                if (cursor.moveToFirst()) {
+                                    val dbState = cursor.getString(0)
+                                    lastState = when (dbState) {
+                                        "IN" -> "ENTERED"
+                                        "OUT" -> "EXITED"
+                                        "DWELL" -> "DWELLING"
+                                        else -> null
+                                    }
+                                    lastTime = cursor.getLong(1)
+                                }
+                            }
+                        } catch (e: Exception) {
+                            SystemLogger.w(TAG, "SafeZoneUserMapTable latch read skipped: ${e.message}")
+                        }
+                    }
 
                     val isLatchEnabled = RegistryManager.isGeofenceLatchEnabled(context)
                     if (isLatchEnabled && lastState != null && lastState.equals(transitionName, ignoreCase = true)) {
@@ -104,11 +154,38 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                         continue
                     }
 
-                    // State transition verified: update dormancy latch
+                    // State transition verified: update dormancy latch (SharedPreferences + SQLite SSOT)
                     prefs.edit()
                         .putString(stateKey, transitionName)
                         .putLong(stateTimeKey, now)
                         .apply()
+                    try {
+                        val latchTag = when (geofenceTransition) {
+                            Geofence.GEOFENCE_TRANSITION_ENTER -> "IN"
+                            Geofence.GEOFENCE_TRANSITION_DWELL -> "DWELL"
+                            else -> "OUT"
+                        }
+                        val cv = android.content.ContentValues().apply {
+                            put(com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_CURRENT_STATE, latchTag)
+                            put(com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_LAST_TRANSITION_TS, now)
+                        }
+                        val updatedRows = db.writableDatabase.update(
+                            com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.TABLE_NAME,
+                            cv,
+                            "${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_ZONE_ID} = ? AND (${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_IDENTITY_ID} = ? OR ${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_IDENTITY_ID} = ?)",
+                            arrayOf(rawZoneId, myAgentId, myUid)
+                        )
+                        if (updatedRows == 0) {
+                            db.writableDatabase.update(
+                                com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.TABLE_NAME,
+                                cv,
+                                "${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_ZONE_ID} = ?",
+                                arrayOf(rawZoneId)
+                            )
+                        }
+                    } catch (e: Exception) {
+                        SystemLogger.w(TAG, "SafeZoneUserMapTable latch sync skipped: ${e.message}")
+                    }
 
                     SystemLogger.i(TAG, "GEOFENCE_TRANSITION_EMITTED: $transitionName $zoneName for TARGET $userName (New State: $transitionName)")
                 
@@ -117,6 +194,30 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
 
                 if (!alertsEnabled) {
                     SystemLogger.i(TAG, "GEOFENCE_EVENT_MUTED: Bell Indicator is GREY for Zone [$zoneName] - Muting payload!")
+                    continue
+                }
+
+                // 🛡️ PER-DEVICE ALERT FLAG ENFORCEMENT (SafeZoneUserMapTable SSOT)
+                val alertFlagCol = when (geofenceTransition) {
+                    Geofence.GEOFENCE_TRANSITION_ENTER -> com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_ALERT_ON_ENTRY
+                    Geofence.GEOFENCE_TRANSITION_DWELL -> com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_ALERT_ON_DWELL
+                    else -> com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_ALERT_ON_EXIT
+                }
+                var userAlertEnabled = true
+                try {
+                    db.readableDatabase.rawQuery(
+                        "SELECT $alertFlagCol FROM ${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.TABLE_NAME} WHERE ${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_ZONE_ID} = ? ORDER BY CASE WHEN ${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_IDENTITY_ID} = ? THEN 0 WHEN ${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_IDENTITY_ID} = ? THEN 1 ELSE 2 END LIMIT 1",
+                        arrayOf(rawZoneId, myAgentId, myUid)
+                    ).use { c ->
+                        if (c.moveToFirst() && !c.isNull(0)) {
+                            userAlertEnabled = c.getInt(0) == 1
+                        }
+                    }
+                } catch (e: Exception) {
+                    SystemLogger.w(TAG, "SafeZoneUserMapTable alert flag check fallback: ${e.message}")
+                }
+                if (!userAlertEnabled) {
+                    SystemLogger.i(TAG, "GEOFENCE_EVENT_MUTED_BY_DEVICE_FLAG: $alertFlagCol=0 for Zone [$zoneName]")
                     continue
                 }
 
@@ -146,7 +247,11 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                             "uid" to myUid
                         )
 
-                        val transitionTag = if (geofenceTransition == Geofence.GEOFENCE_TRANSITION_ENTER) "IN" else "OUT"
+                        val transitionTag = when (geofenceTransition) {
+                            Geofence.GEOFENCE_TRANSITION_ENTER -> "IN"
+                            Geofence.GEOFENCE_TRANSITION_DWELL -> "DWELL"
+                            else -> "OUT"
+                        }
                         val rawCleanZone = if (geofence.requestId.contains("___")) geofence.requestId.split("___")[0] else geofence.requestId
                         val cleanZoneId = FirebaseComm.sanitizePathKey(rawCleanZone)
 
@@ -171,7 +276,11 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                         val treeNotificationPacket = mapOf(
                             "event_id" to eventId,
                             "transition" to transitionTag,
-                            "event_type" to if (transitionTag == "IN") "ENTER" else "EXIT",
+                            "event_type" to when (transitionTag) {
+                                "IN" -> "ENTER"
+                                "DWELL" -> "DWELL"
+                                else -> "EXIT"
+                            },
                             "timestamp" to now,
                             "date" to dateFormatted,
                             "time" to timeFormatted,
@@ -222,21 +331,19 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                         val targetDeviceLiveRef = FirebaseComm.getDeviceRef(cleanTargetCode)
                         targetDeviceLiveRef.child("device").child("live").updateChildren(liveUpdateMap)
 
-                        // 🛰️ DISPATCH 1: Instantaneous handshake to Admin's Notification Screen & Map HUD
-                        FirebaseComm.relationshipsRef.child(cleanGroupId)
-                            .child("notifications").push().setValue(cloudPacket)
-
-                        // 🛰️ DISPATCH 2: Persistent history audit log on the Geofence node
-                        val historyEntry = "$userName $transitionName on $dateFormatted at $timeFormatted"
-                        FirebaseComm.relationshipsRef.child(cleanGroupId)
-                            .child("geofences").child(cleanZoneId).child("history").push().setValue(historyEntry)
-                            
-                        // GAP-007, LOOP-007: Fire FCM Trigger for Transitions
+                        // 🛰️ SINGLE CANONICAL DISPATCH (1-IN / 1-OUT):
+                        // Structured history is already written to `targetDeviceRef.child("notifications")` above.
+                        // Push notification is queued once via `fcm_queue` (if enabled), eliminating duplicate
+                        // `relationshipsRef/.../notifications` & `history` writes that caused multiple parent alerts.
                         val fcmPayload = mapOf(
                             "targetGroupId" to cleanGroupId,
                             "title" to "Safe Zone $transitionName • $timeFormatted",
                             "body" to "$userName has $transitionName the $zoneName Safe Zone on $dateFormatted at $timeFormatted.",
-                            "type" to if (transitionName == "EXITED") "GEOFENCE_EXIT" else "GEOFENCE_ENTER",
+                            "type" to when (transitionName) {
+                                "EXITED" -> "GEOFENCE_EXIT"
+                                "DWELLING" -> "GEOFENCE_DWELL"
+                                else -> "GEOFENCE_ENTER"
+                            },
                             "zone_name" to zoneName,
                             "avatar_name" to userName,
                             "timestamp" to now,
@@ -250,9 +357,41 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                                 .addOnSuccessListener {
                                     SystemLogger.i(TAG, "FCM Push Event Queued for: $zoneName ($transitionName) at $dateTimeFormatted")
                                 }
+                                .addOnFailureListener { err ->
+                                    SystemLogger.w(TAG, "FCM queue offline/failed (${err.message}); persisting to PendingSyncQueueTable")
+                                    try {
+                                        val zoneModel = db.getSafeZoneById(cleanZoneId)
+                                        com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context).enqueuePendingSync(
+                                            "GEOFENCE_ALERT",
+                                            cleanTargetCode,
+                                            zoneModel?.lat ?: 0.0,
+                                            zoneModel?.lng ?: 0.0,
+                                            0f, 0f, -1, false,
+                                            org.json.JSONObject(fcmPayload).toString(),
+                                            0f, 0.0, transitionTag
+                                        )
+                                    } catch (ex: Exception) {
+                                        SystemLogger.e(TAG, "PendingSync fallback failed: ${ex.message}")
+                                    }
+                                }
                         }
                     } catch (e: Exception) {
                         SystemLogger.e(TAG, "GEOFENCE_CLOUD_DISPATCH_ERR", e)
+                        try {
+                            val fallbackZoneId = FirebaseComm.sanitizePathKey(
+                                if (geofence.requestId.contains("___")) geofence.requestId.split("___")[0] else geofence.requestId
+                            )
+                            val zoneModel = db.getSafeZoneById(fallbackZoneId)
+                            com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context).enqueuePendingSync(
+                                "GEOFENCE_ALERT",
+                                myAgentId,
+                                zoneModel?.lat ?: 0.0,
+                                zoneModel?.lng ?: 0.0,
+                                0f, 0f, -1, false,
+                                "{\"zone_id\":\"$fallbackZoneId\",\"status\":\"$transitionName\"}",
+                                0f, 0.0, transitionName
+                            )
+                        } catch (_: Exception) {}
                     }
                 }
 

@@ -142,7 +142,9 @@ object PrivacyEngine {
     fun resolveDefaultPermissionsMaskForRole(role: String?): Int {
         val roleNorm = role?.trim()?.lowercase(java.util.Locale.US) ?: ""
         return when {
-            roleNorm.contains("friend") || roleNorm.contains("guest") || roleNorm.contains("temp") -> PERM_GPS
+            roleNorm.contains("close friend") -> PERM_GPS or PERM_HISTORY
+            roleNorm.contains("friend") || roleNorm.contains("guest") || roleNorm.contains("temp") ||
+                roleNorm.contains("colleague") || roleNorm.contains("peer") || roleNorm.contains("neighbor") -> PERM_GPS
             roleNorm.contains("child") || roleNorm.contains("kid") || roleNorm.contains("dependent") -> PERM_GPS or PERM_GEOFENCE
             roleNorm.contains("spouse") || roleNorm.contains("partner") || roleNorm.contains("guardian") ||
                 roleNorm.contains("parent") || roleNorm.contains("owner") || roleNorm.contains("admin") ||

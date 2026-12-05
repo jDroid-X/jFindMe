@@ -401,6 +401,7 @@ class OfflineSyncManager private constructor(context: Context) {
 
                 for (item in sqlitePending) {
                     val id = (item["id"] as? Long) ?: continue
+                    val payloadType = (item["payload_type"] as? String) ?: "LOCATION"
                     val targetUid = (item["target_uid"] as? String) ?: ""
                     val lat = (item["lat"] as? Double) ?: 0.0
                     val lng = (item["lng"] as? Double) ?: 0.0
@@ -419,6 +420,33 @@ class OfflineSyncManager private constructor(context: Context) {
                     if (itemAge > maxAgeMs) {
                         expiredIds.add(id)
                         SystemLogger.w(TAG, "Suppressed expired outbox telemetry item $id (age: ${itemAge / 86400000}d > ${retentionDays}d ceiling)")
+                        continue
+                    }
+
+                    // 🚨 Replay queued GEOFENCE_ALERT notifications when network returns
+                    if (payloadType == "GEOFENCE_ALERT" && isNetworkAvailable) {
+                        val extraData = (item["extra_data"] as? String) ?: ""
+                        if (extraData.isNotBlank()) {
+                            try {
+                                val json = org.json.JSONObject(extraData)
+                                val alertMap = mutableMapOf<String, Any>()
+                                val keys = json.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    alertMap[k] = json.get(k)
+                                }
+                                com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                    .collection("fcm_queue").add(alertMap)
+                                    .addOnSuccessListener {
+                                        try { DatabaseHelper.getInstance(context).deletePendingSyncItems(listOf(id)) } catch (_: Exception) {}
+                                    }
+                                itemsProcessed++
+                            } catch (ex: Exception) {
+                                SystemLogger.w(TAG, "Failed to replay GEOFENCE_ALERT $id: ${ex.message}")
+                            }
+                        } else {
+                            expiredIds.add(id)
+                        }
                         continue
                     }
 

@@ -361,9 +361,21 @@ public class NotifActivity extends BaseActivityJava {
         }
 
         if (reqLat != null && reqLng != null && reqRad != null) {
+            int dwellMinutes = 0;
+            String polyJson = "";
+            if (req != null) {
+                try {
+                    String dm = req.get("dwell_minutes") != null ? req.get("dwell_minutes") : req.get("dwellThresholdMinutes");
+                    if (dm != null && !dm.isEmpty()) dwellMinutes = Integer.parseInt(dm);
+                } catch (Exception ignored) {}
+                if (req.get("polygon_points") != null) polyJson = req.get("polygon_points");
+                else if (req.get("polygonPointsJson") != null) polyJson = req.get("polygonPointsJson");
+            }
             com.jdroidx.jfindme.data.repository.DeviceRepository db = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(NotifActivity.this);
             android.content.ContentValues v = new android.content.ContentValues();
             v.put("zone_id", cleanZoneId); v.put("name", name); v.put("lat", reqLat); v.put("lng", reqLng); v.put("radius", reqRad); v.put("st_sync_state", "ACCEPTED");
+            v.put("dwell_minutes", dwellMinutes);
+            if (!polyJson.isEmpty()) v.put("polygon_points", polyJson);
             v.put("flag_a", 1); v.put("flag_b", 1);
             db.saveSafeZone(v);
             
@@ -372,7 +384,7 @@ public class NotifActivity extends BaseActivityJava {
             if (myUid == null || myUid.isEmpty()) {
                 myUid = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(NotifActivity.this);
             }
-            helper.addGeofence(cleanZoneId + (myUid != null ? "___" + myUid : ""), reqLat, reqLng, reqRad.floatValue());
+            helper.addGeofence(cleanZoneId + (myUid != null ? "___" + myUid : ""), reqLat, reqLng, reqRad.floatValue(), dwellMinutes);
             
             if (myUid != null) {
                 final String currentIdentity = myUid;
@@ -411,9 +423,20 @@ public class NotifActivity extends BaseActivityJava {
                         Double lng = snap.child("lng").getValue(Double.class);
                         Double rad = snap.child("radius").getValue(Double.class);
                         if (lat != null && lng != null && rad != null) {
+                            int dwellMinutes = 0;
+                            try {
+                                Long dmLong = snap.child("dwellThresholdMinutes").getValue(Long.class);
+                                if (dmLong == null) dmLong = snap.child("dwell_minutes").getValue(Long.class);
+                                if (dmLong != null) dwellMinutes = dmLong.intValue();
+                            } catch (Exception ignored) {}
+                            String polyJson = snap.child("polygonPointsJson").getValue(String.class);
+                            if (polyJson == null) polyJson = snap.child("polygon_points").getValue(String.class);
+
                             com.jdroidx.jfindme.data.repository.DeviceRepository db = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(NotifActivity.this);
                             android.content.ContentValues v = new android.content.ContentValues();
                             v.put("zone_id", cleanZoneId); v.put("name", name); v.put("lat", lat); v.put("lng", lng); v.put("radius", rad); v.put("st_sync_state", "ACCEPTED");
+                            v.put("dwell_minutes", dwellMinutes);
+                            if (polyJson != null && !polyJson.isEmpty()) v.put("polygon_points", polyJson);
                             v.put("flag_a", 1); v.put("flag_b", 1);
                             db.saveSafeZone(v);
                             
@@ -422,7 +445,7 @@ public class NotifActivity extends BaseActivityJava {
                             if (myUid == null || myUid.isEmpty()) {
                                 myUid = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(NotifActivity.this);
                             }
-                            helper.addGeofence(cleanZoneId + (myUid != null ? "___" + myUid : ""), lat, lng, rad.floatValue());
+                            helper.addGeofence(cleanZoneId + (myUid != null ? "___" + myUid : ""), lat, lng, rad.floatValue(), dwellMinutes);
                             
                             if (myUid != null) {
                                 final String currentIdentity = myUid;
