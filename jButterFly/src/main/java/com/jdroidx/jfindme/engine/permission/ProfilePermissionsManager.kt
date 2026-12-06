@@ -100,10 +100,10 @@ object ProfilePermissionsManager {
         PermissionGateSpec(
             GATE_PHONE_STATE,
             "Phone & Mobile Network",
-            "OPTIONAL",
-            "Optional: helps find your phone using cell towers when GPS is off",
-            PermissionTier.OPTIONAL,
-            false
+            "ESSENTIAL",
+            "Helps find your phone using cell towers when GPS is off",
+            PermissionTier.MANDATORY,
+            true
         ),
 
         // Tier 2: 24/7 Background Protection (Keep ON so app works when phone is locked)
@@ -716,7 +716,7 @@ object ProfilePermissionsManager {
      */
     @JvmStatic
     fun isLockMandatory(gateKey: String): Boolean {
-        return gateKey == GATE_COARSE_LOCATION
+        return gateKey == GATE_COARSE_LOCATION || gateKey == GATE_PHONE_STATE
     }
 
     @JvmStatic
