@@ -151,7 +151,10 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshLocalRoster() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val roster = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(getApplication()).getOfflineRoster()
+                val roster = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.filterRosterMapsByScope(
+                    getApplication(),
+                    com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(getApplication()).getOfflineRoster()
+                )
                 SystemLogger.i(TAG, "refreshLocalRoster: queried " + (roster?.size ?: 0) + " nodes from SSOT")
                 _rosterData.postValue(roster ?: emptyList())
             } catch (e: Exception) {
@@ -167,7 +170,10 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val roster = db.getOfflineRoster()
+                val roster = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.filterRosterMapsByScope(
+                    getApplication(),
+                    db.getOfflineRoster()
+                )
                 SystemLogger.i(TAG, "refreshLocalRoster(db): queried " + (roster?.size ?: 0) + " nodes from SSOT")
                 _rosterData.postValue(roster ?: emptyList())
             } catch (e: Exception) {
@@ -209,7 +215,10 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
                 // 3. Mark local SQLite status as PENDING_UNLINK
                 effectiveDb.parkRosterNode(uid)
 
-                val updated = effectiveDb.getOfflineRoster()
+                val updated = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.filterRosterMapsByScope(
+                    getApplication(),
+                    effectiveDb.getOfflineRoster()
+                )
                 _rosterData.postValue(updated ?: emptyList())
                 _syncStatus.postValue("NODE PARKED (GREY)")
                 _isLoading.postValue(false)
@@ -257,7 +266,10 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
                 // 3. Restore local SQLite status to Active
                 effectiveDb.restoreRosterNode(uid)
 
-                val updated = effectiveDb.getOfflineRoster()
+                val updated = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.filterRosterMapsByScope(
+                    getApplication(),
+                    effectiveDb.getOfflineRoster()
+                )
                 _rosterData.postValue(updated ?: emptyList())
                 _syncStatus.postValue("NODE RESTORED")
                 _isLoading.postValue(false)
@@ -288,7 +300,10 @@ class GroupViewModel(application: Application) : AndroidViewModel(application) {
                 val effectiveDb = db ?: DeviceRepository.getInstance(getApplication())
                 // 🚀 Delegate to SSOT Master Unlink (atomically handles 7 cloud paths, tombstone, SQLite, Registry & LocationRepo)
                 effectiveDb.executeUnlinkMaster(getApplication(), uid, activeGroup) {
-                    val updated = effectiveDb.getOfflineRoster()
+                    val updated = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.filterRosterMapsByScope(
+                    getApplication(),
+                    effectiveDb.getOfflineRoster()
+                )
                     _rosterData.postValue(updated ?: emptyList())
                     _syncStatus.postValue("NODE PURGED")
                     _isLoading.postValue(false)

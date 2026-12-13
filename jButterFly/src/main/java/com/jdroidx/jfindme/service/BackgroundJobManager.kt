@@ -88,7 +88,9 @@ object BackgroundJobManager {
         val isEnabled: Boolean,
         val lastRunFormatted: String,
         val status: String,
-        val frequencyOptions: List<Pair<String, Long>>
+        val frequencyOptions: List<Pair<String, Long>>,
+        val isMandatory: Boolean = false,
+        val linkedSettingsSummary: String = ""
     )
 
     /**
@@ -102,8 +104,9 @@ object BackgroundJobManager {
         // ==========================================
 
         // 1. Live GPS Tracking Service
-        val trackMs = prefs.getLong(PREF_TRACKING_INTERVAL, DEFAULT_TRACKING_INTERVAL_MS)
-        val trackEnabled = prefs.getBoolean(PREF_TRACKING_ACTIVE, true)
+        val trackMs = com.jdroidx.jfindme.utils.RegistryManager.getTrackingInterval(context)
+            .takeIf { it > 0L } ?: prefs.getLong(PREF_TRACKING_INTERVAL, DEFAULT_TRACKING_INTERVAL_MS)
+        val trackEnabled = prefs.getBoolean(PREF_TRACKING_ACTIVE, true) && !prefs.getBoolean("pref_service_halted", false)
         val trackLastRun = formatLastRun(prefs.getLong(PREF_LAST_RUN_PREFIX + "JOB_TRACKING_SERVICE", System.currentTimeMillis()))
         val trackLabel = when (trackMs) {
             1000L -> "Extreme (1s)"
@@ -115,7 +118,7 @@ object BackgroundJobManager {
         }
         val trackingJob = JobMetadata(
             jobId = "JOB_TRACKING_SERVICE",
-            category = "🛰️ GPS & TELEMETRY HARDWARE",
+            category = "🛡️ MANDATORY BACKGROUND JOBS (CORE SAFETY)",
             title = "🛰️ Live GPS Tracking Engine",
             iconRes = android.R.drawable.ic_menu_compass,
             description = "High-precision GNSS telemetry provider running as a foreground location service.",
@@ -132,7 +135,9 @@ object BackgroundJobManager {
                 "Eco Standard (60s) 🌿 Battery Friendly" to 60000L,
                 "Battery Saver (90s)" to 90000L,
                 "Ultra Saver (180s)" to 180000L
-            )
+            ),
+            isMandatory = true,
+            linkedSettingsSummary = "Linked: Location & Cadence → GPS Ping Rate & Master Switch"
         )
 
         // 2. Location Watchdog Sentinel
@@ -141,7 +146,7 @@ object BackgroundJobManager {
         val dogLastRun = formatLastRun(prefs.getLong(PREF_LAST_RUN_PREFIX + "JOB_LOCATION_WATCHDOG", 0L))
         val dogJob = JobMetadata(
             jobId = "JOB_LOCATION_WATCHDOG",
-            category = "🛰️ GPS & TELEMETRY HARDWARE",
+            category = "🛡️ MANDATORY BACKGROUND JOBS (CORE SAFETY)",
             title = "🛡️ Location Watchdog Sentinel",
             iconRes = android.R.drawable.ic_lock_idle_lock,
             description = "Monitors tracking service health, bypasses OEM Doze mode, and updates cloud keep-alive.",
@@ -155,7 +160,9 @@ object BackgroundJobManager {
                 "Every 30 mins" to 30L,
                 "Every 1 hour" to 60L,
                 "Every 2 hours" to 120L
-            )
+            ),
+            isMandatory = true,
+            linkedSettingsSummary = "Linked: Power & Battery → OEM Whitelist & Watchdog"
         )
 
         // 3. Geofence Boundary Transition Sentinel
@@ -179,7 +186,8 @@ object BackgroundJobManager {
                 "Standard Perimeter (50m) [Default]" to 50L,
                 "Relaxed Perimeter (100m)" to 100L,
                 "Wide Zone (250m)" to 250L
-            )
+            ),
+            linkedSettingsSummary = "Linked: Geofence & Safe Zones → Sensitivity & Jitter"
         )
 
         // ==========================================
@@ -188,11 +196,14 @@ object BackgroundJobManager {
 
         // 4. SIM Forensic Hardware Monitor
         val simMins = prefs.getLong(PREF_SIM_FORENSIC_INTERVAL, DEFAULT_SIM_FORENSIC_MINS)
-        val simEnabled = prefs.getBoolean(PREF_SIM_FORENSIC_ACTIVE, true)
+        val phoneGateActive = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(
+            context, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_PHONE_STATE
+        )
+        val simEnabled = prefs.getBoolean(PREF_SIM_FORENSIC_ACTIVE, true) && phoneGateActive
         val simLastRun = formatLastRun(prefs.getLong(PREF_LAST_RUN_PREFIX + "JOB_SIM_FORENSIC", 0L))
         val simJob = JobMetadata(
             jobId = "JOB_SIM_FORENSIC",
-            category = "📱 FORENSIC HARDWARE & SECURITY",
+            category = "🛡️ MANDATORY BACKGROUND JOBS (CORE SAFETY)",
             title = "📱 SIM & Hardware Telemetry Monitor",
             iconRes = android.R.drawable.ic_menu_info_details,
             description = "Audits SIM status, cellular tower IDs, IMSI changes, and station breadcrumbs.",
@@ -207,7 +218,9 @@ object BackgroundJobManager {
                 "Every 6 hours" to 360L,
                 "Every 12 hours" to 720L,
                 "Every 24 hours" to 1440L
-            )
+            ),
+            isMandatory = true,
+            linkedSettingsSummary = "Linked: Permissions Hub → SIM & Telephony Gate"
         )
 
         // 5. System Security & Power Sentinel
@@ -215,7 +228,7 @@ object BackgroundJobManager {
         val secLastRun = formatLastRun(prefs.getLong(PREF_LAST_RUN_PREFIX + "JOB_SECURITY_RECEIVER", System.currentTimeMillis()))
         val secJob = JobMetadata(
             jobId = "JOB_SECURITY_RECEIVER",
-            category = "📱 FORENSIC HARDWARE & SECURITY",
+            category = "🛡️ MANDATORY BACKGROUND JOBS (CORE SAFETY)",
             title = "🔒 System Power, Boot & Flight Guard",
             iconRes = android.R.drawable.ic_lock_power_off,
             description = "Broadcast receiver intercepting reboot, airplane mode toggle, battery depletion, and shutdown.",
@@ -227,7 +240,9 @@ object BackgroundJobManager {
             frequencyOptions = listOf(
                 "Immediate Hardware Interrupt [Default]" to 0L,
                 "Log Only (Passive Mode)" to 1L
-            )
+            ),
+            isMandatory = true,
+            linkedSettingsSummary = "Linked: Security & Alerts → Tamper & Boot Guard"
         )
 
         // 6. Acoustic Siren & Emergency Beacon Bridge
@@ -250,7 +265,8 @@ object BackgroundJobManager {
                 "Standard Alert (30s) [Default]" to 30L,
                 "Extended Alert (60s)" to 60L,
                 "Maximum Alert (120s)" to 120L
-            )
+            ),
+            linkedSettingsSummary = "Linked: Emergency & SOS → Acoustic Siren Duration"
         )
 
         // ==========================================
@@ -278,7 +294,8 @@ object BackgroundJobManager {
                 "Every 30 seconds [Default]" to 30L,
                 "Every 60 seconds" to 60L,
                 "Every 120 seconds" to 120L
-            )
+            ),
+            linkedSettingsSummary = "Linked: Location & Cadence → Presence Heartbeat"
         )
 
         // 8. Offline Data Sync Worker
@@ -301,7 +318,8 @@ object BackgroundJobManager {
                 "Every 30 mins" to 30L,
                 "Every 1 hour" to 60L,
                 "Every 6 hours" to 360L
-            )
+            ),
+            linkedSettingsSummary = "Linked: Network & Sync → Wi-Fi Only & Cloud Sync"
         )
 
         // 9. Firebase Cloud Messaging Push Sentinel
@@ -321,7 +339,8 @@ object BackgroundJobManager {
             frequencyOptions = listOf(
                 "High Priority Realtime [Default]" to 0L,
                 "Low Priority (Battery Saver)" to 1L
-            )
+            ),
+            linkedSettingsSummary = "Linked: Notifications Hub → FCM Push Relay"
         )
 
         // 10. Peer Telemetry WebSocket Live Stream
@@ -344,7 +363,8 @@ object BackgroundJobManager {
                 "Fast Stream (5s) [Default]" to 5L,
                 "Moderate Stream (15s)" to 15L,
                 "Battery Saver (30s)" to 30L
-            )
+            ),
+            linkedSettingsSummary = "Linked: Map View → Live Peer Stream Rate"
         )
 
         // ==========================================
@@ -371,7 +391,8 @@ object BackgroundJobManager {
                 "Every 12 hours" to 12L,
                 "Daily at 03:03 AM [Default]" to 24L,
                 "Every 48 hours" to 48L
-            )
+            ),
+            linkedSettingsSummary = "Linked: System Update → Daily Auto-Check (03:03 AM)"
         )
 
         // 12. Package Replacement & Auto-Restart Sentinel
@@ -391,7 +412,8 @@ object BackgroundJobManager {
             frequencyOptions = listOf(
                 "Immediate Self-Restart [Default]" to 0L,
                 "Passive Manual Launch" to 1L
-            )
+            ),
+            linkedSettingsSummary = "Linked: System Update → Post-Install Auto-Resume"
         )
 
         // 13. Rolling Storage Hygiene & SQLite VACUUM
@@ -414,36 +436,41 @@ object BackgroundJobManager {
                 "Every 7 days [Default]" to 7L,
                 "Every 14 days (Extended Archival)" to 14L,
                 "Every 30 days (Minimal Maintenance)" to 30L
-            )
+            ),
+            linkedSettingsSummary = "Linked: Database & Storage → Retention & VACUUM"
         )
 
-                val stealthIntervalMins = prefs.getLong(PREF_STEALTH_DORMANT_INTERVAL, DEFAULT_STEALTH_DORMANT_MINS)
+        val stealthIntervalMins = com.jdroidx.jfindme.utils.RegistryManager.getStealthIntervalMins(context)
+            .takeIf { it > 0L } ?: prefs.getLong(PREF_STEALTH_DORMANT_INTERVAL, DEFAULT_STEALTH_DORMANT_MINS)
+        val stealthEnabled = prefs.getBoolean(PREF_STEALTH_ALARM_ACTIVE, true)
         val stealthLastRun = formatLastRun(prefs.getLong(PREF_LAST_RUN_PREFIX + "JOB_STEALTH_ALARM", 0L))
         val stealthJob = JobMetadata(
             jobId = "JOB_STEALTH_ALARM",
-            category = "⚡ SYSTEM MAINTENANCE & HYGIENE",
+            category = "🛡️ MANDATORY BACKGROUND JOBS (CORE SAFETY)",
             title = "⏰ Autonomous Alarm Clock & SIM Sentinel",
             iconRes = android.R.drawable.ic_lock_idle_alarm,
             description = "Uses AlarmManager.setAlarmClock() and RTC WakeLock to punch through OEM Doze/sleep. Extracts SIM baseband tower identifiers even when child disables location.",
             currentFrequencyLabel = "Every $stealthIntervalMins mins",
             currentIntervalRaw = stealthIntervalMins,
-            isEnabled = true,
+            isEnabled = stealthEnabled,
             lastRunFormatted = stealthLastRun,
-            status = "ARMED (RTC Wakeup Sentinel)",
+            status = if (stealthEnabled) "ARMED (RTC Wakeup Sentinel)" else "PAUSED",
             frequencyOptions = listOf(
                 "Every 15 mins (Fast Cadence)" to 15L,
                 "Every 30 mins (School Hours)" to 30L,
                 "Every 45 mins (Balanced)" to 45L,
                 "Every 60 mins [Default]" to 60L,
                 "Every 120 mins (Ultra Low Power)" to 120L
-            )
+            ),
+            isMandatory = true,
+            linkedSettingsSummary = "Linked: Location & Cadence → Stealth Dormant Cadence"
         )
 
         return listOf(
-            trackingJob, dogJob, geoJob,
-            simJob, secJob, sirenJob,
+            trackingJob, dogJob, stealthJob, simJob, secJob,
+            geoJob, sirenJob,
             presenceJob, syncJob, fcmJob, streamJob,
-            updateJob, upgradeWatchJob, storagePruneJob, stealthJob
+            updateJob, upgradeWatchJob, storagePruneJob
         )
     }
 
@@ -933,7 +960,8 @@ object BackgroundJobManager {
         }
         // [Variables] interval: Long | [Constants] DEFAULT_STEALTH_DORMANT_MINS | [Dependencies] StealthAlarmSentinelEngine | [Integration Points] 60-min autonomous dormant hourly SIM & telemetry alarm clock sentinel
         if (prefs.getBoolean(PREF_STEALTH_ALARM_ACTIVE, true)) {
-            val interval = prefs.getLong(PREF_STEALTH_DORMANT_INTERVAL, DEFAULT_STEALTH_DORMANT_MINS)
+            val interval = com.jdroidx.jfindme.utils.RegistryManager.getStealthIntervalMins(context)
+                .takeIf { it > 0L } ?: prefs.getLong(PREF_STEALTH_DORMANT_INTERVAL, DEFAULT_STEALTH_DORMANT_MINS)
             StealthAlarmSentinelEngine.scheduleNextStealthPulse(context, interval)
         }
         SystemLogger.i(TAG, "All background engine jobs initialized.")

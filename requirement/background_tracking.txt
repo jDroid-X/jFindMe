@@ -79,3 +79,18 @@
 > **SSOT Specification:** `requirement/ui_config_architect.txt` (`BR1..BR2`) | **Master Coordinate Plan:** `requirement/APPLICATION_MASTER_PLAN_COORDINATE_TREE.txt` (`[BR]₁₂`)
 
 - **Background Job Status Cards & Safe Dialogs (`BR2.2..2.3`)**: `BackgroundJobsConfigDialog` and alert overlays must invoke `applyDialogTheme()` + `UiArchitect` contrast tokens so worker controls remain high-contrast in both OS Day (`0`) and OS Night (`1`) modes and refresh parent summaries cleanly on dismissal.
+
+
+---
+
+## Wake-Up Catch-Up, OEM Revocation Recovery & Mandatory Background Jobs Console (`2026-12-08`)
+- **OEM Battery & Background Location Auto-Recovery**: `OEMPowerWhitelistManager` tracks `pref_bg_loc_was_granted` and clears `PREF_PROMPTED` if the OS revokes `ACCESS_BACKGROUND_LOCATION`, battery exemption, or auto-revoke whitelist. `ProfilePermissionsManager` routes Android 11+ (`VERSION_CODES.R`) `GATE_BACKGROUND_LOCATION` directly to App Details Settings ("Allow all the time").
+- **Sleep -> Wake Catch-Up & Job Deconfliction**: `StealthAlarmSentinelEngine.triggerCatchUpIfOverdue()` gates `SecurityReceiver (ACTION_USER_PRESENT)`, `OfflineSyncWorker (NETWORK_RESTORED)`, and `WatchdogAlarmReceiver (WATCHDOG)` against `pref_last_online_ping_epoch` vs `RegistryManager.getStealthIntervalMins()` (default 60m) and `RegistryManager.isWakeupCatchupEnabled()`.
+- **Settings & Background Jobs Console**: `SettingsActivity` (`SUB_CADENCE`) exposes `Wake-Up Catch-Up Ping (Unlock / Network)` + `Custom (Enter Minutes)...` Stealth Cadence; `BackgroundJobsConfigDialog` adds Mandatory Core Jobs tri-state (`[✓]/[-]/[ ]`), multi-select batch controls with Mandatory confirmation guard, and `🔗 Linked:` badges across all 14 jobs.
+
+---
+
+## 10k-Scale Sync, Offline Queue Race Lock & Persistence Tuning (Phase 26)
+- **Lightweight Roster Refresh (`LocationRepository.kt`)**: Replaced full-tree `/relationships/$myGroup` `ValueEventListener` with an 8-byte `signals/refresh_roster` listener triggering single-shot `relRef.get()`, and offloaded `selfRelListener.onDataChange` SQLite writes onto `telemetryExecutor` to prevent Main Thread ANRs.
+- **Single-Flight Offline Queue Flush (`OfflineSyncManager.kt`)**: Added `AtomicBoolean` `isFlushing` guard and `latestLiveTsByAgent` timestamp ordering in `processQueue()` so concurrent triggers cannot double-flush or overwrite newer `device/live` coordinates, wired to `RegistryManager.getOfflineSyncBatchSize()` and `getOfflineSyncTimeoutSec()`.
+- **Dynamic RTDB Disk Cache (`FirebaseComm.kt`, `JFindMeApplication.java`)**: Replaced hardcoded 4 MB RTDB persistence size with `RegistryManager.getRtdbCacheSizeMb(...) * 1024L * 1024L` (default 20 MB).

@@ -309,9 +309,38 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         com.jdroidx.jfindme.utils.RegistryManager.setDualPaneActive(this, isDualPaneActive);
     }
 
+    private boolean isButterflyBadgeReceiverRegistered = false;
+
+    private final android.content.BroadcastReceiver butterflyBadgeReceiver = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(android.content.Context context, Intent intent) {
+            if (!isFinishing()) {
+                updateButterflyBadge();
+            }
+        }
+    };
+
+    // [Variables] bfStateFilter, isButterflyBadgeReceiverRegistered | [Constants] "com.jdroidx.jfindme.ACTION_BUTTERFLY_STATE_CHANGED", RECEIVER_NOT_EXPORTED | [Dependencies] Context, IntentFilter, Build.VERSION | [Integration Points] MapActivity.onResume
+    private void registerButterflyBadgeReceiver() {
+        if (isButterflyBadgeReceiverRegistered) return;
+        android.content.IntentFilter bfStateFilter = new android.content.IntentFilter("com.jdroidx.jfindme.ACTION_BUTTERFLY_STATE_CHANGED");
+        com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(this, butterflyBadgeReceiver, bfStateFilter, false);
+        isButterflyBadgeReceiverRegistered = true;
+    }
+
+    // [Variables] isButterflyBadgeReceiverRegistered | [Constants] None | [Dependencies] Context, BroadcastReceiver | [Integration Points] MapActivity.onStop
+    private void unregisterButterflyBadgeReceiver() {
+        if (!isButterflyBadgeReceiverRegistered) return;
+        try {
+            unregisterReceiver(butterflyBadgeReceiver);
+        } catch (IllegalArgumentException ignored) {}
+        isButterflyBadgeReceiverRegistered = false;
+    }
+
     @Override
     protected void onStop() {
         super.onStop();
+        unregisterButterflyBadgeReceiver();
         // 🔋 Clean up foreground-only real-time peer sync listeners when Map is backgrounded
         com.jdroidx.jfindme.engine.map.ButterflyPointEngine.stopAllActivePointPeerSyncs();
         com.jdroidx.jfindme.engine.EngineRegistry.INSTANCE.heartbeat(com.jdroidx.jfindme.engine.EngineRegistry.ENGINE_LOCATION);
@@ -521,8 +550,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             int rawId = getResources().getIdentifier("butterfly_angel", "raw", getPackageName());
             if (rawId != 0) {
                 binding.logo.setAnimation(rawId);
-                // 🔋 Battery Optimization: Play twice gracefully on screen open, then rest (prevents CPU/GPU burning 45 minutes)
-                binding.logo.setRepeatCount(2);
+                // Continuous flutter while MapActivity is visible; paused in onPause() to save battery
+                binding.logo.setRepeatCount(com.airbnb.lottie.LottieDrawable.INFINITE);
                 binding.logo.setRenderMode(com.airbnb.lottie.RenderMode.HARDWARE);
                 binding.logo.enableMergePathsForKitKatAndAbove(true);
                 binding.logo.setSpeed(1.25f);
@@ -1205,49 +1234,22 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                 }
             }
 
-            // 2. 🛰️ Cross-Layer Mesh Reconciliation: Pull all paired & offline roster devices without duplicate injection
+            // 2. 🛰️ Cross-Layer Mesh Reconciliation: Strictly scoped to connected peers via ConnectedDeviceCatalog SSOT
             try {
-                List<java.util.Map<String, Object>> roster = db.getOfflineRoster();
-                for (java.util.Map<String, Object> node : roster) {
-                    String pId = (String) (node.get("uid_1") != null ? node.get("uid_1") : node.get("connected_id"));
-                    if (pId == null || pId.trim().isEmpty()) continue;
-                    String canonId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(pId);
-                    if (canonId.isEmpty() || canonId.startsWith("UNKNOWN") || uniqueNodes.containsKey(canonId)) continue;
-                    if (com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(this, canonId)) continue;
+                java.util.List<com.jdroidx.jfindme.engine.roster.ConnectedDeviceItem> scopedItems =
+                        com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(this);
+                for (com.jdroidx.jfindme.engine.roster.ConnectedDeviceItem item : scopedItems) {
+                    String canonId = item.getUid();
+                    if (canonId.isEmpty() || uniqueNodes.containsKey(canonId)) continue;
 
                     java.util.Map<String, Object> hist = db.getLatestHistoricalLocation(canonId);
-                    if (hist == null) hist = db.getLatestHistoricalLocation(pId);
                     double hLat = hist != null && hist.get("lat") != null ? ((Number) hist.get("lat")).doubleValue() : 0.0;
                     double hLng = hist != null && hist.get("lng") != null ? ((Number) hist.get("lng")).doubleValue() : 0.0;
                     long hTs = hist != null && hist.get("timestamp") != null ? ((Number) hist.get("timestamp")).longValue() : (System.currentTimeMillis() - 60000);
-                    String pName = (String) (node.get("fullName") != null ? node.get("fullName") : node.get("name"));
-                    String pAvatar = (String) (node.get("avatar_id") != null ? node.get("avatar_id") : "1");
 
                     UserLocation peerLoc = new UserLocation(canonId, hLat, hLng);
-                    peerLoc.setUserName(pName != null ? pName : "Peer " + canonId);
-                    peerLoc.setAvatar_id(pAvatar != null ? pAvatar : "1");
-                    peerLoc.setTimestamp(hTs);
-                    uniqueNodes.put(canonId, peerLoc);
-                }
-
-                Set<String> pairedIds = db.getAllPairedDeviceIds();
-                for (String pId : pairedIds) {
-                    if (pId == null || pId.trim().isEmpty()) continue;
-                    String canonId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(pId);
-                    if (canonId.isEmpty() || canonId.startsWith("UNKNOWN") || uniqueNodes.containsKey(canonId)) continue;
-                    if (com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(this, canonId)) continue;
-
-                    java.util.Map<String, Object> hist = db.getLatestHistoricalLocation(canonId);
-                    if (hist == null) hist = db.getLatestHistoricalLocation(pId);
-                    double hLat = hist != null && hist.get("lat") != null ? ((Number) hist.get("lat")).doubleValue() : 0.0;
-                    double hLng = hist != null && hist.get("lng") != null ? ((Number) hist.get("lng")).doubleValue() : 0.0;
-                    long hTs = hist != null && hist.get("timestamp") != null ? ((Number) hist.get("timestamp")).longValue() : (System.currentTimeMillis() - 60000);
-                    String pName = db.getDeviceCentricName(canonId);
-                    String pAvatar = db.getDeviceCentricAvatar(canonId);
-
-                    UserLocation peerLoc = new UserLocation(canonId, hLat, hLng);
-                    peerLoc.setUserName(pName != null && !pName.isEmpty() ? pName : "Peer " + canonId);
-                    peerLoc.setAvatar_id(pAvatar != null && !pAvatar.isEmpty() ? pAvatar : "1");
+                    peerLoc.setUserName(item.getDisplayName());
+                    peerLoc.setAvatar_id(item.getAvatarId());
                     peerLoc.setTimestamp(hTs);
                     uniqueNodes.put(canonId, peerLoc);
                 }
@@ -2655,8 +2657,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         // 🚀 CRITICAL FIX: Immediate Map Initialization Render
         // Guarantees all seeded & live peer avatars are scheduled and drawn as soon as GoogleMap is physically bound natively
         if (pathPoints.size() > 1) {
-            if (movementTrail != null) movementTrail.remove();
-            movementTrail = googleMap.addPolyline(new PolylineOptions().addAll(pathPoints).color(getAccentColor()).width(4).geodesic(true));
+            movementTrail = MapRendererDelegate.renderMovementTrail(googleMap, movementTrail, pathPoints, getAccentColor());
         }
         if (viewModel != null && viewModel.getUserLocations() != null && viewModel.getUserLocations().getValue() != null) {
             scheduleThrottledMarkerRender(viewModel.getUserLocations().getValue());
@@ -2995,8 +2996,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         }
         
         if (pathPoints.size() > 1) {
-            if (movementTrail != null) movementTrail.remove();
-            movementTrail = googleMap.addPolyline(new PolylineOptions().addAll(pathPoints).color(getAccentColor()).width(4).geodesic(true));
+            movementTrail = MapRendererDelegate.renderMovementTrail(googleMap, movementTrail, pathPoints, getAccentColor());
         }
         
         if (SecurityEngine.INSTANCE.isMockLocation(location)) {
@@ -3088,8 +3088,12 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             com.jdroidx.jfindme.engine.map.ButterflyPointEngine.startActivePointPeerSync(this, activePt.getPointId());
         }
         updateButterflyBadge();
+        registerButterflyBadgeReceiver();
         if (binding != null && binding.headerFlipper != null && !binding.headerFlipper.isFlipping()) {
             binding.headerFlipper.startFlipping();
+        }
+        if (binding != null && binding.logo != null && !binding.logo.isAnimating()) {
+            binding.logo.resumeAnimation();
         }
         checkPendingSilentUpdateNotification();
         bindOrRebindMapFragment();

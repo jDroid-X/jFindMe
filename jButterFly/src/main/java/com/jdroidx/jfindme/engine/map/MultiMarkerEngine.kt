@@ -139,7 +139,8 @@ object MultiMarkerEngine {
         val deviceRepo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
         val db = deviceRepo
         val now = System.currentTimeMillis()
-        if (now - lastScopedFetchEpoch > 10000L || memCachedScopedIds.isEmpty()) {
+        val strictScope = com.jdroidx.jfindme.utils.RegistryManager.isStrictRosterScopeEnabled(context)
+        if (strictScope && (now - lastScopedFetchEpoch > 10000L || memCachedScopedIds.isEmpty())) {
             memCachedScopedIds = try {
                 val focalId = if (selfAgentId.isNotBlank()) selfAgentId else (myUid.ifBlank { "" })
                 if (focalId.isNotBlank()) db.getConnectedDeviceIds(focalId) else emptySet()
@@ -148,7 +149,7 @@ object MultiMarkerEngine {
             }
             lastScopedFetchEpoch = now
         }
-        val scopedIds = memCachedScopedIds
+        val scopedIds = if (strictScope) memCachedScopedIds else emptySet()
         val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, selfAgentId)
         if (now - lastRosterFetchEpoch > 10000L || memCachedOfflineRoster.isEmpty()) {
             memCachedOfflineRoster = deviceRepo.getOfflineRoster()

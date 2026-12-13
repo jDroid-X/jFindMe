@@ -64,10 +64,11 @@ class SimForensicWorker(
             return Result.success()
         }
 
-        if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(
-                context, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_PHONE_STATE)) {
-            SystemLogger.w(TAG, "SIM & Cell Tower Telephony Gate paused/denied in Settings. Skipping SIM telemetry.")
-            return Result.success()
+        val phoneGateActive = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(
+            context, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_PHONE_STATE
+        )
+        if (!phoneGateActive) {
+            SystemLogger.w(TAG, "SIM & Cell Tower Telephony Gate paused/denied — continuing with Fused GPS / Cell Anchor background telemetry.")
         }
 
         SystemLogger.i(TAG, "Autonomous SIM & Telemetry pulse executing in background.")
@@ -192,12 +193,14 @@ class SimForensicWorker(
                 val dispatchResult = TelemetryFailoverRouter.dispatchLocationWithFailover(context, userLoc)
                 SystemLogger.i(TAG, "Failover Dispatch Result: [${dispatchResult.routeLabel}] - ${dispatchResult.detailMessage}")
 
+                prefs.edit().putLong(StealthAlarmSentinelEngine.PREF_LAST_ONLINE_PING_EPOCH, System.currentTimeMillis()).apply()
                 RegistryManager.setLastKnownLatitude(context, resolvedLat)
                 RegistryManager.setLastKnownLongitude(context, resolvedLng)
             } else {
                 com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.dispatchCellularOnlyHeartbeat(
                     context, agentId, cellData, "SIM_WORKER_CELL_ONLY"
                 )
+                prefs.edit().putLong(StealthAlarmSentinelEngine.PREF_LAST_ONLINE_PING_EPOCH, System.currentTimeMillis()).apply()
             }
 
             // =================================================================

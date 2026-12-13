@@ -84,10 +84,13 @@ public class SettingsActivity extends BaseActivityJava {
     private ViewFlipper pageFlipper;
     private SettingsPageNavigator navigator;
     private final PreferenceBindingBridge bindingBridge = new PreferenceBindingBridge();
+    private SettingsViewModel settingsViewModel;
     private TextView tvHeaderTitle;
     private TextView tvHeaderSubtitle;
     private ImageView headerBackBtn;
     private androidx.activity.OnBackPressedCallback settingsBackCallback = null;
+    private String activeSourceScreenFilter = null;
+    private TextView rootFilterBanner = null;
 
     // In-Place Dynamic Subtitle Mutators (Preserved for dialog compatibility & routed via PreferenceBindingBridge)
     private TextView tvPingIntervalVal;
@@ -218,6 +221,9 @@ public class SettingsActivity extends BaseActivityJava {
         if (settingsController == null) {
             settingsController = new SettingsController(this);
             settingsModel = settingsController.loadSettings();
+        }
+        if (settingsViewModel == null) {
+            settingsViewModel = new androidx.lifecycle.ViewModelProvider(this).get(SettingsViewModel.class);
         }
         bindingBridge.clear();
 
@@ -411,10 +417,14 @@ public class SettingsActivity extends BaseActivityJava {
     private static final String KEY_SETTINGS_SUB_HEADING_ID = "settings_saved_sub_heading_id";
     private static final String KEY_SETTINGS_SEARCH_QUERY = "settings_saved_search_query";
     private static final String KEY_SETTINGS_SCROLL_Y = "settings_saved_scroll_y";
+    private static final String KEY_SETTINGS_SOURCE_SCREEN = "settings_saved_source_screen";
 
     @Override
     protected void onSaveCurrentState(Bundle outState) {
         if (outState == null) return;
+        if (activeSourceScreenFilter != null && !activeSourceScreenFilter.isEmpty()) {
+            outState.putString(KEY_SETTINGS_SOURCE_SCREEN, activeSourceScreenFilter);
+        }
         if (navigator != null) {
             String cat = navigator.getActiveCategoryId();
             String sub = navigator.getActiveSubHeadingId();
@@ -434,6 +444,13 @@ public class SettingsActivity extends BaseActivityJava {
     @Override
     protected void onUiRebuilt(Bundle savedState) {
         if (savedState == null) return;
+
+        String savedSourceScreen = savedState.getString(KEY_SETTINGS_SOURCE_SCREEN, null);
+        if (savedSourceScreen != null && !savedSourceScreen.trim().isEmpty()) {
+            applySourceScreenFilter(savedSourceScreen);
+        } else {
+            applySourceScreenFilter(null);
+        }
 
         // 1. Restore search query
         String query = savedState.getString(KEY_SETTINGS_SEARCH_QUERY, null);
@@ -487,6 +504,14 @@ public class SettingsActivity extends BaseActivityJava {
             intent.removeExtra("EXTRA_ACTIVE_TAB");
             navigator.popToRoot();
             openCategoryPage(categoryId, subHeadingId);
+            return;
+        }
+
+        String sourceScreen = intent.getStringExtra("SOURCE_SCREEN");
+        if (sourceScreen != null && !sourceScreen.trim().isEmpty()) {
+            intent.removeExtra("SOURCE_SCREEN");
+            navigator.popToRoot();
+            applySourceScreenFilter(sourceScreen);
         }
     }
 
@@ -557,22 +582,23 @@ public class SettingsActivity extends BaseActivityJava {
 
         content.addView(searchBox);
 
+        rootFilterBanner = new TextView(this);
+        rootFilterBanner.setTextColor(getGradientStart());
+        rootFilterBanner.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
+        rootFilterBanner.setTypeface(null, Typeface.BOLD);
+        rootFilterBanner.setPadding(scale(22), scale(14), scale(22), scale(14));
+        rootFilterBanner.setBackground(getSolidDrawable(getCardColor(), scaleRadius(18)));
+        LinearLayout.LayoutParams filterBannerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        filterBannerLp.setMargins(0, 0, 0, scale(16));
+        rootFilterBanner.setLayoutParams(filterBannerLp);
+        rootFilterBanner.setVisibility(View.GONE);
+        rootFilterBanner.setOnClickListener(v -> applySourceScreenFilter(null));
+        content.addView(rootFilterBanner);
+
         rootCategoriesContainer = new LinearLayout(this);
         rootCategoriesContainer.setOrientation(LinearLayout.VERTICAL);
-
-        for (SettingsHierarchyRegistry.CategorySpec cat : SettingsHierarchyRegistry.getCategories()) {
-            View card = PreferenceViewFactory.createCategoryCard(
-                this,
-                bindingBridge,
-                cat.getId(),
-                cat.getTitle(),
-                cat.getIconRes(),
-                () -> cat.getSummaryEvaluator().invoke(this),
-                () -> cat.getBadgeEvaluator().invoke(this),
-                v -> openCategoryPage(cat.getId(), null)
-            );
-            rootCategoriesContainer.addView(card);
-        }
+        populateRootCategories(activeSourceScreenFilter);
         content.addView(rootCategoriesContainer);
 
         rootSearchResultsContainer = new LinearLayout(this);
@@ -592,6 +618,56 @@ public class SettingsActivity extends BaseActivityJava {
         return scroll;
     }
 
+    private void applySourceScreenFilter(String sourceScreen) {
+        activeSourceScreenFilter = (sourceScreen != null && !sourceScreen.trim().isEmpty())
+                ? sourceScreen.trim()
+                : null;
+        populateRootCategories(activeSourceScreenFilter);
+        if (rootSearchEt != null && rootSearchEt.getText() != null
+                && !rootSearchEt.getText().toString().trim().isEmpty()) {
+            applyGlobalSearchFilter(rootSearchEt.getText().toString());
+        }
+    }
+
+    private void populateRootCategories(String sourceScreen) {
+        if (rootCategoriesContainer == null) return;
+        rootCategoriesContainer.removeAllViews();
+
+        SettingsHierarchyRegistry.ScreenFilterSpec filterSpec =
+                SettingsHierarchyRegistry.getScreenFilterSpec(sourceScreen);
+
+        if (rootFilterBanner != null) {
+            if (filterSpec != null) {
+                rootFilterBanner.setText("🎯 Filtered for: " + filterSpec.getScreenLabel() + " · Tap to Show All");
+                rootFilterBanner.setVisibility(View.VISIBLE);
+            } else {
+                rootFilterBanner.setVisibility(View.GONE);
+            }
+        }
+        if (rootSearchEt != null) {
+            rootSearchEt.setHint(filterSpec != null
+                    ? "Search within " + filterSpec.getScreenLabel() + "..."
+                    : "Search settings, permissions, notifications, jobs...");
+        }
+
+        for (SettingsHierarchyRegistry.CategorySpec cat : SettingsHierarchyRegistry.getCategories()) {
+            if (filterSpec != null && !filterSpec.getCategoryIds().contains(cat.getId())) {
+                continue;
+            }
+            View card = PreferenceViewFactory.createCategoryCard(
+                this,
+                bindingBridge,
+                cat.getId(),
+                cat.getTitle(),
+                cat.getIconRes(),
+                () -> cat.getSummaryEvaluator().invoke(this),
+                () -> cat.getBadgeEvaluator().invoke(this),
+                v -> openCategoryPage(cat.getId(), null)
+            );
+            rootCategoriesContainer.addView(card);
+        }
+    }
+
     private void applyGlobalSearchFilter(String rawQuery) {
         String q = rawQuery != null ? rawQuery.trim().toLowerCase(Locale.US) : "";
         if (rootClearSearchBtn != null) {
@@ -608,8 +684,14 @@ public class SettingsActivity extends BaseActivityJava {
         rootSearchResultsContainer.setVisibility(View.VISIBLE);
         rootSearchResultsContainer.removeAllViews();
 
+        SettingsHierarchyRegistry.ScreenFilterSpec activeFilterSpec =
+                SettingsHierarchyRegistry.getScreenFilterSpec(activeSourceScreenFilter);
+
         int hits = 0;
         for (SettingsHierarchyRegistry.SearchEntry entry : SettingsHierarchyRegistry.getGlobalSearchEntries()) {
+            if (activeFilterSpec != null && !activeFilterSpec.getCategoryIds().contains(entry.getCategoryId())) {
+                continue;
+            }
             String hay = (entry.getTitle() + " " + entry.getSubtitle() + " " + entry.getKeywords()).toLowerCase(Locale.US);
             if (hay.contains(q)) {
                 hits++;
@@ -1392,7 +1474,7 @@ public class SettingsActivity extends BaseActivityJava {
                 this, bindingBridge, "rtdb_ref_join_timeout_sec",
                 "RTDB REFERENCE-JOIN TIMEOUT (SEC)",
                 com.jdroidx.jfindme.R.drawable.ic_family_friends,
-                () -> "Join Timeout: " + com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this).getDynamicConfigLong("rtdb_ref_join_timeout_sec", 4L) + "s (Range: 1-15s)",
+                () -> "Join Timeout: " + settingsViewModel.getDynamicConfigLong("rtdb_ref_join_timeout_sec", 4L) + "s (Range: 1-15s)",
                 v -> showRefJoinTimeoutDialog()
             ));
 
@@ -1416,6 +1498,53 @@ public class SettingsActivity extends BaseActivityJava {
                 () -> RegistryManager.getDefaultSharingSos(this),
                 (sw, isChecked, g) -> {
                     RegistryManager.setDefaultSharingSos(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY);
+                }
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_FRIEND_DEFAULT_PERM_MASK,
+                "FRIENDS DEFAULT PERMISSION MASK",
+                com.jdroidx.jfindme.R.drawable.ic_privacy_lock,
+                () -> "Mask: " + RegistryManager.getFriendDefaultPermMask(this) + " (0x01=GPS Only, 0x03=GPS+History)",
+                v -> {
+                    String[] labels = {"0x01 · GPS Only (Strict)", "0x03 · GPS + History", "0x09 · GPS + SafeZone"};
+                    String[] vals = {"0x01", "0x03", "0x09"};
+                    String cur = RegistryManager.getFriendDefaultPermMask(this);
+                    int sel = 0;
+                    for (int i = 0; i < vals.length; i++) if (vals[i].equalsIgnoreCase(cur)) sel = i;
+                    new android.app.AlertDialog.Builder(this)
+                        .setTitle("Friends Default Permission Mask")
+                        .setSingleChoiceItems(labels, sel, (d, which) -> {
+                            RegistryManager.setFriendDefaultPermMask(this, vals[which]);
+                            onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY);
+                            d.dismiss();
+                        })
+                        .setNegativeButton("Cancel", null)
+                        .show();
+                }
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, RegistryManager.KEY_BLOCK_FRIEND_TRANSITIVE_SHARE,
+                "Block Transitive Friend Sharing (DIRECT_PAIR_ONLY)",
+                "Prevents Friends peers from being shared to third-party devices in Triadic Sharing.",
+                0,
+                () -> RegistryManager.isBlockFriendTransitiveShare(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setBlockFriendTransitiveShare(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY);
+                }
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, RegistryManager.KEY_STRICT_ROSTER_SCOPE,
+                "Strict Connected-Device Roster Isolation",
+                "Enforces getConnectedDeviceIds() scoping across all trees, popups, and ViewModels.",
+                0,
+                () -> RegistryManager.isStrictRosterScopeEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setStrictRosterScopeEnabled(this, isChecked);
                     onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_SECURITY_IDENTITY);
                 }
             ));
@@ -1533,6 +1662,17 @@ public class SettingsActivity extends BaseActivityJava {
                 com.jdroidx.jfindme.R.drawable.ic_settings_gears,
                 () -> "Cadence: " + RegistryManager.getStealthIntervalMins(this) + " mins | Autonomous SIM & Alarm Sentinel",
                 v -> showStealthCadenceDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, "pref_wakeup_catchup_enabled",
+                "Wake-Up Catch-Up Ping (Unlock / Network)",
+                "Immediately pings location + SIM tower when waking from deep sleep if elapsed > Stealth Cadence.",
+                0,
+                () -> RegistryManager.isWakeupCatchupEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setWakeupCatchupEnabled(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
+                }
             ));
             content.addView(PreferenceViewFactory.createBoundSettingTile(
                 this, bindingBridge, "pref_min_displacement_meters",
@@ -1733,6 +1873,17 @@ public class SettingsActivity extends BaseActivityJava {
                     RegistryManager.setSafeZoneDwellRelaxationEnabled(this, isChecked);
                     onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
                     UiArchitect.showSlideNotificationBanner(this, "Dwell Relaxation", isChecked ? "Safe-zone dwell power saving active." : "Constant cadence active.", false, 2200, null, null);
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, RegistryManager.KEY_SAFEZONE_FAMILY_ONLY,
+                "SafeZone Target Scope: Family Only (PERM_GEOFENCE)",
+                "Excludes GPS-only Friends from SafeZone device picker and geofence sync requests.",
+                0,
+                () -> RegistryManager.isSafeZoneFamilyOnly(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setSafeZoneFamilyOnly(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
                 }
             ));
         } else if ("SUB_GEO_CENTROID".equals(subId)) {
@@ -2113,6 +2264,17 @@ public class SettingsActivity extends BaseActivityJava {
                     onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_EMERGENCY_SOS);
                 }
             ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, RegistryManager.KEY_SIREN_FAMILY_ONLY,
+                "Siren Dispatch Scope: Family Only (PERM_SIREN)",
+                "Excludes GPS-only Friends from Emergency Panic / Acoustic Siren target dialog.",
+                0,
+                () -> RegistryManager.isSirenFamilyOnly(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setSirenFamilyOnly(this, isChecked);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_EMERGENCY_SOS);
+                }
+            ));
         }
 
         navigator.pushPage("SOS_" + subId, SettingsHierarchyRegistry.CATEGORY_EMERGENCY_SOS, subId, subTitle.toUpperCase(Locale.US), "Settings > SOS & Siren > " + subTitle, holder[0], null, animate);
@@ -2214,6 +2376,20 @@ public class SettingsActivity extends BaseActivityJava {
                 android.R.drawable.ic_menu_preferences,
                 () -> "Sync Queue: " + RegistryManager.getSyncQueueTtlHours(this) + "h • Logs: " + RegistryManager.getSysLogTtlHours(this) + "h • Page Limit: " + RegistryManager.getDefaultPageLimit(this),
                 v -> showDatabaseEngineTtlDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_RTDB_CACHE_SIZE_MB,
+                "RTDB PERSISTENCE CACHE CEILING (MB)",
+                android.R.drawable.ic_menu_save,
+                () -> "Cloud Disk Cache: " + RegistryManager.getRtdbCacheSizeMb(this) + " MB (Range: 4..100 MB, Restart to apply)",
+                v -> showRtdbCacheSizeDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_OFFLINE_SYNC_BATCH_SIZE,
+                "OFFLINE SYNC BATCH SIZE & TIMEOUT",
+                android.R.drawable.ic_popup_sync,
+                () -> "Batch: " + RegistryManager.getOfflineSyncBatchSize(this) + " items • Latch Timeout: " + RegistryManager.getOfflineSyncTimeoutSec(this) + "s",
+                v -> showOfflineSyncBatchTimeoutDialog()
             ));
         } else if ("SUB_SPARK".equals(subId)) {
             subTitle = "Firebase Spark Quota & Fleet";
@@ -2431,6 +2607,13 @@ public class SettingsActivity extends BaseActivityJava {
                 android.R.drawable.ic_menu_sort_by_size,
                 () -> "Cluster Spacing: " + Math.round(RegistryManager.getClusterSpacingDp(this)) + "dp (Minimum avatar separation)",
                 v -> showClusterSpacingDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_HEATMAP_RADIUS_PX,
+                "THERMAL HEATMAP RADIUS & OPACITY",
+                android.R.drawable.ic_menu_compass,
+                () -> "Radius: " + RegistryManager.getHeatmapRadiusPx(this) + "px • Opacity: " + RegistryManager.getHeatmapOpacityPct(this) + "%",
+                v -> showHeatmapRenderDialog()
             ));
         } else if ("SUB_MAP_CREDS".equals(subId)) {
             subTitle = "Credentials & Units";
@@ -2879,16 +3062,17 @@ public class SettingsActivity extends BaseActivityJava {
      */
         private void showStealthCadenceDialog() {
         long currentMins = RegistryManager.getStealthIntervalMins(this);
-        final long[] options = { 15L, 30L, 45L, 60L, 120L };
+        final long[] options = { 15L, 30L, 45L, 60L, 120L, -1L };
         final String[] labels = {
             "15 Mins (Fast Cadence - Moderate Battery)",
             "30 Mins (Balanced - Recommended for School Hours)",
             "45 Mins (Extended Battery)",
             "60 Mins (Default - Maximum Battery Preservation)",
-            "120 Mins (Ultra Low Power - 2 Hour Pings)"
+            "120 Mins (Ultra Low Power - 2 Hour Pings)",
+            "Custom (Enter Minutes)..."
         };
         int selected = 3;
-        for (int i = 0; i < options.length; i++) {
+        for (int i = 0; i < options.length - 1; i++) {
             if (options[i] == currentMins) {
                 selected = i;
                 break;
@@ -2899,11 +3083,34 @@ public class SettingsActivity extends BaseActivityJava {
             .setTitle("⏰ Stealth Dormant Cadence")
             .setSingleChoiceItems(labels, selected, (dialog, which) -> {
                 long chosen = options[which];
+                if (chosen == -1L) {
+                    dialog.dismiss();
+                    android.widget.EditText input = new android.widget.EditText(this);
+                    input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+                    input.setText(String.valueOf(currentMins));
+                    showSafeDialog(new android.app.AlertDialog.Builder(this)
+                        .setTitle("Custom Stealth Cadence (Minutes)")
+                        .setView(input)
+                        .setPositiveButton("SAVE", (d2, w2) -> {
+                            try {
+                                long custom = Math.max(5L, Long.parseLong(input.getText().toString().trim()));
+                                RegistryManager.setStealthIntervalMins(this, custom);
+                                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(this, custom);
+                                if (tvStealthCadenceVal != null) {
+                                    tvStealthCadenceVal.setText("Cadence: " + custom + " mins | Autonomous SIM and Alarm Sentinel");
+                                }
+                                onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
+                            } catch (Exception ignored) {}
+                        })
+                        .setNegativeButton("Cancel", null));
+                    return;
+                }
                 RegistryManager.setStealthIntervalMins(this, chosen);
                 com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(this, chosen);
                 if (tvStealthCadenceVal != null) {
                     tvStealthCadenceVal.setText("Cadence: " + chosen + " mins | Autonomous SIM and Alarm Sentinel");
                 }
+                onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
                 UiArchitect.showSlideNotificationBanner(this, "Stealth Cadence", "Dormant wake cycle set to " + chosen + " minutes.", false, 2500, null, null);
                 dialog.dismiss();
             })
@@ -3024,14 +3231,10 @@ public class SettingsActivity extends BaseActivityJava {
         int pad = getResponsivePaddingQuota();
         container.setPadding(pad, pad / 2, pad, pad / 2);
 
-        int overlayColor = getGradientOverlayText();
-        EditText et = new EditText(this);
-        et.setHint("Enter 4-6 digit Guardian PIN");
-        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        et.setTextColor(overlayColor);
-        et.setHintTextColor(overlayColor == Color.WHITE ? Color.parseColor("#99FFFFFF") : Color.GRAY);
-        et.setPadding(30, 25, 30, 25);
-        et.setBackground(getSolidDrawable(overlayColor == Color.WHITE ? Color.parseColor("#26FFFFFF") : Color.parseColor("#26000000"), 20f));
+        EditText et = UiArchitect.createStyledDialogInput(this,
+                "Enter 4-6 digit Guardian PIN",
+                null,
+                android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         container.addView(et);
 
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
@@ -3084,15 +3287,10 @@ public class SettingsActivity extends BaseActivityJava {
         rangeTv.setPadding(0, 0, 0, scale(15));
         container.addView(rangeTv);
 
-        int overlayColor = getGradientOverlayText();
-        EditText et = new EditText(this);
-        et.setHint(hint != null ? hint : "Enter number...");
-        et.setText(String.valueOf(currentVal));
-        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        et.setTextColor(overlayColor);
-        et.setHintTextColor(overlayColor == Color.WHITE ? Color.parseColor("#99FFFFFF") : Color.GRAY);
-        et.setPadding(30, 25, 30, 25);
-        et.setBackground(getSolidDrawable(overlayColor == Color.WHITE ? Color.parseColor("#26FFFFFF") : Color.parseColor("#26000000"), 20f));
+        EditText et = UiArchitect.createStyledDialogInput(this,
+                hint != null ? hint : "Enter number...",
+                String.valueOf(currentVal),
+                android.text.InputType.TYPE_CLASS_NUMBER);
         container.addView(et);
 
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
@@ -3942,21 +4140,18 @@ public class SettingsActivity extends BaseActivityJava {
         container.setPadding(pad, pad / 2, pad, pad / 2);
 
         int overlayColor = getGradientOverlayText();
+        boolean isLightOverlay = ThemeManager.isLightColor(overlayColor);
         TextView tvHelp = new TextView(this);
         tvHelp.setText("Enter your Google Cloud Console Maps API Key for package com.jdroidx.jfindme. This key is used dynamically by the Map Engine to authenticate vector tiles and Google Play Services.");
         tvHelp.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
-        tvHelp.setTextColor(overlayColor == Color.WHITE ? Color.parseColor("#CCFFFFFF") : Color.DKGRAY);
+        tvHelp.setTextColor(isLightOverlay ? Color.parseColor("#CCFFFFFF") : Color.parseColor("#334155"));
         tvHelp.setPadding(0, 0, 0, 16);
         container.addView(tvHelp);
 
-        EditText et = new EditText(this);
-        et.setHint("AIzaSy...");
-        et.setText(RegistryManager.getGoogleMapsApiKey(this));
-        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
-        et.setTextColor(overlayColor);
-        et.setHintTextColor(overlayColor == Color.WHITE ? Color.parseColor("#99FFFFFF") : Color.GRAY);
-        et.setPadding(30, 25, 30, 25);
-        et.setBackground(getSolidDrawable(overlayColor == Color.WHITE ? Color.parseColor("#26FFFFFF") : Color.parseColor("#26000000"), 20f));
+        EditText et = UiArchitect.createStyledDialogInput(this,
+                "AIzaSy...",
+                RegistryManager.getGoogleMapsApiKey(this),
+                android.text.InputType.TYPE_CLASS_TEXT);
         container.addView(et);
 
         showSafeDialog(new android.app.AlertDialog.Builder(this)
@@ -4095,10 +4290,7 @@ public class SettingsActivity extends BaseActivityJava {
                     String clean = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizeAgentId(newHost).trim();
                     if (!clean.isEmpty()) {
                         RegistryManager.setCircleHostDeviceId(this, clean);
-                        try {
-                            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this)
-                                .setDynamicConfig("circle_host_device_id", clean, "Primary Circle Host Device ID", 0L);
-                        } catch (Exception ignored) {}
+                        settingsViewModel.setDynamicConfig("circle_host_device_id", clean, "Primary Circle Host Device ID", 0L);
                         if (tvCircleHostIdVal != null) {
                             tvCircleHostIdVal.setText("Host ID: " + clean + " (Master Guardian Silicon Anchor)");
                         }
@@ -4123,10 +4315,7 @@ public class SettingsActivity extends BaseActivityJava {
                     String clean = newName.trim();
                     if (!clean.isEmpty()) {
                         RegistryManager.setCircleHostName(this, clean);
-                        try {
-                            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this)
-                                .setDynamicConfig("circle_host_name", clean, "Primary Circle Host Name", 0L);
-                        } catch (Exception ignored) {}
+                        settingsViewModel.setDynamicConfig("circle_host_name", clean, "Primary Circle Host Name", 0L);
                         if (tvCircleHostNameVal != null) {
                             tvCircleHostNameVal.setText("Host Name: " + clean + " (Circle Authority Anchor)");
                         }
@@ -4155,10 +4344,7 @@ public class SettingsActivity extends BaseActivityJava {
                     if (!clean.isEmpty()) {
                         RegistryManager.setActiveGroup(this, clean);
                         RegistryManager.setDeviceCorrespondingGroup(this, clean);
-                        try {
-                            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this)
-                                .setDynamicConfig("active_group", clean, "Active circle/group partition", 0L);
-                        } catch (Exception ignored) {}
+                        settingsViewModel.setDynamicConfig("active_group", clean, "Active circle/group partition", 0L);
                         if (tvActiveCircleGroupVal != null) {
                             tvActiveCircleGroupVal.setText("Active Circle: " + clean + " (Shared SSOT Group)");
                         }
@@ -4173,8 +4359,7 @@ public class SettingsActivity extends BaseActivityJava {
 
     // [Variables] currentTimeout, parsed, clamped, newVal | [Constants] "rtdb_ref_join_timeout_sec" | [Dependencies] DatabaseHelper, UiArchitect | [Integration Points] SettingsActivity, FamilyFriendsViewModel, GroupViewModel
     private void showRefJoinTimeoutDialog() {
-        long currentTimeout = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this)
-            .getDynamicConfigLong("rtdb_ref_join_timeout_sec", 4L);
+        long currentTimeout = settingsViewModel.getDynamicConfigLong("rtdb_ref_join_timeout_sec", 4L);
         UiArchitect.showInputPromptDialog(this,
             "RTDB Reference-Join Timeout (Seconds)",
             "Enter timeout in seconds (1 to 15) for resolving device_ref profile & telemetry joins:",
@@ -4184,8 +4369,7 @@ public class SettingsActivity extends BaseActivityJava {
                     try {
                         long parsed = Long.parseLong(newVal.trim());
                         long clamped = Math.max(1L, Math.min(15L, parsed));
-                        com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this)
-                            .setDynamicConfig("rtdb_ref_join_timeout_sec", String.valueOf(clamped), "RTDB device_ref join timeout (sec)", 0L);
+                        settingsViewModel.setDynamicConfig("rtdb_ref_join_timeout_sec", String.valueOf(clamped), "RTDB device_ref join timeout (sec)", 0L);
                         UiArchitect.showSlideNotificationBanner(this, "Timeout Updated", "RTDB reference-join timeout set to " + clamped + "s", false, 3000, null, null);
                     } catch (NumberFormatException e) {
                         UiArchitect.showSlideNotificationBanner(this, "Invalid Value", "Please enter a valid number between 1 and 15.", true, 3000, null, null);
@@ -4216,11 +4400,8 @@ public class SettingsActivity extends BaseActivityJava {
                     boolean isFriendRole = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(chosenRole);
                     RegistryManager.setRoleFamily(this, isFriendRole ? "None" : chosenRole);
                     RegistryManager.setRoleFriend(this, isFriendRole ? chosenRole : "None");
-                    try {
-                        String selfAgent = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
-                        com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this)
-                            .updateUnifiedEntity(selfAgent, null, null, chosenRole, null);
-                    } catch (Exception ignored) {}
+                    String selfAgent = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+                    settingsViewModel.updateSelfRoleEntity(selfAgent, chosenRole);
                     if (tvLocalDeviceRoleVal != null) {
                         tvLocalDeviceRoleVal.setText("Assigned Role: " + chosenRole + " (Social Authority Tier)");
                     }
@@ -5242,11 +5423,8 @@ public class SettingsActivity extends BaseActivityJava {
         input.setSingleLine(singleLine);
         input.setText(initialValue != null ? initialValue : "");
         input.setSelection(input.getText().length());
-        int overlayColor = getGradientOverlayText();
-        input.setTextColor(overlayColor);
-        input.setHintTextColor(overlayColor == Color.WHITE ? Color.parseColor("#99FFFFFF") : Color.GRAY);
         input.setPadding(scale(14), scale(10), scale(14), scale(10));
-        input.setBackground(getSolidDrawable(overlayColor == Color.WHITE ? Color.parseColor("#26FFFFFF") : Color.parseColor("#26000000"), scaleRadius(14f)));
+        UiArchitect.applyDialogInputStyling(this, input, scaleRadius(14f));
         int pad = (int) (18 * getResources().getDisplayMetrics().density);
         android.widget.FrameLayout container = new android.widget.FrameLayout(this);
         android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
@@ -5365,6 +5543,104 @@ public class SettingsActivity extends BaseActivityJava {
             })
             .setNegativeButton("CANCEL", null)
             );
+    }
+
+    private void showRtdbCacheSizeDialog() {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setText(String.valueOf(RegistryManager.getRtdbCacheSizeMb(this)));
+        input.setHint("4 - 100 MB (Default: 20)");
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("RTDB Persistence Cache Ceiling (MB)")
+            .setMessage("Controls Firebase RTDB offline disk cache (4–100 MB). Prevents cache eviction churn.")
+            .setView(input)
+            .setPositiveButton("Save", (d, w) -> {
+                try {
+                    int val = Integer.parseInt(input.getText().toString().trim());
+                    if (val < 4 || val > 100) {
+                        android.widget.Toast.makeText(this, "Enter value between 4 and 100 MB", android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    RegistryManager.setRtdbCacheSizeMb(this, val);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                } catch (Exception e) {
+                    android.widget.Toast.makeText(this, "Invalid number", android.widget.Toast.LENGTH_SHORT).show();
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void showOfflineSyncBatchTimeoutDialog() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(48, 24, 48, 8);
+        android.widget.EditText etBatch = new android.widget.EditText(this);
+        etBatch.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        etBatch.setText(String.valueOf(RegistryManager.getOfflineSyncBatchSize(this)));
+        etBatch.setHint("Batch Size (10..200, Default: 50)");
+        android.widget.EditText etTimeout = new android.widget.EditText(this);
+        etTimeout.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        etTimeout.setText(String.valueOf(RegistryManager.getOfflineSyncTimeoutSec(this)));
+        etTimeout.setHint("Atomic Timeout Sec (5..60, Default: 15)");
+        layout.addView(etBatch);
+        layout.addView(etTimeout);
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Offline Sync Batch & Timeout")
+            .setView(layout)
+            .setPositiveButton("Save", (d, w) -> {
+                try {
+                    int b = Integer.parseInt(etBatch.getText().toString().trim());
+                    int t = Integer.parseInt(etTimeout.getText().toString().trim());
+                    if (b < 10 || b > 200 || t < 5 || t > 60) {
+                        android.widget.Toast.makeText(this, "Batch: 10..200, Timeout: 5..60s", android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    RegistryManager.setOfflineSyncBatchSize(this, b);
+                    RegistryManager.setOfflineSyncTimeoutSec(this, t);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                } catch (Exception e) {
+                    android.widget.Toast.makeText(this, "Invalid number", android.widget.Toast.LENGTH_SHORT).show();
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void showHeatmapRenderDialog() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(48, 24, 48, 8);
+        android.widget.EditText etRadius = new android.widget.EditText(this);
+        etRadius.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        etRadius.setText(String.valueOf(RegistryManager.getHeatmapRadiusPx(this)));
+        etRadius.setHint("Radius px (15..100, Default: 50)");
+        android.widget.EditText etOpacity = new android.widget.EditText(this);
+        etOpacity.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        etOpacity.setText(String.valueOf(RegistryManager.getHeatmapOpacityPct(this)));
+        etOpacity.setHint("Opacity % (20..100, Default: 70)");
+        layout.addView(etRadius);
+        layout.addView(etOpacity);
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Thermal Heatmap Radius & Opacity")
+            .setView(layout)
+            .setPositiveButton("Save", (d, w) -> {
+                try {
+                    int r = Integer.parseInt(etRadius.getText().toString().trim());
+                    int o = Integer.parseInt(etOpacity.getText().toString().trim());
+                    if (r < 15 || r > 100 || o < 20 || o > 100) {
+                        android.widget.Toast.makeText(this, "Radius: 15..100px, Opacity: 20..100%", android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    RegistryManager.setHeatmapRadiusPx(this, r);
+                    RegistryManager.setHeatmapOpacityPct(this, o);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS);
+                } catch (Exception e) {
+                    android.widget.Toast.makeText(this, "Invalid number", android.widget.Toast.LENGTH_SHORT).show();
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private void showStorageRetentionDialog() {

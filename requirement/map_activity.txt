@@ -156,3 +156,16 @@ BUILD 256 CHANGE LOG: HIGH-CONCURRENCY 10+ AVATAR PIPELINE (REA + CLOSED LOOP)
 - **Theme & Map JSON Style Sync (`BR12.1`)**: `UiArchitect.applyMapStyle()` MUST resolve active polarity via `ThemeManager.resolveThemeId(context)` (evaluating `pref_system_default_theme` -> `pref_aesthetic_os_shade_sync` -> `theme_id` + OS `UI_MODE_NIGHT_MASK`) rather than raw `prefs.getInt("theme_id", 0)`. Map Activity reacts live to `onConfigurationChanged(uiMode)`.
 - **Stage-Invariant Map Avatars vs Stage-Scaled HUD Icons (`BR2.1..2.2`)**: Floating device marker avatars and callout avatars rendered by `AvatarLoader` / `AvatarCalloutGenerator` MUST remain fixed at `getUniversalAvatarSize()` (`44dp` `dpToPx`) across all 5 `DesignStage` presets, while top bar / left-rail / radar action icons scale proportionally by stage via `IconTable` / `UiScalingMatrixTable`.
 - **Contrast, Edit Vector & Safe Dialogs (`BR2.3`)**: Action sheets, slide notification banners (`showSlideNotificationBanner`), and modal popups route through `BaseActivityJava.showSafeDialog()` / `applyDialogTheme()` and WCAG contrast rules (`>= 4.5:1`). Quarantined screens (`LiveMapDashboardActivity`, `MapActivity2`) remain un-linked from live launcher flows.
+
+
+---
+
+## Live Map Header Butterfly Continuous Flutter (`2026-12-08`)
+- **Continuous Header Animation (`MapActivity.java`)**: Replaced `binding.logo.setRepeatCount(2)` with `LottieDrawable.INFINITE` in `onCreate()` and added `binding.logo.resumeAnimation()` in `onResume()` while retaining `binding.logo.pauseAnimation()` in `onPause()` for zero background drain.
+
+---
+
+## 10k-Scale Heatmap, Mesh Segregation & Scoped Butterfly Dialog (Phase 26)
+- **Authorized Crowd Density (`HeatmapEngine.kt`)**: Removed unbounded `FirebaseComm.devicesRef` `ValueEventListener` and `activateCrowdDensityScanner`; introduced `renderAuthorizedCrowdDensity(mapInstance, authorizedLocations)` with live-reload tracking (`lastAppliedRadiusPx`, `lastAppliedOpacityPct`) backed by `RegistryManager.getHeatmapRadiusPx()` & `getHeatmapOpacityPct()`.
+- **Family vs Friends Mesh Segregation (`MapViewModel.kt`)**: Segregated `friendMeshIds` from `familyMeshIds`, removed `explicitFriendUids` from `familyMeshIds`, and removed blank-role fallback in the `"FAMILY"` filter.
+- **Scoped Butterfly Point Dialog (`ButterflyPointDialog.java`)**: Scoped `dbH.getOfflineRoster(activeGrp)` strictly to `active_group` from `system_registry`.

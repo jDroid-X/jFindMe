@@ -41,6 +41,9 @@ class OfflineSyncWorker(
             // Check if 02:39 AM system update was deferred due to offline state
             SystemUpdateScheduler.checkDeferredUpdateOnReconnect(applicationContext)
 
+            // Catch-Up Ping: If device slept > stealth interval (default 60m) and internet just activated
+            com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(applicationContext, "NETWORK_RESTORED")
+
             return Result.success()
         } catch (e: Exception) {
             SystemLogger.e("OfflineSyncWorker", "Deferred sync failure: ${e.message}")

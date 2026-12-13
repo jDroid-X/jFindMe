@@ -328,7 +328,7 @@ object LocalPairingManager {
             )
             val isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(childRole)
             val maskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(
-                com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(childRole)
+                com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(childRole, context)
             )
             db.saveRosterNode(
                 childDeviceId,

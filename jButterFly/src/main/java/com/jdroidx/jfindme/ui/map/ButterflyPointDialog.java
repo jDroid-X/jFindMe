@@ -1124,7 +1124,9 @@ public class ButterflyPointDialog {
 
         Button btnPeerGps = createPresetButton(activity, "👥 Peer GPS", v -> {
             DeviceRepository dbH = DeviceRepository.getInstance(activity);
-            List<Map<String, Object>> roster = dbH.getOfflineRoster();
+            String activeGrp = activity.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
+                    .getString("active_group", null);
+            List<Map<String, Object>> roster = dbH.getOfflineRoster(activeGrp);
             List<UserLocation> peerLocs = activity.getViewModel() != null
                     && activity.getViewModel().getUserLocations().getValue() != null
                             ? activity.getViewModel().getUserLocations().getValue()
@@ -1351,31 +1353,7 @@ public class ButterflyPointDialog {
         String selfDevId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(activity);
         Set<String> connectedSet = dbHelper.getConnectedDeviceIds(selfDevId);
         List<String> pairedIds = new ArrayList<>(connectedSet);
-        if (pairedIds.isEmpty()) {
-            pairedIds.addAll(dbHelper.getAllPairedDeviceIds());
-            pairedIds.remove(selfDevId);
-        }
-        if (pairedIds.isEmpty()) {
-            String activeGroup = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(activity);
-            List<Map<String, Object>> roster = dbHelper.getOfflineRoster(
-                    activeGroup.isEmpty() || "UNIVERSAL_FLEET".equalsIgnoreCase(activeGroup)
-                            || "DEFAULT_GROUP".equalsIgnoreCase(activeGroup) ? null : activeGroup);
-            if (roster != null) {
-                for (Map<String, Object> entry : roster) {
-                    if (entry != null) {
-                        Object devObj = entry.get("device_id");
-                        if (devObj == null)
-                            devObj = entry.get("uid");
-                        if (devObj != null) {
-                            String id = devObj.toString();
-                            if (!id.isEmpty() && !id.equals(selfDevId) && !pairedIds.contains(id)) {
-                                pairedIds.add(id);
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        pairedIds.remove(selfDevId);
         Set<String> selectedDeviceSet = new HashSet<>();
         if (preselectedTargetUid != null && !preselectedTargetUid.isEmpty()) {
             String cleanTarget = preselectedTargetUid.toUpperCase(Locale.ROOT);
@@ -1723,12 +1701,18 @@ public class ButterflyPointDialog {
         DeviceRepository dbHelper = DeviceRepository.getInstance(activity);
         String selfDevId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(activity);
 
-        Set<String> connectedSet = dbHelper.getConnectedDeviceIds(selfDevId);
-        List<String> candidateIds = new ArrayList<>(connectedSet);
-        if (candidateIds.isEmpty()) {
-            candidateIds.addAll(dbHelper.getAllPairedDeviceIds());
+        boolean blockTransitive = com.jdroidx.jfindme.utils.RegistryManager.isBlockFriendTransitiveShare(activity);
+        List<com.jdroidx.jfindme.engine.roster.ConnectedDeviceItem> scopedItems =
+                com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(activity, 0);
+        List<String> candidateIds = new ArrayList<>();
+        for (com.jdroidx.jfindme.engine.roster.ConnectedDeviceItem item : scopedItems) {
+            if (blockTransitive && item.isFriend()) {
+                continue;
+            }
+            if (!item.getUid().equalsIgnoreCase(selfDevId) && !candidateIds.contains(item.getUid())) {
+                candidateIds.add(item.getUid());
+            }
         }
-        candidateIds.remove(selfDevId);
 
         // Filter out devices already part of this Butterfly Point (Thread-Safe
         // Snapshot)

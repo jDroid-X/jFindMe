@@ -53,8 +53,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val _safeZones = MutableLiveData<List<com.jdroidx.jfindme.data.model.SafeZoneModel>>()
     val safeZones: LiveData<List<com.jdroidx.jfindme.data.model.SafeZoneModel>> = _safeZones
 
-    // 🛡️ Security Matrix: Restricts the visible universe to local verified family members only (Thread-Safe)
+    // 🛡️ Security Matrix: Restricts the visible universe to local verified family & friends members separately (Thread-Safe)
     private val familyMeshIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val friendMeshIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private var activeGroupAlertListener: com.google.firebase.database.ChildEventListener? = null
     private var activeAlertRef: com.google.firebase.database.DatabaseReference? = null
     private val activeValueListeners = mutableMapOf<com.google.firebase.database.Query, com.google.firebase.database.ValueEventListener>()
@@ -230,10 +231,15 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             }
             val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(getApplication(), cleanSelfId)
             val isPrime = isChildOrPrimeTarget(uid, loc.role_family, loc.userName) || isChildOrPrimeTarget(cleanUid, loc.role_family, loc.userName)
-            val inMesh = familyMeshIds.any { 
+            val inFamilyMesh = familyMeshIds.any { 
                 val cleanMesh = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(it)
                 cleanMesh.equals(cleanUid, ignoreCase = true) || it.equals(uid, ignoreCase = true)
             }
+            val inFriendMesh = friendMeshIds.any {
+                val cleanMesh = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(it)
+                cleanMesh.equals(cleanUid, ignoreCase = true) || it.equals(uid, ignoreCase = true)
+            }
+            val inMesh = inFamilyMesh || inFriendMesh
 
             val isAuthorizedPeer = if (isHost) {
                 isPrime || inMesh || isPair || cleanUid.equals(cleanSelfId, ignoreCase = true) || (safeUid.isNotEmpty() && uid == safeUid)
@@ -244,7 +250,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             !isDel && isAuthorizedPeer
         }
         
-        // Step 2: User-Driven Tactical Filter Application
+        // Step 2: User-Driven Tactical Filter Application (Strict Family vs Friends Segregation)
         // [Variables] uid, cleanUid, role | [Constants] "FAMILY", "FRIENDS", "None" | [Dependencies] roleDeviceCache, isChildOrPrimeTarget, DatabaseHelper | [Integration Points] MapActivity marker roster
         val filtered = when (currentFilterMode) {
             "FAMILY" -> authorized.filter { 
@@ -252,19 +258,27 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 val cleanUid = uid.replace("HW_", "").trim()
                 val role = roleDeviceCache.getOrPut(uid) { db.getRoleForDevice(uid) ?: "" }
                 val isFriendRole = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(role)
+                val isExplicitFriend = isFriendRole ||
+                    (!it.role_friend.equals("None", true) && it.role_friend.isNotBlank()) ||
+                    (friendMeshIds.any { f -> com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(f).equals(com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid), ignoreCase = true) } &&
+                     (it.role_family.isBlank() || it.role_family.equals("None", true)))
                 uid == selfAgentId || (safeUid.isNotEmpty() && uid == safeUid) || 
-                    (!isFriendRole && (
+                    (!isExplicitFriend && (
                         isChildOrPrimeTarget(uid, it.role_family, it.userName) ||
                         isChildOrPrimeTarget(cleanUid, it.role_family, it.userName) ||
                         (!it.role_family.equals("None", true) && it.role_family.isNotBlank()) ||
-                        role.isNotBlank() ||
-                        (role.isBlank() && (it.role_family.isBlank() || it.role_family.equals("None", true)))
+                        role.isNotBlank()
                     ))
             }
             "FRIENDS" -> authorized.filter { 
                 val uid = it.getResolvedUserId()
+                val cleanUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid)
                 val role = roleDeviceCache.getOrPut(uid) { db.getRoleForDevice(uid) ?: "" }
+                val inFriendMesh = friendMeshIds.any { f ->
+                    com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(f).equals(cleanUid, ignoreCase = true)
+                }
                 uid == selfAgentId || (safeUid.isNotEmpty() && uid == safeUid) || 
+                    inFriendMesh ||
                     (!it.role_friend.equals("None", true) && it.role_friend.isNotBlank()) ||
                     com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(role)
             }
@@ -305,16 +319,22 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                dbRole.contains("Dependent", ignoreCase = true)
     }
     
-    private fun seedHostOfflineRoster(finalId: String) {
+    private fun seedHostOfflineRoster(finalId: String, groupId: String? = null) {
         val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(getApplication(), finalId)
         if (!isHost) return
         try {
+            val activeGrp = if (!groupId.isNullOrBlank()) groupId else com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(getApplication())
             val db = DeviceRepository.getInstance(getApplication())
-            for (node in db.getOfflineRoster()) {
-                val u1 = node["uid_1"] as? String
-                val u2 = node["uid_2"] as? String
-                if (!u1.isNullOrBlank()) familyMeshIds.add(u1.trim())
-                if (!u2.isNullOrBlank()) familyMeshIds.add(u2.trim())
+            for (node in db.getOfflineRoster(activeGrp)) {
+                val u1 = (node["uid_1"] as? String)?.trim()
+                val u2 = (node["uid_2"] as? String)?.trim()
+                val role = node["role_type"]?.toString() ?: ""
+                val circleType = node["circle_type"]?.toString() ?: ""
+                val isFriend = circleType.equals("FRIENDS", true) ||
+                    com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(role)
+                val targetSet = if (isFriend) friendMeshIds else familyMeshIds
+                if (!u1.isNullOrBlank()) targetSet.add(u1)
+                if (!u2.isNullOrBlank()) targetSet.add(u2)
             }
         } catch (e: Exception) {
             SystemLogger.e(TAG, "Offline roster mesh seed error", e)
@@ -345,7 +365,8 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                     friendMatrix.children.forEach { explicitFriendUids.add(it.key ?: "") }
 
                     if (myGroupId == null || myGroupId.isEmpty()) {
-                        familyMeshIds.addAll(explicitFriendUids)
+                        friendMeshIds.clear()
+                        friendMeshIds.addAll(explicitFriendUids)
                                 viewModelScope.launch(Dispatchers.IO) {
                                     seedHostOfflineRoster(finalId)
                                     syncLocalMeshIds()
@@ -353,64 +374,98 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                                 }
                                 return
                             }
+                            val effectiveGroup = if (!myGroupId.isNullOrBlank() && myGroupId != "DEFAULT_GROUP") myGroupId else com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(getApplication())
                             viewModelScope.launch(Dispatchers.IO) {
-                                seedHostOfflineRoster(finalId)
+                                seedHostOfflineRoster(finalId, effectiveGroup)
                             }
                             
-                            val effectiveGroup = if (!myGroupId.isNullOrBlank() && myGroupId != "DEFAULT_GROUP") myGroupId else com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(getApplication())
-                            
-                            // 🚀 Strict Security: Only query real private group relationships, never global DEFAULT_GROUP
+                            // 🚀 Strict Security & 10k Scale: Listen ONLY to 8-byte signals/refresh_roster, then single-shot get()
                             val relMembersRef = FirebaseComm.relationshipsRef.child(effectiveGroup)
+                            val relSignalRef = relMembersRef.child("signals").child("refresh_roster")
+                            activeValueListeners[relSignalRef]?.let { relSignalRef.removeEventListener(it) }
                             activeValueListeners[relMembersRef]?.let { relMembersRef.removeEventListener(it) }
 
-                            val relListener = object : com.google.firebase.database.ValueEventListener {
-                                override fun onDataChange(groupSnap: com.google.firebase.database.DataSnapshot) {
-                                    val newMesh = mutableSetOf<String>()
-                                    newMesh.add(finalId)
-                                    newMesh.add(safeUid)
-                                    newMesh.addAll(explicitFriendUids)
-                                    newMesh.addAll(approvedUids)
+                            val refreshGroupSnapshot = {
+                                relMembersRef.get().addOnSuccessListener { groupSnap ->
+                                    val newFamilyMesh = mutableSetOf<String>()
+                                    val newFriendMesh = mutableSetOf<String>()
+                                    newFamilyMesh.add(finalId)
+                                    newFamilyMesh.add(safeUid)
+                                    newFamilyMesh.addAll(approvedUids)
+                                    newFriendMesh.addAll(explicitFriendUids)
 
                                     val isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(getApplication(), finalId)
                                     if (isHost) {
-                                        // Add offline verified members from SQLite SSOT for Host only
+                                        // Add offline verified members from active-group SQLite SSOT, segregated by circle role
                                         try {
                                             val db = DeviceRepository.getInstance(getApplication())
-                                            for (node in db.getOfflineRoster()) {
-                                                val u1 = node["uid_1"] as? String
-                                                val u2 = node["uid_2"] as? String
-                                                val connId = node["connected_id"] as? String
-                                                if (!u1.isNullOrBlank()) newMesh.add(u1.trim())
-                                                if (!u2.isNullOrBlank()) newMesh.add(u2.trim())
-                                                if (!connId.isNullOrBlank()) newMesh.add(connId.trim())
+                                            for (node in db.getOfflineRoster(effectiveGroup)) {
+                                                val u1 = (node["uid_1"] as? String)?.trim()
+                                                val u2 = (node["uid_2"] as? String)?.trim()
+                                                val connId = (node["connected_id"] as? String)?.trim()
+                                                val role = node["role_type"]?.toString() ?: ""
+                                                val cType = node["circle_type"]?.toString() ?: ""
+                                                val isFriend = cType.equals("FRIENDS", true) ||
+                                                    com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(role)
+                                                val targetSet = if (isFriend) newFriendMesh else newFamilyMesh
+                                                if (!u1.isNullOrBlank()) targetSet.add(u1)
+                                                if (!u2.isNullOrBlank()) targetSet.add(u2)
+                                                if (!connId.isNullOrBlank()) targetSet.add(connId)
                                             }
                                         } catch (e: Exception) { }
 
-                                        // 1. Add verified circle devices from unified `devices/` node
+                                        // 1. Add verified circle devices from unified `devices/` node (segregated by role)
                                         groupSnap.child("devices").children.forEach { devNode ->
                                             val dId = devNode.key ?: ""
-                                            if (dId.isNotEmpty()) newMesh.add(dId)
+                                            if (dId.isNotEmpty()) {
+                                                val role = devNode.child("membership").child("role").getValue(String::class.java)
+                                                    ?: devNode.child("role").getValue(String::class.java) ?: ""
+                                                if (com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(role)) {
+                                                    newFriendMesh.add(dId)
+                                                } else {
+                                                    newFamilyMesh.add(dId)
+                                                }
+                                            }
                                         }
 
-                                        // 2. Add verified cloud circle members from legacy `members/` node
+                                        // 2. Add verified cloud circle members from `members/` node (segregated by role)
                                         groupSnap.child("members").children.forEach { memberNode ->
                                             val mId = memberNode.key ?: ""
-                                            if (mId.isNotEmpty()) newMesh.add(mId)
+                                            if (mId.isNotEmpty()) {
+                                                val role = memberNode.child("role").getValue(String::class.java) ?: ""
+                                                if (com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(role)) {
+                                                    newFriendMesh.add(mId)
+                                                } else {
+                                                    newFamilyMesh.add(mId)
+                                                }
+                                            }
                                         }
                                     }
 
-                                    familyMeshIds.addAll(newMesh)
+                                    familyMeshIds.clear()
+                                    familyMeshIds.addAll(newFamilyMesh)
+                                    friendMeshIds.clear()
+                                    friendMeshIds.addAll(newFriendMesh)
                                     viewModelScope.launch(Dispatchers.IO) {
                                         syncLocalMeshIds()
                                         applyTacticalFilter()
                                     }
-                                }
-                                override fun onCancelled(e: com.google.firebase.database.DatabaseError) {
+                                }.addOnFailureListener { e ->
                                     SystemLogger.e(TAG, "Relationships Sync Dropped: ${e.message}")
                                 }
                             }
-                            relMembersRef.addValueEventListener(relListener)
-                            activeValueListeners[relMembersRef] = relListener
+
+                            val relSignalListener = object : com.google.firebase.database.ValueEventListener {
+                                override fun onDataChange(sigSnap: com.google.firebase.database.DataSnapshot) {
+                                    refreshGroupSnapshot()
+                                }
+                                override fun onCancelled(e: com.google.firebase.database.DatabaseError) {
+                                    SystemLogger.e(TAG, "Relationships Signal Sync Dropped: ${e.message}")
+                                }
+                            }
+                            relSignalRef.addValueEventListener(relSignalListener)
+                            activeValueListeners[relSignalRef] = relSignalListener
+                            refreshGroupSnapshot()
 
                             // 🛡️ PHASE 2 QA: Listen strictly for Safe Zone Notifications & Perimeter Breaches (Live Only & Dormancy Latched)
                             val alertRef = FirebaseComm.relationshipsRef.child(myGroupId).child("notifications")
@@ -512,7 +567,11 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         
         val friendMatrixListener = object : com.google.firebase.database.ValueEventListener {
             override fun onDataChange(snapshot: com.google.firebase.database.DataSnapshot) {
-                snapshot.children.forEach { familyMeshIds.add(it.key ?: "") }
+                friendMeshIds.clear()
+                snapshot.children.forEach {
+                    val key = it.key
+                    if (!key.isNullOrBlank()) friendMeshIds.add(key)
+                }
                 viewModelScope.launch(Dispatchers.Default) {
                     applyTacticalFilter()
                 }

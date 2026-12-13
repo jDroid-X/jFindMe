@@ -59,11 +59,17 @@ public abstract class BaseActivityJava extends AppCompatActivity
     private static final java.util.concurrent.ExecutorService sPresenceExecutor = java.util.concurrent.Executors
             .newSingleThreadExecutor();
 
+    // [Variables] themeId | [Constants] 31 | [Dependencies] ThemeManager | [Integration Points] onCreate, onResume, onConfigurationChanged, safeRecreate
+    protected static int computeThemeSignature(int themeId) {
+        return ThemeManager.getGradientStart(themeId) ^ (ThemeManager.getGradientEnd(themeId) * 31);
+    }
+
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         prefs = getSharedPreferences("system_registry", Context.MODE_PRIVATE);
+        ThemeManager.syncOsDynamicPalette(this);
         currentThemeId = getResolvedThemeId();
-        currentThemeSignature = ThemeManager.getGradientStart(currentThemeId) ^ (ThemeManager.getGradientEnd(currentThemeId) * 31);
+        currentThemeSignature = computeThemeSignature(currentThemeId);
         currentUiHash = prefs.getLong("ui_config_hash", 0);
         currentStage = UiArchitect.getStage(this).ordinal();
         isLandscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
@@ -216,8 +222,9 @@ public abstract class BaseActivityJava extends AppCompatActivity
         }
 
         if (prefs != null) {
+            ThemeManager.syncOsDynamicPalette(this);
             int newTheme = getResolvedThemeId();
-            int newSig = ThemeManager.getGradientStart(newTheme) ^ (ThemeManager.getGradientEnd(newTheme) * 31);
+            int newSig = computeThemeSignature(newTheme);
             long newHash = prefs.getLong("ui_config_hash", 0);
             int newStage = UiArchitect.getStage(this).ordinal();
             if (newTheme != currentThemeId || newSig != currentThemeSignature || newHash != currentUiHash || newStage != currentStage) {
@@ -323,8 +330,9 @@ public abstract class BaseActivityJava extends AppCompatActivity
         super.onConfigurationChanged(newConfig);
         isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE;
 
+        ThemeManager.syncOsDynamicPalette(this);
         int resolvedNow = ThemeManager.resolveThemeId(this);
-        int sigNow = ThemeManager.getGradientStart(resolvedNow) ^ (ThemeManager.getGradientEnd(resolvedNow) * 31);
+        int sigNow = computeThemeSignature(resolvedNow);
         if (resolvedNow != currentThemeId || sigNow != currentThemeSignature) {
             SystemLogger.i("BaseActivityJava", "onConfigurationChanged: OS uiMode/palette shifted (" + currentThemeId
                     + " -> " + resolvedNow + ").");
@@ -370,74 +378,128 @@ public abstract class BaseActivityJava extends AppCompatActivity
         }
     }
 
-    private void reInjectHelpIcon(android.widget.FrameLayout masterWrap) {
+    private boolean shouldShowFloatingControls() {
+        return !(this instanceof com.jdroidx.jfindme.ui.settings.HelpSupportActivity) &&
+                !(this instanceof com.jdroidx.jfindme.ui.map.MapActivity) &&
+                !(this instanceof com.jdroidx.jfindme.ui.group.FamilyFriendsActivity) &&
+                !(this.getClass().getSimpleName().equals("SplashActivity"));
+    }
+
+    private boolean shouldShowLandscapeSettingsControl() {
+        return isLandscape &&
+                shouldShowFloatingControls() &&
+                !(this instanceof com.jdroidx.jfindme.ui.settings.SettingsActivity);
+    }
+
+    private int getFloatingHeaderEndMarginDp(UiArchitect.DesignStage stage) {
+        if (stage == null) return 20;
+        switch (stage) {
+            case LIBERAL: return 40;
+            case STANDARD: return 30;
+            case COMPACT: return 20;
+            case SLIM: return 15;
+            case ULTRA_SLIM: return 10;
+            default: return 20;
+        }
+    }
+
+    private int getFloatingHeaderReservedEndPx() {
+        if (!shouldShowFloatingControls()) return 0;
         UiArchitect.DesignStage stage = UiArchitect.getStage(this);
-        android.widget.ImageView globalHelpBtn = new android.widget.ImageView(this);
-        globalHelpBtn.setImageResource(android.R.drawable.ic_menu_help);
+        int scaledSize = UiArchitect.getResponsiveIconSize(this, "ICON_SMALL");
+        int mEnd = getFloatingHeaderEndMarginDp(stage);
+        int gap = scale(12);
+        int count = shouldShowLandscapeSettingsControl() ? 2 : 1;
+        return (scaledSize * count) + (gap * (count - 1)) + scale(mEnd) + scale(10);
+    }
+
+    private void openScreenFilteredSettings() {
+        android.content.Intent intent = new android.content.Intent(this, com.jdroidx.jfindme.ui.settings.SettingsActivity.class);
+        intent.putExtra("SOURCE_SCREEN", getClass().getSimpleName());
+        startActivity(intent);
+    }
+
+    private android.widget.ImageView createFloatingHeaderButton(int iconRes, String contentDesc,
+            UiArchitect.DesignStage stage, int scaledSize, int mTop, int endMarginPx, float elevation,
+            View.OnClickListener listener) {
+        android.widget.ImageView btn = new android.widget.ImageView(this);
+        btn.setImageResource(iconRes);
         int borderDark = ThemeManager.isDarkTheme(getResolvedThemeId()) ? getGradientEnd() : getGradientStart();
-        globalHelpBtn.setColorFilter(borderDark);
+        btn.setColorFilter(borderDark);
 
-        android.graphics.drawable.GradientDrawable helpBg = new android.graphics.drawable.GradientDrawable();
-        helpBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        helpBg.setColor(getCardColor());
-        helpBg.setStroke(scale(4), borderDark);
-        globalHelpBtn.setBackground(helpBg);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        bg.setColor(getCardColor());
+        bg.setStroke(scale(4), borderDark);
+        btn.setBackground(bg);
 
+        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(scaledSize, scaledSize);
+        lp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
+        lp.setMargins(0, scale(mTop), endMarginPx, 0);
+        btn.setLayoutParams(lp);
+
+        int pad = Math.max(4, scaledSize / 4);
+        btn.setPadding(pad, pad, pad, pad);
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        btn.setContentDescription(contentDesc);
+
+        UiArchitect.applyNeutralShadow(this, btn, UiScalingMatrixTable.scaleElevation(stage, elevation));
+        btn.setClipToOutline(true);
+        btn.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        btn.setOnClickListener(listener);
+        return btn;
+    }
+
+    private void reInjectHelpIcon(android.widget.FrameLayout masterWrap) {
+        if (!shouldShowFloatingControls()) {
+            return;
+        }
+        UiArchitect.DesignStage stage = UiArchitect.getStage(this);
         int scaledSize = UiArchitect.getResponsiveIconSize(this, "ICON_SMALL");
         int mTop = 20;
-        int mEnd = 20;
+        int mEnd = getFloatingHeaderEndMarginDp(stage);
         float elevation = 15f;
 
         switch (stage) {
             case LIBERAL:
                 mTop = 45;
-                mEnd = 40;
                 elevation = 40f;
                 break;
             case STANDARD:
                 mTop = 35;
-                mEnd = 30;
                 elevation = 25f;
                 break;
             case COMPACT:
                 mTop = 15;
-                mEnd = 20;
                 elevation = 15f;
                 break;
             case SLIM:
                 mTop = 10;
-                mEnd = 15;
                 elevation = 10f;
                 break;
             case ULTRA_SLIM:
                 mTop = 8;
-                mEnd = 10;
                 elevation = 5f;
                 break;
         }
 
-        android.widget.FrameLayout.LayoutParams helpLp = new android.widget.FrameLayout.LayoutParams(scaledSize,
-                scaledSize);
-        helpLp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
-        helpLp.setMargins(0, scale(mTop), scale(mEnd), 0);
-        globalHelpBtn.setLayoutParams(helpLp);
+        int endPx = scale(mEnd);
+        android.widget.ImageView globalHelpBtn = createFloatingHeaderButton(
+                android.R.drawable.ic_menu_help,
+                "Help & Screen Guide",
+                stage, scaledSize, mTop, endPx, elevation,
+                v -> triggerHelpDialog());
+        masterWrap.addView(globalHelpBtn);
 
-        int hPad = Math.max(4, scaledSize / 4);
-        globalHelpBtn.setPadding(hPad, hPad, hPad, hPad);
-        globalHelpBtn.setClickable(true);
-        globalHelpBtn.setFocusable(true);
-
-        UiArchitect.applyNeutralShadow(this, globalHelpBtn, UiScalingMatrixTable.scaleElevation(stage, elevation));
-        globalHelpBtn.setClipToOutline(true);
-        globalHelpBtn.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
-
-        globalHelpBtn.setOnClickListener(v -> triggerHelpDialog());
-
-        if (!(this instanceof com.jdroidx.jfindme.ui.settings.HelpSupportActivity) &&
-                !(this instanceof com.jdroidx.jfindme.ui.map.MapActivity) &&
-                !(this instanceof com.jdroidx.jfindme.ui.group.FamilyFriendsActivity) &&
-                !(this.getClass().getSimpleName().equals("SplashActivity"))) {
-            masterWrap.addView(globalHelpBtn);
+        if (shouldShowLandscapeSettingsControl()) {
+            int settingsEndPx = endPx + scaledSize + scale(12);
+            android.widget.ImageView globalSettingsBtn = createFloatingHeaderButton(
+                    android.R.drawable.ic_menu_preferences,
+                    "Screen Settings & Config",
+                    stage, scaledSize, mTop, settingsEndPx, elevation,
+                    v -> openScreenFilteredSettings());
+            masterWrap.addView(globalSettingsBtn);
         }
     }
 
@@ -496,7 +558,7 @@ public abstract class BaseActivityJava extends AppCompatActivity
                 currentUiHash = prefs.getLong("ui_config_hash", currentUiHash);
             }
             currentThemeId = getResolvedThemeId();
-            currentThemeSignature = ThemeManager.getGradientStart(currentThemeId) ^ (ThemeManager.getGradientEnd(currentThemeId) * 31);
+            currentThemeSignature = computeThemeSignature(currentThemeId);
             currentStage = UiArchitect.getStage(this).ordinal();
 
             try {
@@ -1008,6 +1070,24 @@ public abstract class BaseActivityJava extends AppCompatActivity
     // the Application Matrix
     protected void applyGlobalHeaderGeometry(LinearLayout header) {
         UiArchitect.applyHeader(this, header, "HEADER_MAIN");
+        applyFloatingHeaderEndPadding(header);
+    }
+
+    /**
+     * Reserves trailing horizontal space on custom headers (non-gradient or custom-padded)
+     * so floating Help (?) and landscape Settings (⚙) buttons never overlap header actions.
+     */
+    protected void applyFloatingHeaderEndPadding(View header) {
+        if (header != null) {
+            int reservedEnd = getFloatingHeaderReservedEndPx();
+            if (reservedEnd > 0) {
+                header.setPadding(
+                        header.getPaddingLeft(),
+                        header.getPaddingTop(),
+                        header.getPaddingRight() + reservedEnd,
+                        header.getPaddingBottom());
+            }
+        }
     }
 
     // 📱
@@ -1133,8 +1213,9 @@ public abstract class BaseActivityJava extends AppCompatActivity
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[] { startColor, endColor });
         bg.setCornerRadius(scale(18));
+        boolean isLightOverlay = ThemeManager.isLightColor(overlayColor);
         bg.setStroke(scale(2),
-                overlayColor == Color.WHITE ? Color.parseColor("#66FFFFFF") : Color.parseColor("#44000000")); // Radiant
+                isLightOverlay ? Color.parseColor("#66FFFFFF") : Color.parseColor("#44000000")); // Radiant
                                                                                                               // Vibrant
                                                                                                               // Glow
                                                                                                               // Halo
@@ -1296,12 +1377,13 @@ public abstract class BaseActivityJava extends AppCompatActivity
         if (et == null)
             return null;
         int overlayColor = getGradientOverlayText();
+        boolean isLightOverlay = ThemeManager.isLightColor(overlayColor);
         int pad = scale(18);
         et.setPadding(pad, scale(14), pad, scale(14));
         et.setTextColor(overlayColor);
-        et.setHintTextColor(overlayColor == Color.WHITE ? Color.parseColor("#99FFFFFF") : Color.GRAY);
+        et.setHintTextColor(isLightOverlay ? Color.parseColor("#B3FFFFFF") : Color.parseColor("#64748B"));
         et.setBackground(getSolidDrawable(
-                overlayColor == Color.WHITE ? Color.parseColor("#26FFFFFF") : Color.parseColor("#1F000000"),
+                isLightOverlay ? Color.parseColor("#26FFFFFF") : Color.parseColor("#1F000000"),
                 scaleRadius(18f)));
         return et;
     }
@@ -1424,9 +1506,10 @@ public abstract class BaseActivityJava extends AppCompatActivity
             UiArchitect.apply3DRoundedDialogButton(btnPos, posFill, posLip, posFill, posText, density);
         }
         if (btnNeg != null) {
-            int negFill = (overlayColor == Color.WHITE) ? 0x26FFFFFF : 0x1A0F172A;
-            int negLip = (overlayColor == Color.WHITE) ? 0x44000000 : 0x3364748B;
-            int negStroke = (overlayColor == Color.WHITE) ? 0x66FFFFFF : 0x5564748B;
+            boolean isLightOverlay = ThemeManager.isLightColor(overlayColor);
+            int negFill = isLightOverlay ? 0x26FFFFFF : 0x1A0F172A;
+            int negLip = isLightOverlay ? 0x44000000 : 0x3364748B;
+            int negStroke = isLightOverlay ? 0x66FFFFFF : 0x5564748B;
             UiArchitect.apply3DRoundedDialogButton(btnNeg, negFill, negLip, negStroke, overlayColor, density);
         }
         if (btnNeu != null) {

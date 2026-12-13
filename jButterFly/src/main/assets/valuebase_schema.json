@@ -288,6 +288,46 @@
       "step": 1,
       "unit": "mode",
       "default_value": 1
+    },
+    {
+      "key": "pref_friend_default_perm_mask",
+      "category": "Circle Identity, Anchors & Sharing Defaults",
+      "title": "Friends Default Permission Mask",
+      "description": "Default capability bitmask hex granted to newly paired FRIENDS (0x00=None, 0x01=Live GPS Only)",
+      "control_type": "TEXT",
+      "default_value": "0x01"
+    },
+    {
+      "key": "pref_block_friend_transitive_share",
+      "category": "Circle Identity, Anchors & Sharing Defaults",
+      "title": "Block Transitive Friend Sharing",
+      "description": "Prevents directly paired Friends from being transitively re-shared into third-party devices or circles",
+      "control_type": "SWITCH",
+      "default_value": true
+    },
+    {
+      "key": "pref_strict_roster_scope",
+      "category": "Circle Identity, Anchors & Sharing Defaults",
+      "title": "Strict Roster Isolation",
+      "description": "Enforces getConnectedDeviceIds() star-topology isolation across all screens, popups, and selectors",
+      "control_type": "SWITCH",
+      "default_value": true
+    },
+    {
+      "key": "pref_safezone_family_only",
+      "category": "SafeZone & Geofencing",
+      "title": "Restrict SafeZones to Family & Geofence-Permitted Devices",
+      "description": "Filters SafeZone assignment and cloud geofence sync strictly by PERM_GEOFENCE",
+      "control_type": "SWITCH",
+      "default_value": true
+    },
+    {
+      "key": "pref_siren_family_only",
+      "category": "Emergency SOS & Acoustic Siren",
+      "title": "Restrict Emergency Siren to Family & Siren-Permitted Devices",
+      "description": "Filters Emergency Siren broadcast dialog strictly by PERM_SIREN",
+      "control_type": "SWITCH",
+      "default_value": true
     }
   ]
 }

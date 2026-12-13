@@ -690,18 +690,25 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     }
                 }
 
-                // ☁️ 3. Cloud Self-Healing: Revive tombstones on Firebase dynamically if local device is Host
+                // ☁️ 3. Cloud Self-Healing: Revive tombstones on Firebase dynamically if local device is Host (Zero-Duplicity: device_ref + role only)
                 try {
                     if (actGrp.isNotBlank()) {
-                        for (fId in dynamicFleetIds) {
-                            val fName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(context, fId, null, false)
-                            val fRole = if (fId.equals(hostId, ignoreCase = true)) "ADMIN" else (com.jdroidx.jfindme.utils.RegistryManager.resolveConfiguredRelativeRole(context, hostId, fId) ?: "Member")
+                        val healIds = dynamicFleetIds.toMutableSet()
+                        try { healIds.addAll(getConnectedDeviceIds(myDevId)) } catch (_: Exception) {}
+                        for (fId in healIds) {
+                            if (fId.isBlank() || isDeviceDeleted(fId)) continue
+                            val configuredRole = com.jdroidx.jfindme.utils.RegistryManager.resolveConfiguredRelativeRole(context, hostId, fId)
+                            val existingRole = getRoleForDevice(fId)
+                            val fRole = when {
+                                fId.equals(hostId, ignoreCase = true) -> "ADMIN"
+                                !configuredRole.isNullOrBlank() -> configuredRole
+                                !existingRole.isNullOrBlank() && !existingRole.equals("None", ignoreCase = true) -> existingRole
+                                else -> "Member"
+                            }
                             val memberMap = mapOf(
+                                "device_ref" to "${com.jdroidx.jfindme.data.remote.FirebaseComm.NODE_DEVICES}/$fId",
                                 "role" to fRole,
-                                "role_family" to fRole,
-                                "name" to fName,
-                                "display_name" to fName,
-                                "status" to "Active"
+                                "role_family" to fRole
                             )
                             RemoteSyncCoordinator.updateRosterMembership(actGrp, fId, memberMap, null)
                         }
@@ -1035,6 +1042,13 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 db.execSQL(DeviceSharingTable.CREATE_INDEX_STATUS)
                 db.execSQL(DeviceSharingTransactionTable.CREATE_TABLE)
                 db.execSQL(DeviceSharingTransactionTable.CREATE_INDEX_SHARE_TIME)
+                val sharingCols = listOf(
+                    DeviceSharingTable.COL_GROUP_ID to "TEXT DEFAULT ''",
+                    DeviceSharingTable.COL_CIRCLE_TYPE to "TEXT DEFAULT 'FAMILY'"
+                )
+                for ((col, def) in sharingCols) {
+                    try { db.execSQL("ALTER TABLE ${DeviceSharingTable.TABLE_NAME} ADD COLUMN $col $def") } catch (_: Exception) { }
+                }
             } catch (_: Exception) { }
 
             // 🛡️ Self-Healing: Verify DevicePairingTable multi-device role and code columns
@@ -1434,6 +1448,13 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 db.execSQL(DeviceSharingTable.CREATE_INDEX_STATUS)
                 db.execSQL(DeviceSharingTransactionTable.CREATE_TABLE)
                 db.execSQL(DeviceSharingTransactionTable.CREATE_INDEX_SHARE_TIME)
+                val sharingCols = listOf(
+                    DeviceSharingTable.COL_GROUP_ID to "TEXT DEFAULT ''",
+                    DeviceSharingTable.COL_CIRCLE_TYPE to "TEXT DEFAULT 'FAMILY'"
+                )
+                for ((col, def) in sharingCols) {
+                    try { db.execSQL("ALTER TABLE ${DeviceSharingTable.TABLE_NAME} ADD COLUMN $col $def") } catch (_: Exception) { }
+                }
             } catch (_: Exception) { }
             } catch (ex: Exception) { }
 
@@ -2950,6 +2971,13 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 db.execSQL(DeviceSharingTable.CREATE_INDEX_STATUS)
                 db.execSQL(DeviceSharingTransactionTable.CREATE_TABLE)
                 db.execSQL(DeviceSharingTransactionTable.CREATE_INDEX_SHARE_TIME)
+                val sharingCols = listOf(
+                    DeviceSharingTable.COL_GROUP_ID to "TEXT DEFAULT ''",
+                    DeviceSharingTable.COL_CIRCLE_TYPE to "TEXT DEFAULT 'FAMILY'"
+                )
+                for ((col, def) in sharingCols) {
+                    try { db.execSQL("ALTER TABLE ${DeviceSharingTable.TABLE_NAME} ADD COLUMN $col $def") } catch (_: Exception) { }
+                }
             } catch (_: Exception) { }
                 } catch (e: Exception) { }
 
@@ -3819,14 +3847,15 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             val cutoffMillis = System.currentTimeMillis() - (maxInactiveDays * 86400000L)
             val cutoffStr = ForensicTimeUtils.getForensicTimestamp(cutoffMillis)
             
+            val selfId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
             val cv = ContentValues().apply {
                 put(UserIdentityTable.COL_STATUS, "ARCHIVED_GHOST")
             }
             decayed = db.update(
                 UserIdentityTable.TABLE_NAME,
                 cv,
-                "${UserIdentityTable.COL_UPDATED_AT} < ? AND ${UserIdentityTable.COL_STATUS} = 'LIVE'",
-                arrayOf(cutoffStr)
+                "${UserIdentityTable.COL_UPDATED_AT} < ? AND ${UserIdentityTable.COL_STATUS} IN ('LIVE', 'Active', 'ACTIVE') AND ${UserIdentityTable.COL_UID_1} != ?",
+                arrayOf(cutoffStr, selfId)
             )
         } catch (e: Exception) {
             com.jdroidx.jfindme.utils.SystemLogger.e("DatabaseHelper", "applyTtlDecay error", e)
@@ -4839,6 +4868,16 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     result.add(hostDeviceId)
                 }
             }
+            // Filter out ARCHIVED_GHOST peers from active RTDB polling (kept in getOfflineRoster for Permanent Inactive UI)
+            if (result.isNotEmpty()) {
+                val archivedSql = "SELECT ${UserIdentityTable.COL_UID_1} FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_STATUS} = 'ARCHIVED_GHOST'"
+                db.rawQuery(archivedSql, null).use { c ->
+                    while (c.moveToNext()) {
+                        val archivedId = IdSanitizer.sanitizeAgentId(c.getString(0))
+                        if (archivedId.isNotBlank()) result.remove(archivedId)
+                    }
+                }
+            }
         } catch (e: Exception) {
             com.jdroidx.jfindme.utils.SystemLogger.e("DatabaseHelper", "Failed reading scoped connected devices for $cleanFocal: ${e.message}")
         }
@@ -5067,6 +5106,8 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     COALESCE(NULLIF(m.${GroupMemberTable.COL_PERMISSIONS_MASK}, ''), '0xFF') as permissions_mask,
                     COALESCE(NULLIF(i.${UserIdentityTable.COL_STATUS}, ''), 'Active') as status,
                     CASE 
+                        WHEN UPPER(COALESCE(m.${GroupMemberTable.COL_CIRCLE_TYPE}, '')) = 'FRIENDS' THEN 1
+                        WHEN UPPER(COALESCE(g.${GroupTable.COL_GROUP_TYPE}, '')) = 'FRIENDS' THEN 1
                         WHEN UPPER(COALESCE(m.${GroupMemberTable.COL_ROLE}, '')) LIKE '%FRIEND%' THEN 1
                         WHEN UPPER(COALESCE(m.${GroupMemberTable.COL_ROLE}, '')) LIKE '%COLLEAGUE%' THEN 1
                         WHEN UPPER(COALESCE(m.${GroupMemberTable.COL_ROLE}, '')) LIKE '%PEER%' THEN 1
@@ -5074,11 +5115,14 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                         WHEN UPPER(COALESCE(m.${GroupMemberTable.COL_ROLE}, '')) LIKE '%NEIGHBOR%' THEN 1
                         ELSE 0 
                     END as is_friend,
+                    COALESCE(m.${GroupMemberTable.COL_CIRCLE_TYPE}, g.${GroupTable.COL_GROUP_TYPE}, 'FAMILY') as circle_type,
                     COALESCE(v.${DeviceVitalsTable.COL_BATTERY_LEVEL}, -1) as battery_pct,
                     COALESCE(v.${DeviceVitalsTable.COL_LAST_SEEN}, 0) as last_seen_ts,
                     COALESCE(i.${UserIdentityTable.COL_SESSION_STATE}, 'OFFLINE') as st_session_state
                 FROM ${UserIdentityTable.TABLE_NAME} i
-                ${if (!groupId.isNullOrBlank()) "JOIN ${GroupMemberTable.TABLE_NAME} m ON i.${UserIdentityTable.COL_ID} = m.${GroupMemberTable.COL_IDENTITY_ID} AND m.${GroupMemberTable.COL_GROUP_ID} = ?" else "LEFT JOIN ${GroupMemberTable.TABLE_NAME} m ON i.${UserIdentityTable.COL_ID} = m.${GroupMemberTable.COL_IDENTITY_ID} AND m.${GroupMemberTable.COL_GROUP_ID} != 'UNIVERSAL_FLEET' AND m.${GroupMemberTable.COL_GROUP_ID} != 'DEFAULT_GROUP'"}
+                JOIN ${GroupMemberTable.TABLE_NAME} m ON i.${UserIdentityTable.COL_ID} = m.${GroupMemberTable.COL_IDENTITY_ID}
+                    ${if (!groupId.isNullOrBlank()) "AND m.${GroupMemberTable.COL_GROUP_ID} = ?" else "AND m.${GroupMemberTable.COL_GROUP_ID} != 'UNIVERSAL_FLEET' AND m.${GroupMemberTable.COL_GROUP_ID} != 'DEFAULT_GROUP'"}
+                LEFT JOIN ${GroupTable.TABLE_NAME} g ON m.${GroupMemberTable.COL_GROUP_ID} = g.${GroupTable.COL_GROUP_ID}
                 LEFT JOIN ${UserProfileTable.TABLE_NAME} u ON i.${UserIdentityTable.COL_ID} = u.${UserProfileTable.COL_IDENTITY_ID}
                 LEFT JOIN (
                     SELECT ${DeviceVitalsTable.COL_HARDWARE_ID},
@@ -6888,8 +6932,11 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         return try {
             val db = writableDatabase
             val effectiveActive = isActive && (status == "ACTIVE" || status == "ACCEPTED" || status == "APPROVED")
+            val resolvedGroupId = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context)
+            val resolvedCircleType = if (com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(relType)) "FRIENDS" else "FAMILY"
             val rowId = DeviceSharingTable.upsert(
-                db, shareId, masterDev, submasterDev, targetDev, relType, mask, status, effectiveActive, retryCount, validUntil
+                db, shareId, masterDev, submasterDev, targetDev, relType, mask, status, effectiveActive, retryCount, validUntil,
+                resolvedGroupId, resolvedCircleType
             )
             syncSharingToLegacyTables(masterDev, submasterDev, targetDev, relType, status)
             rowId

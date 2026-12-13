@@ -465,11 +465,17 @@ object MasterDataSyncSentinel {
 
                     if (category == CATEGORY_PROFILE) {
                         try {
-                            val profCursor = sqliteDb.query(
-                                com.jdroidx.jfindme.data.local.tables.UserProfileTable.TABLE_NAME,
-                                null, null, null, null, null, null, "1"
-                            )
-                            profCursor.use { c ->
+                            val targetInternalId = db.resolveInternalId(entityId)
+                            val profCursor = if (targetInternalId != -1L) {
+                                sqliteDb.query(
+                                    com.jdroidx.jfindme.data.local.tables.UserProfileTable.TABLE_NAME,
+                                    null,
+                                    "${com.jdroidx.jfindme.data.local.tables.UserProfileTable.COL_IDENTITY_ID} = ?",
+                                    arrayOf(targetInternalId.toString()),
+                                    null, null, null, "1"
+                                )
+                            } else null
+                            profCursor?.use { c ->
                                 if (c.moveToFirst()) {
                                     for (colName in c.columnNames) {
                                         payload[colName] = c.getString(c.getColumnIndexOrThrow(colName)) ?: ""

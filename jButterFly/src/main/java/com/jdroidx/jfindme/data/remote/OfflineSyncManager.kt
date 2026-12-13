@@ -32,6 +32,7 @@ class OfflineSyncManager private constructor(context: Context) {
     private val TAG = "OfflineSyncManager"
     private val PREF_OFFLINE_QUEUE = "offline_gps_queue"
     private val syncQueue: java.util.concurrent.ConcurrentLinkedDeque<UserLocation> = ConcurrentLinkedDeque()
+    private val isFlushing = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var isNetworkAvailable = false
     private val gson = Gson()
     private var isNetworkMonitoringActive = false
@@ -261,11 +262,27 @@ class OfflineSyncManager private constructor(context: Context) {
             .setConstraints(constraints)
             .build()
             
+        val policy = if (isUrgent)
+            androidx.work.ExistingWorkPolicy.REPLACE
+        else
+            androidx.work.ExistingWorkPolicy.KEEP
+
         androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
             "OfflineSyncDeferred",
-            androidx.work.ExistingWorkPolicy.KEEP,
+            policy,
             workRequest
         )
+    }
+
+    private fun isUnmeteredWifiConnected(): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return false
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun isTrackingAuthorized(userId: String): Boolean {
@@ -290,8 +307,9 @@ class OfflineSyncManager private constructor(context: Context) {
 
         try {
             val db = DatabaseHelper.getInstance(context)
-            // 🛡️ RECONNECTION RATE-LIMITER: Clamp to 25 records per cycle so 10s CountDownLatch succeeds on 2G/3G
-            val deltaList = db.getBalanceDeltaQueue(windowStartTime, now, limit = 25)
+            // 🛡️ ADAPTIVE RECONNECTION RATE-LIMITER: 100 on Wi-Fi/Unmetered, 25 on 2G/3G/Metered so 10s CountDownLatch succeeds
+            val adaptiveLimit = if (isUnmeteredWifiConnected()) 100 else 25
+            val deltaList = db.getBalanceDeltaQueue(windowStartTime, now, limit = adaptiveLimit)
             if (deltaList.isEmpty()) {
                 SystemLogger.i(TAG, "Balance delta reconciliation: Zero pending records in previous ${hoursWindow}h window.")
                 return 0
@@ -301,6 +319,8 @@ class OfflineSyncManager private constructor(context: Context) {
             val batchUpdates = mutableMapOf<String, Any>()
             val candidates = mutableListOf<Long>()
 
+            // Only push the latest queued location per targetUid to device/live so stale history doesn't overwrite live cursor
+            val latestByTarget = mutableMapOf<String, Pair<Long, UserLocation>>()
             for (item in deltaList) {
                 val id = (item["id"] as? Long) ?: continue
                 val targetUid = (item["target_uid"] as? String) ?: ""
@@ -317,23 +337,31 @@ class OfflineSyncManager private constructor(context: Context) {
                 val motionState = (item["motion_state"] as? String) ?: "UNKNOWN"
 
                 if (targetUid.isNotBlank() && (lat != 0.0 || lng != 0.0)) {
-                    val ul = UserLocation(
-                        userId = targetUid,
-                        latitude = lat,
-                        longitude = lng,
-                        bearing = bearing,
-                        speed = speed,
-                        accuracy = accuracy,
-                        altitude = altitude,
-                        motion_state = motionState,
-                        batteryLevel = battery,
-                        isSosActive = isSos,
-                        timestamp = FirebaseComm.getForensicTimestamp(ts)
-                    )
-                    val updates = FirebaseComm.buildLocationUpdates(targetUid, ul)
-                    batchUpdates.putAll(updates)
                     candidates.add(id)
+                    if (lastDispatchedTs <= 0L || ts >= lastDispatchedTs) {
+                        val prev = latestByTarget[targetUid]
+                        if (prev == null || ts >= prev.first) {
+                            val ul = UserLocation(
+                                userId = targetUid,
+                                latitude = lat,
+                                longitude = lng,
+                                bearing = bearing,
+                                speed = speed,
+                                accuracy = accuracy,
+                                altitude = altitude,
+                                motion_state = motionState,
+                                batteryLevel = battery,
+                                isSosActive = isSos,
+                                timestamp = FirebaseComm.getForensicTimestamp(ts)
+                            )
+                            latestByTarget[targetUid] = ts to ul
+                        }
+                    }
                 }
+            }
+            for ((targetUid, pair) in latestByTarget) {
+                val updates = FirebaseComm.buildLocationUpdates(targetUid, pair.second)
+                batchUpdates.putAll(updates)
             }
 
             if (batchUpdates.isNotEmpty()) {
@@ -369,23 +397,41 @@ class OfflineSyncManager private constructor(context: Context) {
     }
 
     private fun processQueue() {
-        // [Variables] itemsProcessed, batchUpdates, syncedItemIds, expiredIds, db, sqlitePending, totalRemaining, poppedMemItems
+        // [Variables] itemsProcessed, batchUpdates, syncedItemIds, expiredIds, db, sqlitePending, totalRemaining, poppedMemItems, latestLiveTsByAgent
         // [Constants] None
-        // [Dependencies] DatabaseHelper, FirebaseAtomicGateway, FirebaseComm, UserLocation
+        // [Dependencies] DatabaseHelper, FirebaseAtomicGateway, FirebaseComm, UserLocation, AtomicBoolean
         // [Integration Points] TrackingService, LocationRepository, OfflineSyncWorker
+        if (RegistryManager.isSyncWifiOnly(context) && !isUnmeteredWifiConnected() && syncQueue.none { it.isSosActive }) {
+            SystemLogger.d(TAG, "processQueue deferred: Wi-Fi Only Replay is ON and active network is metered cellular (no urgent SOS).")
+            return
+        }
+        if (!isFlushing.compareAndSet(false, true)) {
+            SystemLogger.d(TAG, "processQueue skipped: flush already in progress.")
+            return
+        }
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
             var itemsProcessed = 0
             val batchUpdates = mutableMapOf<String, Any>()
             val syncedItemIds = mutableListOf<Long>()
             val expiredIds = mutableListOf<Long>()
             val poppedMemItems = mutableListOf<UserLocation>()
+            val latestLiveTsByAgent = mutableMapOf<String, Long>()
 
-            // 🚀 Latest Data First Priority: Drain newest memory queued pings first into atomic batch
+            // 🚀 Latest Data First Priority: Drain newest memory queued pings first into atomic batch without letting older pings overwrite live cursor
             while (syncQueue.isNotEmpty() && isNetworkAvailable) {
                 val location = syncQueue.pollFirst()
                 if (location != null) {
-                    val memUpdates = FirebaseComm.buildLocationUpdates(location.getResolvedUserId(), location)
-                    batchUpdates.putAll(memUpdates)
+                    val agentId = location.getResolvedUserId()
+                    val itemTs = location.getLongTimestamp()
+                    val prevTs = latestLiveTsByAgent[agentId] ?: 0L
+                    val memUpdates = FirebaseComm.buildLocationUpdates(agentId, location)
+                    if (itemTs >= prevTs) {
+                        latestLiveTsByAgent[agentId] = itemTs
+                        batchUpdates.putAll(memUpdates)
+                    } else {
+                        memUpdates.filterKeys { !it.contains("/device/live") }.forEach { (k, v) -> batchUpdates[k] = v }
+                    }
                     poppedMemItems.add(location)
                     itemsProcessed++
                 }
@@ -394,7 +440,8 @@ class OfflineSyncManager private constructor(context: Context) {
             // 🚀 Drain persistent SQLite pending_sync_queue with LATEST TIMESTAMP FIRST (DESC)
             try {
                 val db = DatabaseHelper.getInstance(context)
-                val sqlitePending = db.getLatestPendingSyncQueue(50)
+                val syncBatchSize = RegistryManager.getOfflineSyncBatchSize(context)
+                val sqlitePending = db.getLatestPendingSyncQueue(syncBatchSize)
                 val retentionDays = db.getDynamicConfigInt("retention_days", 7)
                 val maxAgeMs = retentionDays * 24 * 3600 * 1000L
                 val now = System.currentTimeMillis()
@@ -438,7 +485,11 @@ class OfflineSyncManager private constructor(context: Context) {
                                 com.google.firebase.firestore.FirebaseFirestore.getInstance()
                                     .collection("fcm_queue").add(alertMap)
                                     .addOnSuccessListener {
-                                        try { DatabaseHelper.getInstance(context).deletePendingSyncItems(listOf(id)) } catch (_: Exception) {}
+                                        try {
+                                            val localDb = DatabaseHelper.getInstance(context)
+                                            localDb.deletePendingSyncItems(listOf(id))
+                                            pendingQueueCountLiveData.postValue(syncQueue.size + localDb.getPendingSyncCount())
+                                        } catch (_: Exception) {}
                                     }
                                 itemsProcessed++
                             } catch (ex: Exception) {
@@ -465,7 +516,13 @@ class OfflineSyncManager private constructor(context: Context) {
                             timestamp = FirebaseComm.getForensicTimestamp(ts)
                         )
                         val updates = FirebaseComm.buildLocationUpdates(targetUid, ul)
-                        batchUpdates.putAll(updates)
+                        val prevTs = latestLiveTsByAgent[targetUid] ?: 0L
+                        if (ts >= prevTs) {
+                            latestLiveTsByAgent[targetUid] = ts
+                            batchUpdates.putAll(updates)
+                        } else {
+                            updates.filterKeys { !it.contains("/device/live") }.forEach { (k, v) -> batchUpdates[k] = v }
+                        }
                         syncedItemIds.add(id)
                     }
                 }
@@ -483,7 +540,8 @@ class OfflineSyncManager private constructor(context: Context) {
                         atomicSuccess = success
                         syncLatch.countDown()
                     }
-                    syncLatch.await(15, java.util.concurrent.TimeUnit.SECONDS)
+                    val syncTimeoutSec = RegistryManager.getOfflineSyncTimeoutSec(context).toLong()
+                    syncLatch.await(syncTimeoutSec, java.util.concurrent.TimeUnit.SECONDS)
 
                     if (atomicSuccess && syncedItemIds.isNotEmpty()) {
                         db.deletePendingSyncItems(syncedItemIds)
@@ -509,6 +567,9 @@ class OfflineSyncManager private constructor(context: Context) {
                     com.jdroidx.jfindme.engine.sync.TelemetryClosedLoopSentinel.onOfflineRecoveryReset(context)
                 }
                 SystemLogger.i(TAG, "Successfully flushed $itemsProcessed offline trace points to Cloud Matrix.")
+            }
+            } finally {
+                isFlushing.set(false)
             }
         }
     }
@@ -546,6 +607,8 @@ class OfflineSyncManager private constructor(context: Context) {
                         )
                     } catch (e: Exception) { }
                     SystemLogger.d(TAG, "Reconciled Profile metadata for: $finalId")
+                } else {
+                    rehydrateSelfToCloudIfMissing(finalId)
                 }
             }
 
@@ -614,9 +677,111 @@ class OfflineSyncManager private constructor(context: Context) {
                 } else {
                     FirebaseComm.devicesRef.child(finalId).child("safe_zones").get().addOnSuccessListener { fallbackSnap ->
                         if (fallbackSnap.exists()) processZones(fallbackSnap)
+                        else rehydrateSelfToCloudIfMissing(finalId)
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Tombstone-gated Local -> Cloud self-rehydration when RTDB data was wiped while this device remains installed.
+     * Never resurrects a device that was explicitly decommissioned by an Admin or has a circle tombstone.
+     */
+    fun rehydrateSelfToCloudIfMissing(agentId: String) {
+        if (!isNetworkAvailable || !FirebaseComm.isAuthenticated()) return
+        val cleanId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(agentId)
+        if (!FirebaseComm.isAgentIdValid(cleanId)) return
+
+        val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("is_decommissioned_by_admin", false)) return
+
+        val authUid = com.google.firebase.auth.FirebaseAuth.getInstance().uid ?: return
+        val activeGroup = RegistryManager.getEffectiveActiveGroup(context)
+
+        val checkAndPush: () -> Unit = {
+            FirebaseComm.devicesRef.child(cleanId).child("profile").get().addOnSuccessListener { profSnap ->
+                if (!profSnap.exists()) {
+                    val hwId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getHardwareUid(context)
+                    val hwSpecs = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getHardwareSpecs(context)
+                    val nick = prefs.getString("user_nickname", "")?.takeIf { it.isNotBlank() } ?: cleanId
+                    val payload = mutableMapOf<String, Any>(
+                        "name" to nick,
+                        "phone" to (prefs.getString("user_phone", "") ?: ""),
+                        "avatar_id" to (prefs.getString("avatar_id", "1") ?: "1"),
+                        "active_group" to activeGroup,
+                        "model" to hwSpecs.model,
+                        "brand" to hwSpecs.brand,
+                        "board" to hwSpecs.board,
+                        "hardware" to hwSpecs.hardware,
+                        "device_name" to hwSpecs.deviceName,
+                        "imei" to hwSpecs.imei1,
+                        "imei_1" to hwSpecs.imei1,
+                        "imei_2" to hwSpecs.imei2,
+                        "is_dual_sim" to hwSpecs.isDualSim,
+                        "fingerprint" to android.os.Build.FINGERPRINT
+                    )
+                    FirebaseComm.syncForensicHeartbeat(authUid, cleanId, hwId, payload, activeGroup)
+                    val fcmToken = prefs.getString("fcm_token", "") ?: ""
+                    if (fcmToken.isNotBlank()) {
+                        FirebaseComm.devicesRef.child(cleanId).child("Identity").child("fcm_token").setValue(fcmToken)
+                    }
+                    val epochId = prefs.getString("install_epoch_id", "") ?: ""
+                    if (epochId.isNotBlank()) {
+                        FirebaseComm.devicesRef.child(cleanId).child("Identity").child("install_epoch_id").setValue(epochId)
+                    }
+                    if (activeGroup.isNotBlank() && activeGroup != "DEFAULT_GROUP") {
+                        val memberRef = FirebaseComm.relationshipsRef.child(activeGroup).child("members").child(cleanId)
+                        memberRef.child("device_ref").setValue("${FirebaseComm.NODE_DEVICES}/$cleanId")
+                        if (activeGroup == "GRP_$cleanId") {
+                            memberRef.child("role").setValue("OWNER")
+                        }
+                    }
+                    SystemLogger.i(TAG, "Self-rehydrated wiped RTDB profile & identity for $cleanId in $activeGroup")
+                }
+            }
+
+            // Re-seed local SafeZones if Geofencing/{cleanId}/safe_zones is empty
+            FirebaseComm.getGeofencingSafeZonesRef(cleanId).get().addOnSuccessListener { zoneSnap ->
+                if (!zoneSnap.exists() || zoneSnap.childrenCount == 0L) {
+                    val localZones = DatabaseHelper.getInstance(context).getOfflineSafeZones()
+                    for (z in localZones) {
+                        val zId = z["zone_id"]?.toString() ?: continue
+                        val lat = (z["lat"] as? Number)?.toDouble() ?: continue
+                        val lng = (z["lng"] as? Number)?.toDouble() ?: continue
+                        if (lat == 0.0 && lng == 0.0) continue
+                        val zMap = mapOf<String, Any>(
+                            "zone_id" to zId,
+                            "name" to (z["name"]?.toString() ?: "Safe Zone"),
+                            "lat" to lat,
+                            "lng" to lng,
+                            "radius" to ((z["radius"] as? Number)?.toDouble() ?: 100.0),
+                            "is_active" to ((z["flag_b"] as? Int ?: 1) == 1),
+                            "alerts_enabled" to ((z["flag_a"] as? Int ?: 1) == 1),
+                            "polygon_points" to (z["polygon_points"]?.toString() ?: ""),
+                            "dwell_minutes" to ((z["dwell_minutes"] as? Int) ?: 0)
+                        )
+                        FirebaseComm.getGeofencingSafeZonesRef(cleanId).child(zId).updateChildren(zMap)
+                        if (activeGroup.isNotBlank() && activeGroup != "DEFAULT_GROUP") {
+                            FirebaseComm.relationshipsRef.child(activeGroup).child("geofences").child(zId).updateChildren(zMap)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (activeGroup.isNotBlank() && activeGroup != "DEFAULT_GROUP") {
+            FirebaseComm.relationshipsRef.child(activeGroup).child("tombstones").child(cleanId).get()
+                .addOnSuccessListener { tombSnap ->
+                    if (tombSnap.exists() && tombSnap.child("action").getValue(String::class.java) == "DEVICE_DECOMMISSIONED") {
+                        SystemLogger.w(TAG, "Rehydration blocked for $cleanId: active tombstone found in $activeGroup")
+                    } else {
+                        checkAndPush()
+                    }
+                }
+                .addOnFailureListener { checkAndPush() }
+        } else {
+            checkAndPush()
         }
     }
 

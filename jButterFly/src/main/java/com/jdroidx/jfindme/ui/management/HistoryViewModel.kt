@@ -135,8 +135,17 @@ class HistoryViewModel(application: android.app.Application) : BaseViewModel(app
             // OOPS MVC: 2-Tier Caching via ReverseGeocodeEngine SSOT (Late-Binding Resolution)
             // [Variables] humanAddress, latch, result, copy | [Dependencies] ReverseGeocodeEngine | [Integration Points] HistoryViewModel ⟷ ReverseGeocodeEngine
             val enriched = sessions.map { row ->
-                val addr = row["address"] as? String ?: "Recorded Location Fix"
-                if (addr == "Recorded Location Fix" || addr == "Locating..." || addr.isBlank() || addr == "Tracing...") {
+                val rawAddr = (row["address"] as? String)?.trim() ?: ""
+                val isPlaceholderAddr = rawAddr.isBlank() ||
+                    rawAddr == "Recorded Location Fix" ||
+                    rawAddr == "Locating..." ||
+                    rawAddr == "Tracing..." ||
+                    rawAddr == "PEER_TELEMETRY" ||
+                    rawAddr.equals("GPS_FIX", ignoreCase = true) ||
+                    rawAddr.equals("NETWORK_FIX", ignoreCase = true) ||
+                    rawAddr.equals("FUSED_FIX", ignoreCase = true) ||
+                    rawAddr.equals("CLOUD_ARCHIVE", ignoreCase = true)
+                if (isPlaceholderAddr) {
                     val lat = (row["lat"] as? Number)?.toDouble() ?: 0.0
                     val lng = (row["lng"] as? Number)?.toDouble() ?: 0.0
                     val logId = row["log_id"] as? String ?: ""
@@ -156,19 +165,21 @@ class HistoryViewModel(application: android.app.Application) : BaseViewModel(app
                                 }
                             )
                             latch.await(1200, java.util.concurrent.TimeUnit.MILLISECONDS)
-                            if (humanAddress != "Recorded Location Fix") {
-                                if (logId.isNotEmpty()) {
-                                    dbHelper.updateHistoryAddress(logId, humanAddress)
-                                }
-                                val copy = row.toMutableMap()
-                                copy["address"] = humanAddress
-                                copy["geo_address"] = humanAddress
-                                return@map copy
+                            if (humanAddress != "Recorded Location Fix" && logId.isNotEmpty()) {
+                                dbHelper.updateHistoryAddress(logId, humanAddress)
                             }
+                            val copy = row.toMutableMap()
+                            copy["address"] = humanAddress
+                            copy["geo_address"] = humanAddress
+                            return@map copy
                         } catch (e: Exception) {
                             // Geocoding service may be temporarily unavailable
                         }
                     }
+                    val copy = row.toMutableMap()
+                    copy["address"] = "Recorded Location Fix"
+                    copy["geo_address"] = "Recorded Location Fix"
+                    return@map copy
                 }
                 row
             }
@@ -203,44 +214,14 @@ class HistoryViewModel(application: android.app.Application) : BaseViewModel(app
             )
             targets.add(TrackingTarget(selfLabel, selfAgentId, "Host", selfAvatarId))
             
-            // [Variables] candidateIds, primeTarget, cleanId, ssotName, name, rawRole, role, avId | [Constants] None | [Dependencies] DeviceRepository, RegistryManager, DeviceIdentityHelper | [Integration Points] HistoryActivity, TrackingTarget
-            // 2. Verified Connected Peers (SSOT from Scoped Connected Devices, strictly excluding fleet wide catch-all pollution)
-            val activeGroup = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context)
-            val candidateIds = mutableSetOf<String>()
-            candidateIds.addAll(dbHelper.getConnectedDeviceIds(selfAgentId))
-            if (primeTarget.isNotBlank()) {
-                candidateIds.add(primeTarget)
-            }
-            
-            for (rawId in candidateIds) {
-                if (rawId.isBlank() || rawId.startsWith("HW_")) continue
-                val cleanId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(rawId)
-                if (cleanId.isBlank() || cleanId == selfAgentId || cleanId == myUid) continue
-                if (cleanId.contains("OWNER") || cleanId.startsWith("UNKNOWN", ignoreCase = true)) continue
-                if (com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanId)) continue
-                if (dbHelper.isDeviceDeleted(cleanId, activeGroup)) continue
-                if (!com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(cleanId)) continue
-                
-                val rawSsotName = dbHelper.getDeviceCentricName(cleanId)
-                val ssotName = rawSsotName.replace(Regex("(?i)\\s*[\\[\\(]LINKED.*[\\]\\)]"), "").trim()
-                val name = if (ssotName.isNotBlank() && !ssotName.startsWith("Agent_", true)) {
-                    ssotName
-                } else {
-                    val dossier = dbHelper.getLocalDossier(cleanId)
-                    val rawDossierName = dossier["name"] ?: ""
-                    val cleanDossier = rawDossierName.replace(Regex("(?i)\\s*[\\[\\(]LINKED.*[\\]\\)]"), "").trim()
-                    cleanDossier.takeIf { it.isNotBlank() && !it.startsWith("Agent_", true) } ?: "Device ($cleanId)"
-                }
-                
-                val rawRole = dbHelper.getRoleForDevice(cleanId)
-                val role = if (rawRole.isNotBlank() && !rawRole.equals("None", ignoreCase = true)) {
-                    rawRole
-                } else {
-                    "Peer"
-                }
-                val avId = dbHelper.getDeviceCentricAvatar(cleanId)
-                
-                targets.add(TrackingTarget(name, cleanId, role, avId))
+            // 2. Verified Connected Peers (ConnectedDeviceCatalog OOPS MVC SSOT, gated by PERM_HISTORY)
+            val scopedItems = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(
+                context,
+                com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_HISTORY
+            )
+            for (item in scopedItems) {
+                if (item.uid == selfAgentId || item.uid == myUid) continue
+                targets.add(TrackingTarget(item.displayName, item.uid, item.roleTitle, item.avatarId))
             }
             
             // 3. Hierarchical Role-Based Sorting: Host (0) -> Child/Ward (1) -> Guardian/Parent (2) -> Family (3) -> Peer (4)

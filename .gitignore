@@ -58,6 +58,7 @@ jbr_local/
 # Scripts, scratch & test dumps
 scripts/*
 !scripts/audit_permissions_and_contracts.py
+!scripts/audit_zero_hardcode.py
 scratch/
 settings_at_*.java
 settings_restored_*.java

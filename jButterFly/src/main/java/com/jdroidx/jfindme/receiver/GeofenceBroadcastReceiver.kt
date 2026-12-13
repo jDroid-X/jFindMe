@@ -10,6 +10,7 @@ import com.jdroidx.jfindme.utils.SystemLogger
 import com.jdroidx.jfindme.utils.RegistryManager
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.auth.FirebaseAuth
+import com.jdroidx.jfindme.data.local.DatabaseHelper
 import com.jdroidx.jfindme.data.remote.FirebaseComm
 
 /**
@@ -87,10 +88,12 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                     }
 
                     // 🔷 POLYGON GEOMETRY GUARD: Verify exact ray-casting boundary for polygon SafeZones
+                    var isPolygonZone = false
                     try {
                         val zoneGeoModel = db.getSafeZoneById(rawZoneId)
+                        isPolygonZone = zoneGeoModel?.isPolygon == true
                         val triggerLoc = geofencingEvent.triggeringLocation
-                        if (zoneGeoModel != null && zoneGeoModel.isPolygon && triggerLoc != null &&
+                        if (zoneGeoModel != null && isPolygonZone && triggerLoc != null &&
                             (geofenceTransition == Geofence.GEOFENCE_TRANSITION_ENTER || geofenceTransition == Geofence.GEOFENCE_TRANSITION_DWELL)) {
                             val vertices = com.jdroidx.jfindme.engine.location.PolygonGeofenceHelper.parseVertices(zoneGeoModel.polygonPointsJson)
                             if (vertices.size >= com.jdroidx.jfindme.engine.location.PolygonGeofenceHelper.MIN_POLYGON_VERTICES &&
@@ -142,6 +145,10 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                     }
 
                     val isLatchEnabled = RegistryManager.isGeofenceLatchEnabled(context)
+                    if (isLatchEnabled && geofenceTransition == Geofence.GEOFENCE_TRANSITION_EXIT && isPolygonZone && lastState == null) {
+                        SystemLogger.i(TAG, "GEOFENCE_POLYGON_EXIT_SUPPRESSED: Bounding-circle EXIT ignored for polygon '$zoneName' because prior ENTER was never latched.")
+                        continue
+                    }
                     if (isLatchEnabled && lastState != null && lastState.equals(transitionName, ignoreCase = true)) {
                         SystemLogger.i(TAG, "GEOFENCE_DORMANT_STATE: Zone '$zoneName' is already latched as '$transitionName'. Alert dormant until opposite perimeter transition occurs.")
                         continue
@@ -335,21 +342,16 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                         // Structured history is already written to `targetDeviceRef.child("notifications")` above.
                         // Push notification is queued once via `fcm_queue` (if enabled), eliminating duplicate
                         // `relationshipsRef/.../notifications` & `history` writes that caused multiple parent alerts.
-                        val fcmPayload = mapOf(
-                            "targetGroupId" to cleanGroupId,
-                            "title" to "Safe Zone $transitionName • $timeFormatted",
-                            "body" to "$userName has $transitionName the $zoneName Safe Zone on $dateFormatted at $timeFormatted.",
-                            "type" to when (transitionName) {
-                                "EXITED" -> "GEOFENCE_EXIT"
-                                "DWELLING" -> "GEOFENCE_DWELL"
-                                else -> "GEOFENCE_ENTER"
-                            },
-                            "zone_name" to zoneName,
-                            "avatar_name" to userName,
-                            "timestamp" to now,
-                            "date" to dateFormatted,
-                            "time" to timeFormatted,
-                            "datetime" to dateTimeFormatted
+                        val fcmPayload = buildGeofenceFcmPayload(
+                            cleanGroupId = cleanGroupId,
+                            transitionName = transitionName,
+                            zoneId = cleanZoneId,
+                            zoneName = zoneName,
+                            userName = userName,
+                            now = now,
+                            dateFormatted = dateFormatted,
+                            timeFormatted = timeFormatted,
+                            dateTimeFormatted = dateTimeFormatted
                         )
                         if (RegistryManager.isGeofenceFcmRelayEnabled(context)) {
                             com.google.firebase.firestore.FirebaseFirestore.getInstance()
@@ -359,39 +361,30 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                                 }
                                 .addOnFailureListener { err ->
                                     SystemLogger.w(TAG, "FCM queue offline/failed (${err.message}); persisting to PendingSyncQueueTable")
-                                    try {
-                                        val zoneModel = db.getSafeZoneById(cleanZoneId)
-                                        com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context).enqueuePendingSync(
-                                            "GEOFENCE_ALERT",
-                                            cleanTargetCode,
-                                            zoneModel?.lat ?: 0.0,
-                                            zoneModel?.lng ?: 0.0,
-                                            0f, 0f, -1, false,
-                                            org.json.JSONObject(fcmPayload).toString(),
-                                            0f, 0.0, transitionTag
-                                        )
-                                    } catch (ex: Exception) {
-                                        SystemLogger.e(TAG, "PendingSync fallback failed: ${ex.message}")
-                                    }
+                                    enqueueGeofenceAlertFallback(context, db, cleanZoneId, cleanTargetCode, transitionTag, fcmPayload)
                                 }
                         }
                     } catch (e: Exception) {
                         SystemLogger.e(TAG, "GEOFENCE_CLOUD_DISPATCH_ERR", e)
-                        try {
-                            val fallbackZoneId = FirebaseComm.sanitizePathKey(
-                                if (geofence.requestId.contains("___")) geofence.requestId.split("___")[0] else geofence.requestId
-                            )
-                            val zoneModel = db.getSafeZoneById(fallbackZoneId)
-                            com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context).enqueuePendingSync(
-                                "GEOFENCE_ALERT",
-                                myAgentId,
-                                zoneModel?.lat ?: 0.0,
-                                zoneModel?.lng ?: 0.0,
-                                0f, 0f, -1, false,
-                                "{\"zone_id\":\"$fallbackZoneId\",\"status\":\"$transitionName\"}",
-                                0f, 0.0, transitionName
-                            )
-                        } catch (_: Exception) {}
+                        val fallbackZoneId = FirebaseComm.sanitizePathKey(
+                            if (geofence.requestId.contains("___")) geofence.requestId.split("___")[0] else geofence.requestId
+                        )
+                        val now = System.currentTimeMillis()
+                        val dateFormatted = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(now))
+                        val timeFormatted = java.text.SimpleDateFormat("hh:mm:ss a", java.util.Locale.getDefault()).format(java.util.Date(now))
+                        val dateTimeFormatted = java.text.SimpleDateFormat("dd MMM yyyy, hh:mm:ss a", java.util.Locale.getDefault()).format(java.util.Date(now))
+                        val fallbackPayload = buildGeofenceFcmPayload(
+                            cleanGroupId = FirebaseComm.sanitizePathKey(groupId),
+                            transitionName = transitionName,
+                            zoneId = fallbackZoneId,
+                            zoneName = zoneName,
+                            userName = userName,
+                            now = now,
+                            dateFormatted = dateFormatted,
+                            timeFormatted = timeFormatted,
+                            dateTimeFormatted = dateTimeFormatted
+                        )
+                        enqueueGeofenceAlertFallback(context, db, fallbackZoneId, myAgentId, transitionName, fallbackPayload)
                     }
                 }
 
@@ -416,5 +409,59 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
         SystemLogger.e(TAG, "GEOFENCE_RECEIVE_FATAL_ERROR", fatal)
     }
 }
+
+    /** Single canonical FCM payload builder (zero-duplication OOPS helper). */
+    private fun buildGeofenceFcmPayload(
+        cleanGroupId: String,
+        transitionName: String,
+        zoneId: String,
+        zoneName: String,
+        userName: String,
+        now: Long,
+        dateFormatted: String,
+        timeFormatted: String,
+        dateTimeFormatted: String
+    ): Map<String, Any> = mapOf(
+        "targetGroupId" to cleanGroupId,
+        "title" to "Safe Zone $transitionName • $timeFormatted",
+        "body" to "$userName has $transitionName the $zoneName Safe Zone on $dateFormatted at $timeFormatted.",
+        "type" to when (transitionName) {
+            "EXITED" -> "GEOFENCE_EXIT"
+            "DWELLING" -> "GEOFENCE_DWELL"
+            else -> "GEOFENCE_ENTER"
+        },
+        "zone_id" to zoneId,
+        "zone_name" to zoneName,
+        "avatar_name" to userName,
+        "timestamp" to now,
+        "date" to dateFormatted,
+        "time" to timeFormatted,
+        "datetime" to dateTimeFormatted
+    )
+
+    /** Single offline backup queue fallback helper for failed/offline cloud dispatches. */
+    private fun enqueueGeofenceAlertFallback(
+        context: Context,
+        db: DatabaseHelper,
+        zoneId: String,
+        targetCode: String,
+        motionTag: String,
+        payload: Map<String, Any>
+    ) {
+        try {
+            val zoneModel = db.getSafeZoneById(zoneId)
+            com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context).enqueuePendingSync(
+                "GEOFENCE_ALERT",
+                targetCode,
+                zoneModel?.lat ?: 0.0,
+                zoneModel?.lng ?: 0.0,
+                0f, 0f, -1, false,
+                org.json.JSONObject(payload).toString(),
+                0f, 0.0, motionTag
+            )
+        } catch (ex: Exception) {
+            SystemLogger.e(TAG, "PendingSync fallback failed: ${ex.message}")
+        }
+    }
 }
 

@@ -70,8 +70,14 @@ public final class DeviceSharingOrchestrator {
         List<String> selectableIds = new ArrayList<>();
         itemsList.add(new UiArchitect.OptionItem("👑 YOU (This Device)", "Agent ID: " + selfDevId + " • Share your own device with a peer", R.drawable.ic_user_profile));
         selectableIds.add(selfDevId);
+        DeviceRepository shareRepo = DeviceRepository.getInstance(activity);
+        boolean blockFriendShare = com.jdroidx.jfindme.utils.RegistryManager.isBlockFriendTransitiveShare(activity);
         if (peerList.size() >= 2) {
             for (String pid : peerList) {
+                String pRole = shareRepo.getRoleForDevice(pid);
+                if (blockFriendShare && com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(pRole != null ? pRole : "")) {
+                    continue; // DIRECT_PAIR_ONLY Friends cannot be transitively shared
+                }
                 String pName = DevicePresentationResolver.resolveDisplayName(activity, pid, null);
                 itemsList.add(new UiArchitect.OptionItem("📱 " + pName, "Agent ID: " + pid + " • Share " + pName + " with another peer (Device C)", R.drawable.ic_family_friends));
                 selectableIds.add(pid);

@@ -170,35 +170,23 @@ public class SplashActivity extends Activity {
         final String localHardwareId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
         final boolean isExistingHardware = isKnownRosterDevice(localHardwareId) || com.jdroidx.jfindme.utils.DeviceIdentityHelper.isExistingDevice(this);
 
-        if (user != null) {
+        if (user != null && !user.isAnonymous()) {
             startBackgroundProfileSync(user.getUid());
-        } else if (isExistingHardware) {
-            // 🛡️ REA/RCA Existing Device Reinstall Auto-Verification:
-            // Hardware identity is already verified in canonical fleet roster or persistent silicon anchor.
-            // Seamlessly authenticate using node credentials and recover cloud profile without prompting for validations.
+        } else if (isExistingHardware || (user != null && user.isAnonymous())) {
+            // 🛡️ REA/RCA Existing Device Reinstall Auto-Verification & Anonymous Upgrade:
+            // Authenticate using deterministic node_<id>@<domain> credentials (never anonymous).
             isSyncInProgress = true;
-            String domain = com.jdroidx.jfindme.utils.RegistryManager.INSTANCE.getEnterpriseDomain(this);
-            String email = "node_" + localHardwareId.toLowerCase() + "@" + domain;
-            String pass = "PassCode" + localHardwareId.toLowerCase() + "!";
             com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Existing Hardware Reinstall: Auto-authenticating node " + localHardwareId);
-            com.google.firebase.auth.FirebaseAuth.getInstance().signInWithEmailAndPassword(email, pass)
-                .addOnCompleteListener(task -> {
-                    if (task.isSuccessful() && task.getResult() != null && task.getResult().getUser() != null) {
-                        String uid = task.getResult().getUser().getUid();
-                        com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Reinstall Auto-Authentication Success. UID: " + uid);
-                        startBackgroundProfileSync(uid);
-                    } else {
-                        com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "Reinstall Email Auto-Auth fallback to anonymous: " + (task.getException() != null ? task.getException().getMessage() : ""));
-                        com.google.firebase.auth.FirebaseAuth.getInstance().signInAnonymously()
-                            .addOnCompleteListener(anonTask -> {
-                                if (anonTask.isSuccessful() && anonTask.getResult() != null && anonTask.getResult().getUser() != null) {
-                                    startBackgroundProfileSync(anonTask.getResult().getUser().getUid());
-                                } else {
-                                    isSyncInProgress = false;
-                                }
-                            });
-                    }
-                });
+            com.jdroidx.jfindme.engine.sync.FirebasePairingManager.ensureNodeAuthReady(this, authed -> {
+                com.google.firebase.auth.FirebaseUser current = com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser();
+                if (authed && current != null) {
+                    com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Reinstall Auto-Authentication Success. UID: " + current.getUid());
+                    startBackgroundProfileSync(current.getUid());
+                } else {
+                    isSyncInProgress = false;
+                }
+                return kotlin.Unit.INSTANCE;
+            });
         }
 
         // Lightweight, Non-Blocking Splash Transition (Smooth 1.2s Display)
@@ -437,7 +425,13 @@ public class SplashActivity extends Activity {
                         }
                     });
                 } else {
-                    com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "No profile exists in cloud for agent ID: " + agentId);
+                    com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "No profile exists in cloud for agent ID: " + agentId + ". Triggering tombstone-gated local->cloud rehydration & TTL decay.");
+                    new Thread(() -> {
+                        try {
+                            com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(SplashActivity.this).applyTtlDecay(7);
+                            com.jdroidx.jfindme.data.remote.OfflineSyncManager.getInstance(SplashActivity.this).rehydrateSelfToCloudIfMissing(agentId);
+                        } catch (Exception ignored) {}
+                    }).start();
                 }
                 isSyncInProgress = false;
             });

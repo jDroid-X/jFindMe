@@ -96,7 +96,14 @@ data class SettingsModel(
     var stageOverride: Int = -1,
     var bordersEnabled: Boolean = true,
     var radiusOverrideEnabled: Boolean = false,
-    var radiusMode: Int = 1
+    var radiusMode: Int = 1,
+
+    // Section 15: Circle Roster Isolation & Friends ACL Policy SSOT
+    var friendDefaultPermMask: String = "0x01",
+    var blockFriendTransitiveShare: Boolean = true,
+    var strictRosterScopeEnabled: Boolean = true,
+    var safeZoneFamilyOnly: Boolean = true,
+    var sirenFamilyOnly: Boolean = true
 )
 
 /**
@@ -177,7 +184,13 @@ class SettingsController(private val context: Context) {
             stageOverride = com.jdroidx.jfindme.utils.RegistryManager.getStageOverride(context),
             bordersEnabled = com.jdroidx.jfindme.utils.RegistryManager.isBordersEnabled(context),
             radiusOverrideEnabled = com.jdroidx.jfindme.utils.RegistryManager.isRadiusOverrideEnabled(context),
-            radiusMode = com.jdroidx.jfindme.utils.RegistryManager.getRadiusMode(context)
+            radiusMode = com.jdroidx.jfindme.utils.RegistryManager.getRadiusMode(context),
+            // Section 15: Circle Roster Isolation & Friends ACL Policy SSOT
+            friendDefaultPermMask = com.jdroidx.jfindme.utils.RegistryManager.getFriendDefaultPermMask(context),
+            blockFriendTransitiveShare = com.jdroidx.jfindme.utils.RegistryManager.isBlockFriendTransitiveShare(context),
+            strictRosterScopeEnabled = com.jdroidx.jfindme.utils.RegistryManager.isStrictRosterScopeEnabled(context),
+            safeZoneFamilyOnly = com.jdroidx.jfindme.utils.RegistryManager.isSafeZoneFamilyOnly(context),
+            sirenFamilyOnly = com.jdroidx.jfindme.utils.RegistryManager.isSirenFamilyOnly(context)
         )
     }
 
@@ -197,6 +210,11 @@ class SettingsController(private val context: Context) {
         com.jdroidx.jfindme.utils.RegistryManager.setBordersEnabled(context, model.bordersEnabled)
         com.jdroidx.jfindme.utils.RegistryManager.setRadiusOverrideEnabled(context, model.radiusOverrideEnabled)
         com.jdroidx.jfindme.utils.RegistryManager.setRadiusMode(context, model.radiusMode)
+        com.jdroidx.jfindme.utils.RegistryManager.setFriendDefaultPermMask(context, model.friendDefaultPermMask)
+        com.jdroidx.jfindme.utils.RegistryManager.setBlockFriendTransitiveShare(context, model.blockFriendTransitiveShare)
+        com.jdroidx.jfindme.utils.RegistryManager.setStrictRosterScopeEnabled(context, model.strictRosterScopeEnabled)
+        com.jdroidx.jfindme.utils.RegistryManager.setSafeZoneFamilyOnly(context, model.safeZoneFamilyOnly)
+        com.jdroidx.jfindme.utils.RegistryManager.setSirenFamilyOnly(context, model.sirenFamilyOnly)
 
         prefs.edit().apply {
             putLong("pref_tracking_interval", model.pingIntervalSec * 1000L)
@@ -295,8 +313,11 @@ class SettingsController(private val context: Context) {
         com.jdroidx.jfindme.utils.RegistryManager.setMotionWalkingIntervalMs(context, 20000L)
         com.jdroidx.jfindme.utils.RegistryManager.setMinDisplacementMeters(context, 0.0f)
         com.jdroidx.jfindme.utils.RegistryManager.setStrictAccuracyWait(context, false)
-        com.jdroidx.jfindme.utils.RegistryManager.setStealthIntervalMins(context, 60L)
-        com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context, 60L)
+        val defaultStealthMins = com.jdroidx.jfindme.service.BackgroundJobManager.DEFAULT_STEALTH_DORMANT_MINS
+        com.jdroidx.jfindme.utils.RegistryManager.setStealthIntervalMins(context, defaultStealthMins)
+        com.jdroidx.jfindme.utils.RegistryManager.setWakeupCatchupEnabled(context, true)
+        com.jdroidx.jfindme.utils.RegistryManager.setStealthChildPowerSaveMins(context, 15L)
+        com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context, defaultStealthMins)
 
         // Road Alignment & Kalman
         com.jdroidx.jfindme.utils.RegistryManager.setRoadSmoothingEnabled(context, true)
@@ -371,10 +392,19 @@ object BackgroundJobManager {
         context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
             .edit().putInt("tracking_cadence_sec", cadenceSeconds).apply()
     }
-    fun rescheduleWorker(jobTag: String) {}
+    fun rescheduleWorker(jobTag: String) {
+        val ctx = com.jdroidx.jfindme.JFindMeApplication.getContext() ?: return
+        com.jdroidx.jfindme.service.BackgroundJobManager.triggerJobNow(ctx, jobTag) { _, _ -> }
+    }
     fun rescheduleStoragePruneWorker(context: Context) {
         context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
             .edit().putLong("last_storage_prune_ts", System.currentTimeMillis()).apply()
+        val oneTimePrune = androidx.work.OneTimeWorkRequestBuilder<com.jdroidx.jfindme.engine.sync.DatabaseMaintenanceWorker>().build()
+        androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
+            "ManualStoragePruneRun",
+            androidx.work.ExistingWorkPolicy.REPLACE,
+            oneTimePrune
+        )
     }
 }
 
@@ -465,7 +495,14 @@ object AcousticSirenSentinel {
 
 @Deprecated("Legacy shadow helper — delegate directly to RegistryManager SSOT")
 object DatabaseMaintenanceWorker {
-    fun pruneHistoricalRecords(days: Int) {}
+    fun pruneHistoricalRecords(days: Int) {
+        val ctx = com.jdroidx.jfindme.JFindMeApplication.getContext() ?: return
+        java.util.concurrent.Executors.newSingleThreadExecutor().execute {
+            try {
+                com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(ctx).pruneExpiredData(days)
+            } catch (_: Exception) {}
+        }
+    }
     fun setRetentionDays(context: Context, days: Int) {
         context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
             .edit().putInt("db_retention_days", days).apply()

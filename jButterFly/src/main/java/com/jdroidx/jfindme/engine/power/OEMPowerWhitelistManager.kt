@@ -97,7 +97,21 @@ object OEMPowerWhitelistManager {
         if (activeDialogRef?.get()?.isShowing == true) return
 
         val prefs = activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-        if (prefs.getBoolean(PREF_PROMPTED, false)) return
+        val hasBgLoc = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isBackgroundLocationGranted(activity)
+        if (hasBgLoc) {
+            prefs.edit().putBoolean("pref_bg_loc_was_granted", true).apply()
+        }
+        val wasBgGranted = prefs.getBoolean("pref_bg_loc_was_granted", false)
+        val isIgnored = isBatteryOptimizationIgnored(activity)
+        val isAutoRevokeOk = isAutoRevokeWhitelisted(activity)
+
+        // If OS extra battery features revoked background location or battery exemption after user enabled it,
+        // clear the one-time prompt latch so we can automatically recover it.
+        if (wasBgGranted && (!hasBgLoc || !isIgnored || !isAutoRevokeOk)) {
+            prefs.edit().putBoolean(PREF_PROMPTED, false).apply()
+        } else if (prefs.getBoolean(PREF_PROMPTED, false)) {
+            return
+        }
 
         val dismissedAt = prefs.getLong(PREF_DISMISSED_EPOCH, 0L)
         if (dismissedAt > 0L && (System.currentTimeMillis() - dismissedAt) < DISMISS_COOLDOWN_MS) {
@@ -108,14 +122,11 @@ object OEMPowerWhitelistManager {
         val softDisabled = prefs.getBoolean("perm_gate_soft_disabled_gate_oem_autostart", false)
         if (softDisabled) return
 
-        val isIgnored = isBatteryOptimizationIgnored(activity)
-        val isAutoRevokeOk = isAutoRevokeWhitelisted(activity)
         if (isIgnored && isAutoRevokeOk && !isAggressiveOem()) return
 
-        // Respect human-in-the-loop choice: if user only granted foreground location ("while using app"),
-        // do not block their map with background autostart prompts until background tracking is activated
-        val hasBgLoc = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isBackgroundLocationGranted(activity)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasBgLoc) {
+        // Respect human-in-the-loop choice: if user only granted foreground location ("while using app")
+        // and never granted background location before, do not block their map with background autostart prompts
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasBgLoc && !wasBgGranted) {
             return
         }
 
@@ -144,7 +155,10 @@ object OEMPowerWhitelistManager {
                m.contains("vivo") || b.contains("iqoo") ||
                m.contains("huawei") || b.contains("honor") ||
                m.contains("samsung") || m.contains("asus") ||
-               m.contains("transsion") || b.contains("infinix") || b.contains("tecno")
+               m.contains("transsion") || b.contains("infinix") || b.contains("tecno") || b.contains("itel") ||
+               m.contains("lenovo") || m.contains("motorola") || b.contains("moto") ||
+               m.contains("hmd") || b.contains("nokia") || m.contains("sony") ||
+               m.contains("meizu") || m.contains("zte") || m.contains("nothing")
     }
 
     @JvmStatic
@@ -173,7 +187,7 @@ object OEMPowerWhitelistManager {
                     .apply()
                 launchOemAutostartSettings(activity)
             }
-            .setNeutralButton("BATTERY SETTINGS") { d, _ ->
+            .setNeutralButton("ENABLE WHITELIST") { d, _ ->
                 d.dismiss()
                 activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
                     .edit()
@@ -231,8 +245,16 @@ object OEMPowerWhitelistManager {
                 "1. Set App Launch to 'Manage manually' (Enable Auto-launch & Run in background)."
             m.contains("asus") ->
                 "1. Open Mobile Manager -> Turn ON Auto-Start for jFindMe."
-            m.contains("transsion") || b.contains("infinix") || b.contains("tecno") ->
+            m.contains("transsion") || b.contains("infinix") || b.contains("tecno") || b.contains("itel") ->
                 "1. In Phone Master -> Turn ON 'Auto-run' in Power Marathon."
+            m.contains("lenovo") || m.contains("motorola") || b.contains("moto") ->
+                "1. Set Battery usage to 'Unrestricted'.\n2. Enable Background / Auto-start in Battery optimization."
+            m.contains("hmd") || b.contains("nokia") ->
+                "1. Disable Evenwell Power Saver / Background activity manager for jFindMe.\n2. Set Battery to 'Unrestricted'."
+            m.contains("sony") ->
+                "1. Exclude jFindMe from Sony STAMINA mode.\n2. Set Battery usage to 'Unrestricted'."
+            m.contains("meizu") || m.contains("zte") || m.contains("nothing") ->
+                "1. Allow Background Running & Auto-launch in Security/Battery.\n2. Set Battery usage to 'Unrestricted'."
             else ->
                 "1. Set Battery Usage to 'Unrestricted'.\n2. Turn OFF battery saver restrictions for jFindMe."
         }

@@ -47,10 +47,10 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
 
         val isRunning = isTrackingServiceRunning(context)
         if (!isRunning) {
-            SystemLogger.w(TAG, "TrackingService was found DEAD. Triggering autonomous stealth pulse & reviving service...")
-            // 🛡️ PRIME OBJECTIVE: Even when app is off or killed, execute autonomous cellular & GPS pulse immediately
+            SystemLogger.w(TAG, "TrackingService was found DEAD. Checking stealth catch-up & reviving service...")
+            // 🛡️ PRIME OBJECTIVE: Deconflicted catch-up pulse respects configured cadence (default 60m)
             try {
-                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.executeStealthPulseWithWakeLock(context) {}
+                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "WATCHDOG")
             } catch (stealthEx: Exception) {
                 SystemLogger.e(TAG, "Watchdog stealth pulse fallback error: ${stealthEx.message}")
             }
@@ -62,9 +62,13 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
                 com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.startForegroundServiceCompat(context, serviceIntent)
                 SystemLogger.i(TAG, "TrackingService successfully revived by Watchdog.")
             } catch (e: Exception) {
-                SystemLogger.e(TAG, "Watchdog failed to revive service: ${e.message}")
-                // Fallback: ensure stealth pulse schedule remains intact even if background FGS start is restricted
-                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context)
+                SystemLogger.e(TAG, "Watchdog failed to revive service (Android 14+ FGS/background restriction): ${e.message}")
+                // 🛡️ IMMEDIATE FALLBACK: Do not wait 60m when TrackingService cannot be revived in background;
+                // dispatch stealth pulse immediately and maintain 15-min cadence while app is closed.
+                try {
+                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.executeStealthPulseWithWakeLock(context) {}
+                } catch (_: Exception) {}
+                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context, 15L)
             }
         } else {
             SystemLogger.i(TAG, "TrackingService is healthy and active.")

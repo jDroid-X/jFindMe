@@ -212,7 +212,7 @@ val verifyEnterpriseContracts by tasks.registering {
                 project.exec {
                     workingDir = rootProject.projectDir
                     commandLine(pythonExec, "scripts/audit_permissions_and_contracts.py")
-                    isIgnoreExitValue = true
+                    isIgnoreExitValue = false
                 }
             } catch (e: Exception) {
                 logger.warn("Enterprise contract audit notice: ${e.message}")

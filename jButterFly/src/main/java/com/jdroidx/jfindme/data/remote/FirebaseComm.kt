@@ -73,12 +73,13 @@ object FirebaseComm {
     const val NODE_RELATIONSHIPS = "relationships"
     const val NODE_DIAGNOSTICS = "diagnostics"
 
-    // [Variables] db | [Constants] 4MB safe persistence cache ceiling | [Dependencies] FirebaseDatabase | [Integration Points] Global RTDB singleton
+    // [Variables] db, cacheBytes | [Constants] RegistryManager.KEY_RTDB_CACHE_SIZE_MB | [Dependencies] FirebaseDatabase, RegistryManager | [Integration Points] Global RTDB singleton
     val database: FirebaseDatabase by lazy {
         val db = FirebaseDatabase.getInstance()
         try { 
+            val cacheMb = com.jdroidx.jfindme.utils.RegistryManager.getRtdbCacheSizeMb(com.jdroidx.jfindme.JFindMeApplication.getContext())
             db.setPersistenceEnabled(true)
-            db.setPersistenceCacheSizeBytes(4 * 1024 * 1024L)
+            db.setPersistenceCacheSizeBytes(cacheMb * 1024L * 1024L)
         } catch (e: Exception) {}
         db
     }
@@ -1009,6 +1010,13 @@ object FirebaseComm {
         atomicPayload["$idPath/connected_id"] = payload["connected_id"] ?: hardwareId
         atomicPayload["$idPath/qr_code_ref"] = payload["qr_code_ref"] ?: ""
         atomicPayload["$idPath/active_group"] = activeGroupId ?: payload["active_group"] ?: "GRP_$agentId"
+        val epochId = payload["install_epoch_id"]?.toString()?.takeIf { it.isNotBlank() }
+            ?: com.jdroidx.jfindme.JFindMeApplication.getContext()
+                ?.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
+                ?.getString("install_epoch_id", "") ?: ""
+        if (epochId.isNotBlank()) {
+            atomicPayload["$idPath/install_epoch_id"] = epochId
+        }
         atomicPayload["$idPath/status"] = "Active"
         atomicPayload["$idPath/updated_at"] = now
 

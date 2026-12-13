@@ -39,9 +39,14 @@ public class UiArchitect {
         if (override >= 0 && override < STAGES.length) {
             return STAGES[override];
         }
-        android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
-        float widthDp = dm.widthPixels / Math.max(dm.density, 1.0f);
-        return MobileSizeMatrixTable.reconcileStage(widthDp).stage;
+        android.content.res.Configuration cfg = context.getResources().getConfiguration();
+        float smallestWidthDp = cfg.smallestScreenWidthDp;
+        if (smallestWidthDp <= 0) {
+            android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
+            float density = Math.max(dm.density, 1.0f);
+            smallestWidthDp = Math.min(dm.widthPixels, dm.heightPixels) / density;
+        }
+        return MobileSizeMatrixTable.reconcileStage(smallestWidthDp).stage;
     }
 
     // ============================================================================================
@@ -537,6 +542,73 @@ public class UiArchitect {
         }
     }
 
+    public interface ConnectedDeviceSelectedCallback {
+        void onDeviceSelected(String uid, String displayName, String roleTitle, String avatarId);
+    }
+
+    /**
+     * 🛡️ OOPS MVC SSOT: Single-call Connected Device Picker Dialog.
+     * Fetches scoped connected devices via ConnectedDeviceCatalog, optionally prepends Host,
+     * maps role icons uniformly, and delegates rendering to showRichOptionsDialog.
+     */
+    // [Variables] activity, title, requiredPerm, includeHost, callback, scoped, entries, options | [Constants] None | [Dependencies] ConnectedDeviceCatalog, DeviceIdentityHelper, RegistryManager, AvatarLoader, showRichOptionsDialog | [Integration Points] HistoryActivity, MapActivity, GeofenceActivity
+    public static void showConnectedDevicePickerDialog(
+            BaseActivityJava activity,
+            String title,
+            int requiredPerm,
+            boolean includeHost,
+            ConnectedDeviceSelectedCallback callback) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || callback == null) return;
+
+        java.util.List<com.jdroidx.jfindme.engine.roster.ConnectedDeviceItem> scoped =
+                com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(activity, requiredPerm);
+
+        java.util.List<String[]> entries = new java.util.ArrayList<>();
+        java.util.List<OptionItem> optionList = new java.util.ArrayList<>();
+
+        String selfAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(activity);
+        if (includeHost) {
+            String myNick = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(activity);
+            String selfLabel = (myNick != null && !myNick.trim().isEmpty()) ? myNick : "My Device (Host)";
+            int avIdx = com.jdroidx.jfindme.utils.AvatarLoader.getResolvedAvatarIndex(
+                    activity.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
+                            .getInt("equipped_avatar_id", 1));
+            String selfAvatarId = "avatar_custom_" + avIdx;
+            entries.add(new String[]{selfAgentId, selfLabel, "Host", selfAvatarId});
+            optionList.add(new OptionItem(
+                    "👤 " + selfLabel,
+                    "Role: Host • Node: " + selfAgentId,
+                    android.R.drawable.ic_menu_myplaces));
+        }
+
+        if (scoped != null) {
+            for (com.jdroidx.jfindme.engine.roster.ConnectedDeviceItem item : scoped) {
+                if (item.getUid().equals(selfAgentId)) continue;
+                int iconRes = com.jdroidx.jfindme.R.drawable.ic_family_friends;
+                String roleUp = item.getRoleTitle().toUpperCase(java.util.Locale.ROOT);
+                if (roleUp.contains("CHILD") || roleUp.contains("SON") || roleUp.contains("DAUGHTER")) {
+                    iconRes = com.jdroidx.jfindme.R.drawable.ic_user_profile;
+                }
+                entries.add(new String[]{item.getUid(), item.getDisplayName(), item.getRoleTitle(), item.getAvatarId()});
+                optionList.add(new OptionItem(
+                        "👤 " + item.getDisplayName(),
+                        "Role: " + item.getRoleTitle() + " • Node: " + item.getUid(),
+                        iconRes));
+            }
+        }
+
+        if (optionList.isEmpty()) {
+            android.widget.Toast.makeText(activity, "No connected devices available.", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        showRichOptionsDialog(activity, title != null ? title : "Select Connected Device",
+                optionList.toArray(new OptionItem[0]), (index, label) -> {
+                    String[] chosen = entries.get(index);
+                    callback.onDeviceSelected(chosen[0], chosen[1], chosen[2], chosen[3]);
+                });
+    }
+
     public static void showRichOptionsDialog(BaseActivityJava activity, String title, OptionItem[] items, OptionSelectedCallback callback) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed() || items == null) return;
 
@@ -955,19 +1027,10 @@ public class UiArchitect {
         int pad = activity.getResponsivePaddingQuota();
         container.setPadding(pad, pad / 2, pad, pad / 2);
 
-        int overlayColor = activity.getGradientOverlayText();
-        EditText et = new EditText(activity);
-        et.setHint(hint != null ? hint : "Enter value...");
-        et.setText(initialValue != null ? initialValue : "");
-        et.setTextColor(overlayColor);
-        et.setHintTextColor(overlayColor == Color.WHITE ? Color.parseColor("#99FFFFFF") : Color.GRAY);
-        et.setPadding(30, 25, 30, 25);
-        
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(overlayColor == Color.WHITE ? Color.parseColor("#26FFFFFF") : Color.parseColor("#26000000"));
-        bg.setCornerRadius(20f);
-        bg.setStroke(2, overlayColor == Color.WHITE ? Color.parseColor("#4DFFFFFF") : Color.parseColor("#4D000000"));
-        et.setBackground(bg);
+        EditText et = createStyledDialogInput(activity,
+                hint != null ? hint : "Enter value...",
+                initialValue != null ? initialValue : "",
+                0);
         container.addView(et);
 
         android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(activity);
@@ -981,7 +1044,38 @@ public class UiArchitect {
         activity.showSafeDialog(builder);
     }
 
-    // [Variables] container, pad, overlayColor, et, bg, builder, dialog | [Constants] None | [Dependencies] BaseActivityJava, AlertDialog, EditText, GradientDrawable | [Integration Points] SecurityDialogManager, SettingsActivity
+    /**
+     * [Variables] activity, et, cornerRadiusPx, overlayColor, isLightOverlay, bg | [Constants] "#B3FFFFFF", "#64748B", "#26FFFFFF", "#26000000", "#4DFFFFFF", "#4D000000" | [Dependencies] BaseActivityJava, ThemeManager, EditText, GradientDrawable | [Integration Points] UiArchitect, SettingsActivity
+     * Applies luminance-aware styling to dialog EditText inputs across all theme modes.
+     */
+    public static void applyDialogInputStyling(BaseActivityJava activity, EditText et, float cornerRadiusPx) {
+        if (activity == null || et == null) return;
+        int overlayColor = activity.getGradientOverlayText();
+        boolean isLightOverlay = ThemeManager.isLightColor(overlayColor);
+        et.setTextColor(overlayColor);
+        et.setHintTextColor(isLightOverlay ? Color.parseColor("#B3FFFFFF") : Color.parseColor("#64748B"));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(isLightOverlay ? Color.parseColor("#26FFFFFF") : Color.parseColor("#26000000"));
+        bg.setCornerRadius(cornerRadiusPx);
+        bg.setStroke(2, isLightOverlay ? Color.parseColor("#4DFFFFFF") : Color.parseColor("#4D000000"));
+        et.setBackground(bg);
+    }
+
+    /** Creates and themes a dialog EditText using applyDialogInputStyling SSOT. */
+    public static EditText createStyledDialogInput(BaseActivityJava activity, String hint, String initialValue, int inputType) {
+        EditText et = new EditText(activity);
+        if (hint != null) et.setHint(hint);
+        if (initialValue != null) {
+            et.setText(initialValue);
+            et.setSelection(et.getText().length());
+        }
+        if (inputType != 0) et.setInputType(inputType);
+        et.setPadding(30, 25, 30, 25);
+        applyDialogInputStyling(activity, et, 20f);
+        return et;
+    }
+
+    // [Variables] container, pad, et, builder, dialog | [Constants] None | [Dependencies] BaseActivityJava, AlertDialog, EditText | [Integration Points] SecurityDialogManager, SettingsActivity
     public static void showSecurePinPromptDialog(BaseActivityJava activity, String title, String hint, 
                                                  InputPromptCallback callback) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
@@ -991,20 +1085,11 @@ public class UiArchitect {
         int pad = activity.getResponsivePaddingQuota();
         container.setPadding(pad, pad / 2, pad, pad / 2);
 
-        int overlayColor = activity.getGradientOverlayText();
-        EditText et = new EditText(activity);
-        et.setHint(hint != null ? hint : "Enter 4-6 digit Master PIN...");
-        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        EditText et = createStyledDialogInput(activity,
+                hint != null ? hint : "Enter 4-6 digit Master PIN...",
+                null,
+                android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         et.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
-        et.setTextColor(overlayColor);
-        et.setHintTextColor(overlayColor == Color.WHITE ? Color.parseColor("#99FFFFFF") : Color.GRAY);
-        et.setPadding(30, 25, 30, 25);
-        
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(overlayColor == Color.WHITE ? Color.parseColor("#26FFFFFF") : Color.parseColor("#26000000"));
-        bg.setCornerRadius(20f);
-        bg.setStroke(2, overlayColor == Color.WHITE ? Color.parseColor("#4DFFFFFF") : Color.parseColor("#4D000000"));
-        et.setBackground(bg);
         container.addView(et);
 
         android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(activity);

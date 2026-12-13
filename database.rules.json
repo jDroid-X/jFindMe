@@ -13,7 +13,10 @@
       },
       "active_monitors": {
         ".read": "auth != null",
-        ".write": "auth != null"
+        ".write": false,
+        "$uid": {
+          ".write": "auth != null && auth.uid == $uid"
+        }
       }
     },
     "pairing_requests": {
@@ -21,8 +24,8 @@
       ".write": false,
       ".indexOn": ["invite_code", "hostDeviceId", "targetDeviceId", "status", "childDeviceId", "parentDeviceId", "pairCode", "creator_device_id"],
       "$requestId": {
-        ".read": "auth != null",
-        ".write": "auth != null"
+        ".read": "auth != null && (!data.exists() || data.child('status').val() == 'PENDING' || data.child('hostDeviceId').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val() || data.child('targetDeviceId').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val() || data.child('creator_device_id').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val())",
+        ".write": "auth != null && (!data.exists() || data.child('status').val() == 'PENDING' || data.child('hostDeviceId').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val() || data.child('targetDeviceId').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val() || data.child('creator_device_id').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val())"
       }
     },
     "pairing_sessions": {
@@ -30,8 +33,8 @@
       ".write": false,
       ".indexOn": ["pairCode", "sessionId", "userId", "primaryDevice", "status", "expiresAt"],
       "$sessionId": {
-        ".read": "auth != null",
-        ".write": "auth != null"
+        ".read": "auth != null && (!data.exists() || data.child('status').val() == 'PENDING' || data.child('userId').val() == auth.uid || data.child('primaryDevice').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val())",
+        ".write": "auth != null && (!data.exists() || data.child('status').val() == 'PENDING' || data.child('userId').val() == auth.uid || data.child('primaryDevice').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val())"
       }
     },
     "circle_invites": {
@@ -39,8 +42,8 @@
       ".write": false,
       ".indexOn": ["code", "host_agent", "group_id", "status", "expires_at"],
       "$inviteId": {
-        ".read": "auth != null",
-        ".write": "auth != null"
+        ".read": "auth != null && (!data.exists() || data.child('status').val() == 'ACTIVE' || data.child('host_agent').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val())",
+        ".write": "auth != null && (!data.exists() || data.child('host_agent').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val())"
       }
     },
     "devices": {
@@ -117,7 +120,7 @@
           ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)"
         },
         "commands_ack": {
-          ".read": "auth != null",
+          ".read": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId || root.child('devices/' + $agentId + '/relationships/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists())",
           ".write": "auth != null && (root.child('devices/' + $agentId + '/Identity/auth_uid').val() == auth.uid || root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $agentId)"
         },
         "Change_Log": {
@@ -169,28 +172,28 @@
       }
     },
     "safe_zones": {
-      ".read": "auth != null",
-      ".write": "auth != null"
+      ".read": false,
+      ".write": false
     },
     "geofences": {
-      ".read": "auth != null",
-      ".write": "auth != null"
+      ".read": false,
+      ".write": false
     },
     "system_audit": {
       ".read": "auth != null",
-      ".write": "auth != null"
+      ".write": false
     },
     "system_settings": {
       ".read": "auth != null",
-      ".write": "auth != null"
+      ".write": false
     },
     "config": {
       ".read": "auth != null",
-      ".write": "auth != null"
+      ".write": false
     },
     "Version_Update": {
       ".read": "auth != null",
-      ".write": "auth != null"
+      ".write": false
     },
     "relationships": {
       ".read": false,
@@ -210,7 +213,11 @@
     "groups": {
       ".read": false,
       ".write": false,
-      ".indexOn": ["invite_code"]
+      ".indexOn": ["invite_code"],
+      "$groupId": {
+        ".read": "auth != null && (!data.exists() || data.child('invite_code').exists() || data.child('members/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() || data.child('devices/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() || root.child('devices/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/profile/active_group').val() == $groupId)",
+        ".write": "auth != null && (!data.exists() || data.child('owner_id').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val() || data.child('members/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() || data.child('devices/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists())"
+      }
     },
     "users": {
       ".read": false,
@@ -221,14 +228,18 @@
       }
     },
     "locations": {
-      ".read": "auth != null",
-      ".write": "auth != null",
+      ".read": false,
+      ".write": false,
       ".indexOn": ["geohash", "timestamp"]
     },
     "butterfly_points": {
-      ".read": "auth != null",
-      ".write": "auth != null",
-      ".indexOn": ["creator_device_id", "is_active", "is_archived", "rendezvous_timestamp"]
+      ".read": false,
+      ".write": false,
+      ".indexOn": ["creator_device_id", "is_active", "is_archived", "rendezvous_timestamp"],
+      "$pointId": {
+        ".read": "auth != null && (data.child('creator_device_id').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val() || data.child('devices/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists())",
+        ".write": "auth != null && (!data.exists() || data.child('creator_device_id').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val() || data.child('devices/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists())"
+      }
     }
   }
 }

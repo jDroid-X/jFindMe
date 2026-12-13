@@ -205,14 +205,14 @@ class PairingRepository {
                     val hostNickname = JFindMeApplication.getContext()?.let { RegistryManager.getUserNickname(it) } ?: cleanHost
 
                     val maskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(
-                        com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(roleFam)
+                        com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(roleFam, JFindMeApplication.getContext())
                     )
                     val isFriendRole = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(roleFam)
                     val scopeLabel = if (isFriendRole) "DIRECT_PAIR_ONLY" else "CIRCLE"
 
+                    // Phase 1: Commit Host relationships, Group membership, and direct_pairs first so strict RTDB rules validate Phase 2
                     val updates = hashMapOf<String, Any>(
                         "${FirebaseComm.NODE_DEVICES}/$cleanHost/Identity/valid_linked_agents" to newSecureCsvHost,
-                        "${FirebaseComm.NODE_DEVICES}/$cleanTarget/Identity/valid_linked_agents" to newSecureCsvTarget,
                     
                     // 🧬 Reference-Based Group & Pair Structure (Zero Duplicity: no copied name/avatar/identity blocks)
                     "${FirebaseComm.NODE_DEVICES}/$cleanHost/relationships/$cleanTarget" to mapOf(
@@ -221,12 +221,6 @@ class PairingRepository {
                         "group" to hostGroupId,
                         "permissions_mask" to maskHex,
                         "scope" to scopeLabel,
-                        "linked_at" to nowForensic
-                    ),
-                    "${FirebaseComm.NODE_DEVICES}/$cleanTarget/relationships/$cleanHost" to mapOf(
-                        "device_ref" to "${FirebaseComm.NODE_DEVICES}/$cleanHost",
-                        "role" to "GUARDIAN",
-                        "group" to hostGroupId,
                         "linked_at" to nowForensic
                     ),
 
@@ -257,6 +251,20 @@ class PairingRepository {
                 
                 db.updateChildren(updates).addOnCompleteListener { updTask ->
                     if (updTask.isSuccessful) {
+                        // Phase 2: Now that direct_pairs is committed in root, write reciprocal relationship on target
+                        val targetRelPayload = mapOf(
+                            "device_ref" to "${FirebaseComm.NODE_DEVICES}/$cleanHost",
+                            "role" to "GUARDIAN",
+                            "group" to hostGroupId,
+                            "linked_at" to nowForensic
+                        )
+                        db.child(FirebaseComm.NODE_DEVICES).child(cleanTarget)
+                            .child("relationships").child(cleanHost)
+                            .setValue(targetRelPayload)
+                            .addOnFailureListener { e ->
+                                SystemLogger.w("PairingRepo", "Phase 2 target relationship write deferred: ${e.message}")
+                            }
+
                         SystemLogger.w("PairingRepo", "V68.0 Handshake: Target Agent Matrix Constructed under $cleanHost")
                         
                         // 🛡️ Local SQLite SSOT Logging & SharedPreferences Update
@@ -746,7 +754,7 @@ class PairingRepository {
                             val newSecureCsvA = approvedA.joinToString(",")
                             val newSecureCsvB = approvedB.joinToString(",")
 
-                            val resolvedMaskInt = permissionsMask ?: com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(roleA)
+                            val resolvedMaskInt = permissionsMask ?: com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(roleA, resolvedCtx)
                             val maskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(resolvedMaskInt)
                             val isRestrictedPair = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(roleA) ||
                                 com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(computedRoleB)
@@ -981,7 +989,7 @@ class PairingRepository {
             } catch (_: Exception) {}
 
             // 🛡️ V83 Sub-Master State Initialization (User-Scoped or Role-Scoped Least-Privilege Mask)
-            val resolvedMask = permissionsMask ?: com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(roleA)
+            val resolvedMask = permissionsMask ?: com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(roleA, context)
             val localDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
             localDb.upsertDeviceSharing(
                 shareId = shareId,
@@ -1288,7 +1296,7 @@ class PairingRepository {
             targetDevIds.forEachIndexed { idx, tId ->
                 val cleanT = FirebaseComm.sanitizeAgentId(tId)
                 val deviceRole = resolveRoleForIndex(idx)
-                val effectiveMask = permissionsMask ?: com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(deviceRole)
+                val effectiveMask = permissionsMask ?: com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(deviceRole, context)
                 val shareId = "DSH_${cleanSource}_${cleanT}"
                 localDb.upsertDeviceSharing(
                     shareId = shareId,
@@ -1687,7 +1695,7 @@ class PairingRepository {
                         prefs.edit().putString("active_group", hostGrp).apply()
                     }
                     val maskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(
-                        com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(requestedRole)
+                        com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(requestedRole, ctx)
                     )
 
                     localDb.reviveRosterNode(primaryDev, hostGrp)

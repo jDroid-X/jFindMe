@@ -284,6 +284,17 @@ object TelemetryClosedLoopSentinel {
     fun onOfflineRecoveryReset(context: Context) {
         consecutiveAckFailures.set(0)
         lastAckTimestamp = System.currentTimeMillis()
+        try {
+            val recoveryIntent = android.content.Intent(ACTION_CLOSED_LOOP_ACK).apply {
+                setPackage(context.packageName)
+                putExtra("status", "ACK_CONFIRMED")
+                putExtra("rtt_ms", 0L)
+                putExtra("recovery_reset", true)
+            }
+            context.sendBroadcast(recoveryIntent)
+        } catch (e: Exception) {
+            SystemLogger.w(TAG, "Failed broadcasting recovery ACK reset: ${e.message}")
+        }
         SystemLogger.i(TAG, "CLOSED_LOOP_RECOVERY_RESET: Offline queue drained -> normal telemetry cadence restored.")
     }
 

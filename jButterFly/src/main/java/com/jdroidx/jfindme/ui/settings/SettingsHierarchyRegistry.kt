@@ -204,6 +204,63 @@ object SettingsHierarchyRegistry {
     @JvmStatic
     fun getCategoryById(id: String?): CategorySpec? = getCategories().firstOrNull { it.id == id }
 
+    data class ScreenFilterSpec(
+        val screenClassName: String,
+        val screenLabel: String,
+        val categoryIds: List<String>
+    )
+
+    @JvmStatic
+    fun getScreenFilterSpec(screenClassName: String?): ScreenFilterSpec? {
+        if (screenClassName.isNullOrBlank()) return null
+        return when (screenClassName) {
+            "MapActivity", "MapActivity2", "LiveMapDashboardActivity" -> ScreenFilterSpec(
+                screenClassName, "Live Map & Radar",
+                listOf(CATEGORY_MAP_AESTHETICS, CATEGORY_LOCATION_CADENCE, CATEGORY_RAG_THRESHOLDS, CATEGORY_EMERGENCY_SOS, CATEGORY_GEOFENCING, CATEGORY_BUTTERFLY_POINT)
+            )
+            "GeofenceActivity", "GeofenceNotificationActivity" -> ScreenFilterSpec(
+                screenClassName, "Safe Zones & Geofences",
+                listOf(CATEGORY_GEOFENCING, CATEGORY_NOTIFICATIONS, CATEGORY_PERMISSIONS)
+            )
+            "ButterflyPointActivity" -> ScreenFilterSpec(
+                screenClassName, "Butterfly Point Rendezvous",
+                listOf(CATEGORY_BUTTERFLY_POINT, CATEGORY_NOTIFICATIONS, CATEGORY_LOCATION_CADENCE)
+            )
+            "PrivacyActivity" -> ScreenFilterSpec(
+                screenClassName, "Privacy & Identity Security",
+                listOf(CATEGORY_SECURITY_IDENTITY, CATEGORY_PERMISSIONS, CATEGORY_NOTIFICATIONS)
+            )
+            "FamilyFriendsActivity", "PersonDetailsActivity", "GroupActivity", "DeviceSharingActivity", "NetworkGatewayActivity" -> ScreenFilterSpec(
+                screenClassName, "Circle Mesh & Sharing",
+                listOf(CATEGORY_SECURITY_IDENTITY, CATEGORY_PERMISSIONS, CATEGORY_VAULT_SPARK_FAILOVER, CATEGORY_NOTIFICATIONS)
+            )
+            "ProfileActivity", "AvatarEditorActivity", "AvatarCropActivity", "OrgActivity", "AuthActivity" -> ScreenFilterSpec(
+                screenClassName, "Identity & Profile",
+                listOf(CATEGORY_SECURITY_IDENTITY, CATEGORY_PERMISSIONS, CATEGORY_MAP_AESTHETICS)
+            )
+            "HealthActivity", "HistoryActivity" -> ScreenFilterSpec(
+                screenClassName, "Health, Vitals & Location History",
+                listOf(CATEGORY_RAG_THRESHOLDS, CATEGORY_LOCATION_CADENCE, CATEGORY_VAULT_SPARK_FAILOVER)
+            )
+            "NotifActivity", "InboxActivity", "AcousticSirenActivity" -> ScreenFilterSpec(
+                screenClassName, "Notifications & Acoustic Siren",
+                listOf(CATEGORY_NOTIFICATIONS, CATEGORY_EMERGENCY_SOS, CATEGORY_PERMISSIONS)
+            )
+            "ForensicVaultExplorerActivity", "WatchDogAuditActivity", "DatabaseManagementActivity", "FirebaseCloudMatrixActivity", "SystemLogActivity", "SystemUpdateActivity", "FactoryResetActivity" -> ScreenFilterSpec(
+                screenClassName, "Vault, Diagnostics & Maintenance",
+                listOf(CATEGORY_VAULT_SPARK_FAILOVER, CATEGORY_SCREEN_MODULES, CATEGORY_SECURITY_IDENTITY)
+            )
+            "UiConfigActivity", "UiGalleryActivity", "AboutActivity", "HelpSupportActivity" -> ScreenFilterSpec(
+                screenClassName, "Theme, UI & App Info",
+                listOf(CATEGORY_MAP_AESTHETICS, CATEGORY_SCREEN_MODULES)
+            )
+            else -> ScreenFilterSpec(
+                screenClassName, screenClassName.removeSuffix("Activity"),
+                listOf(CATEGORY_PERMISSIONS, CATEGORY_NOTIFICATIONS, CATEGORY_MAP_AESTHETICS)
+            )
+        }
+    }
+
     @JvmStatic
     fun getGlobalSearchEntries(): List<SearchEntry> = listOf(
         SearchEntry(CATEGORY_PERMISSIONS, "SUB_MANDATORY", "Essential App Requirements", "Approximate Location & Phone Network", "gps location phone notifications essential mandatory permission"),
@@ -217,16 +274,16 @@ object SettingsHierarchyRegistry {
         SearchEntry(CATEGORY_NOTIFICATIONS, "SUB_DIAGNOSTIC", "Connectivity & Performance Notices", "Network Timeout, Power Off, Root/Jailbreak, Updates, Forensic, DB Bloat, Latency, Thermal", "network power root jailbreak update db bloat latency thermal"),
 
         SearchEntry(CATEGORY_SECURITY_IDENTITY, "SUB_LOCK", "Child Protection & Master Guardian PIN", "Child/Ward Mode, Guardian PIN, Purge Safety Password, Pairing PIN TTL, Role Keywords, Unlink Protection", "child ward pin purge password pairing ttl guardian role keywords unlink protection anti-tamper"),
-        SearchEntry(CATEGORY_SECURITY_IDENTITY, "SUB_CIRCLE", "Circle Identity, Anchors & Sharing Defaults", "Primary Target ID/Name, Circle Host ID/Name, Active Circle, Local Role, Default Sharing GPS & SOS", "target host circle group role guardian sharing default gps sos deny"),
+        SearchEntry(CATEGORY_SECURITY_IDENTITY, "SUB_CIRCLE", "Circle Identity, Anchors & Sharing Defaults", "Primary Target ID/Name, Circle Host ID/Name, Active Circle, Local Role, Friends Default Permission Mask, Block Transitive Friend Sharing, Strict Roster Isolation", "target host circle group role guardian sharing default gps sos deny friend permission mask transitive roster isolation KEY_FRIEND_DEFAULT_PERM_MASK"),
         SearchEntry(CATEGORY_SECURITY_IDENTITY, "SUB_PRIVACY", "Privacy, Ghost Mode & Redaction", "Ghost Mode, Pause Window, 2FA, Redaction Matrix, Hardware Diagnostic Sweep", "ghost mode 2fa strict redaction root diagnostic privacy"),
 
-        SearchEntry(CATEGORY_LOCATION_CADENCE, "SUB_CADENCE", "GPS Cadence, Battery & Stealth", "Ping Stepper/Presets, OEM Shield, Stealth Dormant Cadence, Displacement, Strict GNSS", "ping interval cadence stepper battery optimizer stealth displacement accuracy"),
+        SearchEntry(CATEGORY_LOCATION_CADENCE, "SUB_CADENCE", "GPS Cadence, Battery & Stealth", "Ping Stepper/Presets, OEM Shield, Stealth Dormant Cadence, Wake-Up Catch-Up Ping, Displacement, Strict GNSS", "ping interval cadence stepper battery optimizer stealth wakeup catchup unlock network displacement accuracy"),
         SearchEntry(CATEGORY_LOCATION_CADENCE, "SUB_MOTION", "Motion Co-Processor & Duty Cycles", "Activity recognition hardware co-processor, still/car/walk duty cycles, high-frequency driving mode toggle", "motion coprocessor still vehicle walking duty cycle activity recognition driving high frequency"),
         SearchEntry(CATEGORY_LOCATION_CADENCE, "SUB_KALMAN", "Road Alignment & 2D Kalman Filtering", "Road alignment drift smoothing, 2D Kalman filter, heading EMA factor, measurement noise R", "kalman road alignment smoothing heading ema noise r drift"),
 
         // Category 05: Safe Zones & Geofencing Sentinel
         SearchEntry(CATEGORY_GEOFENCING, "SUB_GEO_JITTER", "Perimeter Jitter & Temporal Debounce", "Boundary anti-flutter, debounce duration (5s..60s)", "geofence jitter filter debounce flutter"),
-        SearchEntry(CATEGORY_GEOFENCING, "SUB_GEO_LATCH", "Boundary Transitions, Latch & Dwell Relaxation", "Dormancy state latch prevents duplicate enter/exit triggers, safe-zone dwell relaxation", "geofence latch dormancy duplicate trigger transition dwell relaxation power safe zone"),
+        SearchEntry(CATEGORY_GEOFENCING, "SUB_GEO_LATCH", "Boundary Transitions, Latch & Dwell Relaxation", "Dormancy state latch, safe-zone dwell relaxation, SafeZone target scope Family Only (PERM_GEOFENCE)", "geofence latch dormancy duplicate trigger transition dwell relaxation power safe zone family only perm_geofence"),
         SearchEntry(CATEGORY_GEOFENCING, "SUB_GEO_CENTROID", "Centroid Snapping & Drift Suppression", "Snap GPS fixes to safe zone centroid when inside boundary", "geofence snap centroid indoor drift suppression"),
         SearchEntry(CATEGORY_GEOFENCING, "SUB_GEO_RADIUS", "Default Zone Geometry & Radius Standards", "Base safe zone perimeter radius (50m..1000m)", "geofence default radius safe zone circle geometry"),
 
@@ -241,16 +298,16 @@ object SettingsHierarchyRegistry {
 
         // Category 08: Emergency Acoustic Siren & Panic SOS
         SearchEntry(CATEGORY_EMERGENCY_SOS, "SUB_SOS_BEACON", "Acoustic Siren & Hardware Flash Beacon", "Auto-silence duration, continuous haptic vibration, DND audio 100% override", "siren acoustic horn duration vibration dnd bypass audio override"),
-        SearchEntry(CATEGORY_EMERGENCY_SOS, "SUB_SOS_DISPATCH", "SOS Confirmation, Cooldown & Security Lock", "Confirmation countdown abort, cooldown lockout, ACK timeout, fan-out scope, Guardian PIN disarm", "sos confirmation countdown cooldown lockout ack timeout fanout broadcast pin cancel disarm"),
+        SearchEntry(CATEGORY_EMERGENCY_SOS, "SUB_SOS_DISPATCH", "SOS Confirmation, Cooldown & Security Lock", "Confirmation countdown abort, cooldown lockout, ACK timeout, fan-out scope, Siren Dispatch Scope Family Only, Guardian PIN disarm", "sos confirmation countdown cooldown lockout ack timeout fanout broadcast pin cancel disarm siren family only perm_siren"),
 
         // Category 09: Offline Vault, Spark Cloud, Failover & Jobs
-        SearchEntry(CATEGORY_VAULT_SPARK_FAILOVER, "SUB_VAULT", "Offline Vault, Retention & 7 DB TTLs", "Queue Capacity, Wi-Fi Sync, Storage Retention & Vacuum, Geocode Cache, DB Engine TTLs", "offline queue wifi vacuum retention geocode cache ttl sync syslog p2p watchdog alert page limit"),
+        SearchEntry(CATEGORY_VAULT_SPARK_FAILOVER, "SUB_VAULT", "Offline Vault, Retention & 7 DB TTLs", "Queue Capacity, Wi-Fi Sync, Storage Retention & Vacuum, Geocode Cache, DB Engine TTLs, RTDB Cache Ceiling, Sync Batch & Timeout", "offline queue wifi vacuum retention geocode cache ttl sync syslog p2p watchdog alert page limit rtdb cache mb batch size timeout"),
         SearchEntry(CATEGORY_VAULT_SPARK_FAILOVER, "SUB_SPARK", "Firebase Spark Quota & Fleet Maps", "Spark/Blaze Tier, Daily/Monthly Caps, Bandwidth Saver, Dead Reckoning, Presence Pulse, Fleet Map, Ghost Blacklist, Role Matrix", "firebase spark blaze quota bandwidth dead reckoning presence pulse group fleet map ghost blacklist roles"),
         SearchEntry(CATEGORY_VAULT_SPARK_FAILOVER, "SUB_FAILOVER", "Telemetry Failover & Closed-Loop", "Server ACK Timeout, Sharing Timeout, Pairing Timeout, Circuit Breaker, SMS Beacon, Unified ID Sync", "failover ack sharing pairing circuit breaker sms unified device id"),
         SearchEntry(CATEGORY_VAULT_SPARK_FAILOVER, "SUB_JOBS", "14 Background Jobs & Sentinels", "Configure Intervals, Pause/Activate, & RUN NOW across all 14 Workers", "background jobs workers sentinel tracking watchdog geofence sim forensic siren presence offline fcm stream update vacuum stealth"),
 
         // Category 10: Map Display, Theme & Global Aesthetics
-        SearchEntry(CATEGORY_MAP_AESTHETICS, "SUB_MAP_RENDER", "Map Rendering, Clustering & Anti-Overlap", "Smart avatar clustering (10m), render throttle window (50ms..250ms), cluster spacing (dp)", "map smart avatar clustering render throttle cluster spacing anti-overlap"),
+        SearchEntry(CATEGORY_MAP_AESTHETICS, "SUB_MAP_RENDER", "Map Rendering, Clustering & Anti-Overlap", "Smart avatar clustering (10m), render throttle window (50ms..250ms), cluster spacing (dp), heatmap thermal radius & opacity", "map smart avatar clustering render throttle cluster spacing anti-overlap heatmap thermal radius opacity"),
         SearchEntry(CATEGORY_MAP_AESTHETICS, "SUB_MAP_CREDS", "Map Credentials & Measurement Units", "Metric (km/h) / Imperial (mph) toggle, Google Cloud Maps API key configuration", "map units metric imperial kmh mph google maps api key credentials"),
         SearchEntry(CATEGORY_MAP_AESTHETICS, "SUB_MAP_THEME", "Visual Theme & UI Gallery Consoles", "System Default (Android OS Theme) vs Global Aesthetic (Silver Slate Default), Stage Density, Borders vs Shadows, Corner Radius, UI Architect & Gallery", "theme system default dark light os color schema wallpaper silver slate global aesthetic shade sync stage density borders shadows radius ui architect gallery design tokens icons style"),
 

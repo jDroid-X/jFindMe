@@ -41,37 +41,19 @@ public class EmergencyAlertHelper {
     public static void showPanicDispatchDialog(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
 
-        DeviceRepository db = DeviceRepository.getInstance(activity);
-        List<Map<String, Object>> roster = db.getOfflineRoster();
+        // Strictly scoped connected devices permitted to receive Siren alerts (OOPS MVC SSOT)
+        int sirenMask = com.jdroidx.jfindme.utils.RegistryManager.isSirenFamilyOnly(activity)
+                ? com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_SIREN
+                : 0;
+        List<com.jdroidx.jfindme.engine.roster.ConnectedDeviceItem> scopedItems =
+                com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(
+                        activity,
+                        sirenMask
+                );
 
-        SharedPreferences prefs = activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE);
-        String selfAuthUid = FirebaseAuth.getInstance().getUid();
-        String selfAgentId = prefs.getString("agent_id", "");
-        String selfDevUid = prefs.getString("device_uid", "");
-        String resolvedSelf = (selfAuthUid != null && !selfAuthUid.isEmpty()) ? db.resolveAgentIdLocally(selfAuthUid) : null;
-
-        // Filter valid connected peer nodes (exclude self)
         List<ConnectedDeviceTarget> targets = new ArrayList<>();
-        Set<String> seenUids = new HashSet<>();
-
-        if (roster != null) {
-            for (Map<String, Object> item : roster) {
-                String u1 = item.get("uid_1") != null ? item.get("uid_1").toString().trim() : "";
-                String u2 = item.get("uid_2") != null ? item.get("uid_2").toString().trim() : "";
-                String rawUid = !u1.isEmpty() ? u1 : u2;
-                String uid = rawUid.replace("HW_", "").trim().toUpperCase();
-
-                if (uid.isEmpty() || seenUids.contains(uid)) continue;
-                if (uid.equalsIgnoreCase(selfAuthUid) || uid.equalsIgnoreCase(selfAgentId) || uid.equalsIgnoreCase(selfDevUid)) continue;
-                if (resolvedSelf != null && uid.equalsIgnoreCase(resolvedSelf)) continue;
-
-                seenUids.add(uid);
-                String name = item.get("fullName") != null ? item.get("fullName").toString() : "Connected Node";
-                String role = item.get("role_type") != null ? item.get("role_type").toString() : "Peer";
-                String avatarId = item.get("avatar_id") != null ? item.get("avatar_id").toString() : "1";
-
-                targets.add(new ConnectedDeviceTarget(uid, name, role, avatarId));
-            }
+        for (com.jdroidx.jfindme.engine.roster.ConnectedDeviceItem item : scopedItems) {
+            targets.add(new ConnectedDeviceTarget(item.getUid(), item.getDisplayName(), item.getRoleTitle(), item.getAvatarId()));
         }
 
         int resolvedTheme = ThemeManager.resolveThemeId(activity);
@@ -143,7 +125,10 @@ public class EmergencyAlertHelper {
 
         if (targets.isEmpty()) {
             TextView emptyNotice = new TextView(activity);
-            emptyNotice.setText("No external connected family or friend devices discovered.\nYou can still trigger the acoustic siren locally on this hardware.");
+            String emptyMsg = com.jdroidx.jfindme.utils.RegistryManager.isSirenFamilyOnly(activity)
+                    ? "No connected Family devices with Siren permission found (Friends are excluded by Siren Dispatch Scope in Settings).\nYou can still trigger the acoustic siren locally on this hardware."
+                    : "No external connected family or friend devices discovered.\nYou can still trigger the acoustic siren locally on this hardware.";
+            emptyNotice.setText(emptyMsg);
             emptyNotice.setTextColor(textSecondary);
             emptyNotice.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(activity, "TEXT_SUB"));
             emptyNotice.setPadding(0, 16, 0, 16);

@@ -97,7 +97,8 @@ class AuthViewModel(application: Application) : BaseViewModel(application) {
                         var finalName = nick
                         var finalEmail = cleanEmail
                         val defaultPersonalGroup = "GRP_" + agentId
-                        var activeGroup = defaultPersonalGroup
+                        val localEffectiveGroup = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(getApplication())
+                        var activeGroup = if (localEffectiveGroup.isNotBlank() && localEffectiveGroup != "DEFAULT_GROUP") localEffectiveGroup else defaultPersonalGroup
                         var cloudAvatar = ""
                         var cloudEquippedId = -1
                         var cloudPhone = ""
@@ -188,9 +189,13 @@ class AuthViewModel(application: Application) : BaseViewModel(application) {
                                 }
                             }
                         } else {
-                            // First time cloud registration or legacy profile recovery
+                            // First time cloud registration or RTDB recovery (preserve Spoke's joined active_group!)
                             FirebaseComm.devicesRef.child(agentId).child("profile").child("active_group").setValue(activeGroup)
-                            FirebaseComm.relationshipsRef.child(activeGroup).child("members").child(agentId).child("role").setValue("OWNER")
+                            val memberNode = FirebaseComm.relationshipsRef.child(activeGroup).child("members").child(agentId)
+                            memberNode.child("device_ref").setValue("${FirebaseComm.NODE_DEVICES}/$agentId")
+                            if (activeGroup == defaultPersonalGroup) {
+                                memberNode.child("role").setValue("OWNER")
+                            }
                         }
 
                         // 🧬 V58.2 Alias-Identity Parity Enforcement (OS Profile Name SSOT)

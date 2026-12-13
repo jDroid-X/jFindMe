@@ -262,6 +262,7 @@
                 <action android:name="android.intent.action.ACTION_SHUTDOWN" />
                 <action android:name="android.location.PROVIDERS_CHANGED" />
                 <action android:name="android.intent.action.BATTERY_LOW" />
+                <action android:name="android.intent.action.PHONE_STATE" />
             </intent-filter>
         </receiver>
 

@@ -1166,12 +1166,34 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 new int[][] { new int[] { -android.R.attr.state_checked }, new int[] { android.R.attr.state_checked } },
                 new int[] { Color.GRAY, accent });
 
-        // Ensure "ALL CONNECTED DEVICES" is available in the list
+        // Build category-ordered list using ConnectedDeviceCatalog SSOT
         java.util.List<String> combinedList = new java.util.ArrayList<>();
-        if (!combinedList.contains("ALL CONNECTED DEVICES"))
-            combinedList.add("ALL CONNECTED DEVICES");
+        combinedList.add("ALL CONNECTED DEVICES");
+        java.util.Map<String, String> categoryHeaderBeforeDevice = new java.util.HashMap<>();
+        int geoPermMask = com.jdroidx.jfindme.utils.RegistryManager.isSafeZoneFamilyOnly(this)
+                ? com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GEOFENCE
+                : 0;
+        java.util.List<com.jdroidx.jfindme.engine.roster.ConnectedDeviceItem> scopedCatalog =
+                com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(
+                        this,
+                        geoPermMask
+                );
+        java.util.Set<String> catalogAdded = new java.util.HashSet<>();
+        java.util.Map<String, String> catalogRoleMap = new java.util.HashMap<>();
+        String lastCat = null;
+        for (com.jdroidx.jfindme.engine.roster.ConnectedDeviceItem item : scopedCatalog) {
+            catalogRoleMap.put(item.getDisplayName(), item.getRoleTitle());
+            if (!combinedList.contains(item.getDisplayName())) {
+                combinedList.add(item.getDisplayName());
+                catalogAdded.add(item.getDisplayName());
+                if (!item.getCategoryLabel().equals(lastCat)) {
+                    categoryHeaderBeforeDevice.put(item.getDisplayName(), item.getCategoryLabel());
+                    lastCat = item.getCategoryLabel();
+                }
+            }
+        }
         for (String dev : deviceList) {
-            if (!dev.equals("ALL CONNECTED DEVICES") && !combinedList.contains(dev)) {
+            if (!dev.equals("ALL CONNECTED DEVICES") && !combinedList.contains(dev) && catalogAdded.contains(dev)) {
                 combinedList.add(dev);
             }
         }
@@ -1180,6 +1202,15 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         listContainer.setOrientation(LinearLayout.VERTICAL);
 
         for (String device : combinedList) {
+            if (categoryHeaderBeforeDevice.containsKey(device)) {
+                TextView tvCatHeader = new TextView(this);
+                tvCatHeader.setText(categoryHeaderBeforeDevice.get(device));
+                tvCatHeader.setTextColor(getGradientStart());
+                tvCatHeader.setTypeface(null, Typeface.BOLD);
+                tvCatHeader.setPadding(scale(4), scale(10), scale(4), scale(4));
+                UiArchitect.applyText(this, tvCatHeader, "TEXT_TINY");
+                listContainer.addView(tvCatHeader);
+            }
             LinearLayout itemRow = new LinearLayout(this);
             itemRow.setOrientation(LinearLayout.HORIZONTAL);
             itemRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1221,8 +1252,11 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             UiArchitect.applyText(this, tvDeviceName, "TEXT_LABEL");
             nameCol.addView(tvDeviceName);
 
-            String role = currentRosterMap.containsKey(device) ? currentRosterMap.get(device)
-                    : (device.equals("ALL CONNECTED DEVICES") ? "ALL PAIRED DEVICES" : "CONNECTED NODE");
+            String role = catalogRoleMap.containsKey(device) ? catalogRoleMap.get(device)
+                    : (currentRosterMap.containsKey(device) ? currentRosterMap.get(device)
+                    : (device.equals("ALL CONNECTED DEVICES")
+                        ? (com.jdroidx.jfindme.utils.RegistryManager.isSafeZoneFamilyOnly(this) ? "ALL FAMILY SAFEZONE DEVICES" : "ALL PAIRED DEVICES")
+                        : "CONNECTED NODE"));
             TextView tvRoleBadge = new TextView(this);
             tvRoleBadge.setText(role != null ? role.toUpperCase() : "MEMBER");
             tvRoleBadge.setTextColor(getGradientStart());

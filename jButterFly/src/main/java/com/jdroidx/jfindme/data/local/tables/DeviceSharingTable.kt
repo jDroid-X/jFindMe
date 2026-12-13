@@ -26,6 +26,8 @@ object DeviceSharingTable {
     const val COL_IS_ACTIVE = "is_active"                       // 1 = Live/Active, 0 = Inactive
     const val COL_RETRY_COUNT = "retry_count"                   // Multi-time request counter
     const val COL_VALID_UNTIL = "valid_until"                   // 0 = Permanent, >0 = Expiry Epoch Ms
+    const val COL_GROUP_ID = "group_id"                         // Scoped Group / Circle ID
+    const val COL_CIRCLE_TYPE = "circle_type"                   // FAMILY | FRIENDS segregation
     const val COL_CREATED_ON = "created_on"
     const val COL_UPDATED_AT = "updated_at"
 
@@ -41,6 +43,8 @@ object DeviceSharingTable {
             $COL_IS_ACTIVE INTEGER DEFAULT 1,
             $COL_RETRY_COUNT INTEGER DEFAULT 0,
             $COL_VALID_UNTIL INTEGER DEFAULT 0,
+            $COL_GROUP_ID TEXT DEFAULT '',
+            $COL_CIRCLE_TYPE TEXT DEFAULT 'FAMILY',
             $COL_CREATED_ON TEXT NOT NULL,
             $COL_UPDATED_AT TEXT NOT NULL,
             FOREIGN KEY ($COL_MASTER_DEVICE_ID) REFERENCES ${DeviceTable.TABLE_NAME}(${DeviceTable.COL_DEVICE_ID}) ON DELETE CASCADE,
@@ -64,6 +68,7 @@ object DeviceSharingTable {
     // [Constants] TABLE_NAME, COL_*
     // [Dependencies] SQLiteDatabase, ContentValues, FirebaseComm
     // [Integration Points] DatabaseHelper.kt, PairingRepository.kt
+    @JvmOverloads
     fun upsert(
         db: SQLiteDatabase,
         shareId: String,
@@ -75,7 +80,9 @@ object DeviceSharingTable {
         status: String = "REQUESTED",
         isActive: Boolean = true,
         retryCount: Int = 0,
-        validUntil: Long = 0L
+        validUntil: Long = 0L,
+        groupId: String = "",
+        circleType: String = "FAMILY"
     ): Long {
         val now = FirebaseComm.getForensicTimestamp()
         val cv = ContentValues().apply {
@@ -89,6 +96,8 @@ object DeviceSharingTable {
             put(COL_IS_ACTIVE, if (isActive) 1 else 0)
             put(COL_RETRY_COUNT, retryCount)
             put(COL_VALID_UNTIL, validUntil)
+            put(COL_GROUP_ID, groupId)
+            put(COL_CIRCLE_TYPE, circleType)
             put(COL_UPDATED_AT, now)
         }
 

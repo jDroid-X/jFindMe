@@ -994,6 +994,29 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
         } catch (_: Exception) { }
     }
 
+    @JvmStatic fun isWakeupCatchupEnabled(context: Context): Boolean =
+        getBoolean(context, "pref_wakeup_catchup_enabled", true)
+
+    @JvmStatic fun setWakeupCatchupEnabled(context: Context, enabled: Boolean) {
+        putBoolean(context, "pref_wakeup_catchup_enabled", enabled)
+        try {
+            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
+                .setDynamicConfig("pref_wakeup_catchup_enabled", enabled.toString(), "Wake-up catch-up ping on unlock/network restore")
+        } catch (_: Exception) { }
+    }
+
+    @JvmStatic fun getStealthChildPowerSaveMins(context: Context): Long =
+        getLong(context, "pref_stealth_child_powersave_mins", 15L).coerceAtLeast(5L)
+
+    @JvmStatic fun setStealthChildPowerSaveMins(context: Context, mins: Long) {
+        val safe = mins.coerceAtLeast(5L)
+        putLong(context, "pref_stealth_child_powersave_mins", safe)
+        try {
+            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
+                .setDynamicConfig("pref_stealth_child_powersave_mins", safe.toString(), "Child/Power-save stealth cadence (mins)")
+        } catch (_: Exception) { }
+    }
+
     // 🛡️ Master Purge Safety Phrase
     @JvmStatic fun getPurgeSafetyPhrase(context: Context): String =
         getString(context, KEY_PURGE_SAFETY_PHRASE, DEFAULT_PURGE_SAFETY_PHRASE)
@@ -2288,5 +2311,89 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
 
     @JvmStatic fun setUnlinkGuardianPinRequired(context: Context, required: Boolean) {
         putBoolean(context, KEY_UNLINK_GUARDIAN_PIN_REQUIRED, required)
+    }
+
+    // 🛡️ Connected-Device Isolation & Role-Scoped ACL Settings (Editable SSOT)
+    const val KEY_FRIEND_DEFAULT_PERM_MASK = "pref_friend_default_perm_mask"
+    const val KEY_BLOCK_FRIEND_TRANSITIVE_SHARE = "pref_block_friend_transitive_share"
+    const val KEY_STRICT_ROSTER_SCOPE = "pref_strict_roster_scope"
+    const val KEY_SAFEZONE_FAMILY_ONLY = "pref_safezone_family_only"
+    const val KEY_SIREN_FAMILY_ONLY = "pref_siren_family_only"
+
+    @JvmStatic fun getFriendDefaultPermMask(context: Context): String =
+        getString(context, KEY_FRIEND_DEFAULT_PERM_MASK, "0x01").ifBlank { "0x01" }
+
+    @JvmStatic fun setFriendDefaultPermMask(context: Context, maskHex: String) {
+        putString(context, KEY_FRIEND_DEFAULT_PERM_MASK, maskHex.trim().ifBlank { "0x01" })
+    }
+
+    @JvmStatic fun isBlockFriendTransitiveShare(context: Context): Boolean =
+        getBoolean(context, KEY_BLOCK_FRIEND_TRANSITIVE_SHARE, true)
+
+    @JvmStatic fun setBlockFriendTransitiveShare(context: Context, blocked: Boolean) {
+        putBoolean(context, KEY_BLOCK_FRIEND_TRANSITIVE_SHARE, blocked)
+    }
+
+    @JvmStatic fun isStrictRosterScopeEnabled(context: Context): Boolean =
+        getBoolean(context, KEY_STRICT_ROSTER_SCOPE, true)
+
+    @JvmStatic fun setStrictRosterScopeEnabled(context: Context, enabled: Boolean) {
+        putBoolean(context, KEY_STRICT_ROSTER_SCOPE, enabled)
+    }
+
+    @JvmStatic fun isSafeZoneFamilyOnly(context: Context): Boolean =
+        getBoolean(context, KEY_SAFEZONE_FAMILY_ONLY, true)
+
+    @JvmStatic fun setSafeZoneFamilyOnly(context: Context, familyOnly: Boolean) {
+        putBoolean(context, KEY_SAFEZONE_FAMILY_ONLY, familyOnly)
+    }
+
+    @JvmStatic fun isSirenFamilyOnly(context: Context): Boolean =
+        getBoolean(context, KEY_SIREN_FAMILY_ONLY, true)
+
+    @JvmStatic fun setSirenFamilyOnly(context: Context, familyOnly: Boolean) {
+        putBoolean(context, KEY_SIREN_FAMILY_ONLY, familyOnly)
+    }
+
+    // 🚀 Dynamic Scale, Sync & Thermal Render Settings (Zero-Hardcode SSOT)
+    const val KEY_RTDB_CACHE_SIZE_MB = "pref_rtdb_cache_size_mb"
+    const val KEY_OFFLINE_SYNC_BATCH_SIZE = "pref_offline_sync_batch_size"
+    const val KEY_OFFLINE_SYNC_TIMEOUT_SEC = "pref_offline_sync_timeout_sec"
+    const val KEY_HEATMAP_RADIUS_PX = "pref_heatmap_radius_px"
+    const val KEY_HEATMAP_OPACITY_PCT = "pref_heatmap_opacity_pct"
+
+    @JvmStatic fun getRtdbCacheSizeMb(context: Context?): Int =
+        if (context == null) 20 else getInt(context, KEY_RTDB_CACHE_SIZE_MB, 20).coerceIn(4, 100)
+
+    @JvmStatic fun setRtdbCacheSizeMb(context: Context, mb: Int) {
+        putInt(context, KEY_RTDB_CACHE_SIZE_MB, mb.coerceIn(4, 100))
+    }
+
+    @JvmStatic fun getOfflineSyncBatchSize(context: Context?): Int =
+        if (context == null) 50 else getInt(context, KEY_OFFLINE_SYNC_BATCH_SIZE, 50).coerceIn(10, 200)
+
+    @JvmStatic fun setOfflineSyncBatchSize(context: Context, size: Int) {
+        putInt(context, KEY_OFFLINE_SYNC_BATCH_SIZE, size.coerceIn(10, 200))
+    }
+
+    @JvmStatic fun getOfflineSyncTimeoutSec(context: Context?): Int =
+        if (context == null) 15 else getInt(context, KEY_OFFLINE_SYNC_TIMEOUT_SEC, 15).coerceIn(5, 60)
+
+    @JvmStatic fun setOfflineSyncTimeoutSec(context: Context, sec: Int) {
+        putInt(context, KEY_OFFLINE_SYNC_TIMEOUT_SEC, sec.coerceIn(5, 60))
+    }
+
+    @JvmStatic fun getHeatmapRadiusPx(context: Context?): Int =
+        if (context == null) 50 else getInt(context, KEY_HEATMAP_RADIUS_PX, 50).coerceIn(15, 100)
+
+    @JvmStatic fun setHeatmapRadiusPx(context: Context, px: Int) {
+        putInt(context, KEY_HEATMAP_RADIUS_PX, px.coerceIn(15, 100))
+    }
+
+    @JvmStatic fun getHeatmapOpacityPct(context: Context?): Int =
+        if (context == null) 70 else getInt(context, KEY_HEATMAP_OPACITY_PCT, 70).coerceIn(20, 100)
+
+    @JvmStatic fun setHeatmapOpacityPct(context: Context, pct: Int) {
+        putInt(context, KEY_HEATMAP_OPACITY_PCT, pct.coerceIn(20, 100))
     }
 }

@@ -425,7 +425,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                 continue;
             }
             String cleanNodeUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid);
-            if (scopedIds != null && !scopedIds.isEmpty() && !scopedIds.contains(uid) && !scopedIds.contains(cleanNodeUid)) {
+            if (scopedIds == null || (!scopedIds.contains(uid) && !scopedIds.contains(cleanNodeUid))) {
                 continue;
             }
             // [Variables] cat, roleTitle, primeWardId, n, uid | [Constants] "GUARDIAN", "SPOUSE", "CHILD", "DEPENDENT_CHILD", "FAMILY_MEMBER", "FRIEND" | [Dependencies] RosterNode, RegistryManager, PrivacyEngine | [Integration Points] Family Tab Tree Branching Dynamic SSOT
@@ -502,7 +502,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
                 continue;
             }
             String cleanNodeUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid);
-            if (scopedIds != null && !scopedIds.isEmpty() && !scopedIds.contains(uid) && !scopedIds.contains(cleanNodeUid)) {
+            if (scopedIds == null || (!scopedIds.contains(uid) && !scopedIds.contains(cleanNodeUid))) {
                 continue;
             }
             // [Variables] n, uid | [Constants] "FRIEND" | [Dependencies] RosterNode, PrivacyEngine | [Integration Points] Friends Tab Inclusion

@@ -495,6 +495,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
             initiateCloudSync(forensicAgentId);
         });
         header.addView(btnSync);
+        applyFloatingHeaderEndPadding(header);
 
         return header;
     }
@@ -1523,13 +1524,9 @@ public class NetworkGatewayActivity extends BaseActivityJava {
             boolean isChild = isPrimeChild || upper.contains("CHILD") || upper.contains("DAUGHTER") || upper.contains("SON") || upper.contains("WARD") || upper.contains("DEPENDENT");
             boolean isPrime = isChild || (primeTarget != null && !primeTarget.isEmpty() && (primeTarget.equalsIgnoreCase(uid) || primeTarget.equalsIgnoreCase(cleanUid) || (canon != null && primeTarget.equalsIgnoreCase(canon))));
 
-            if (!isPrime && scopedIds != null && !scopedIds.isEmpty() && !scopedIds.contains(uid)) {
-                if (canon == null || !scopedIds.contains(canon)) {
-                    if (cleanUid == null || !scopedIds.contains(cleanUid)) {
-                        SystemLogger.INSTANCE.i(TAG, "rebuildRoster: node " + uid + " filtered by scopedIds");
-                        continue;
-                    }
-                }
+            if (!isPrime && (scopedIds == null || (!scopedIds.contains(uid) && (canon == null || !scopedIds.contains(canon)) && (cleanUid == null || !scopedIds.contains(cleanUid))))) {
+                SystemLogger.INSTANCE.i(TAG, "rebuildRoster: node " + uid + " filtered by scopedIds");
+                continue;
             }
 
             boolean isSpouse = !isChild && (upper.contains("SPOUSE") || upper.contains("WIFE") || upper.contains("HUSBAND") || upper.contains("PARTNER"));

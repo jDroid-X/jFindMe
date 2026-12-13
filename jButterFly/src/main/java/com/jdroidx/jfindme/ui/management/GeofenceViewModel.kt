@@ -276,24 +276,24 @@ class GeofenceViewModel(application: Application) : AndroidViewModel(application
                 } catch (e: Exception) { }
             }
 
-            // Build canonical lookup from offline roster
-            val roster = dbDelegate.getOfflineRoster()
+            // Build canonical lookup from strictly scoped Geofence-permitted connected devices
+            val geoPermMask = if (com.jdroidx.jfindme.utils.RegistryManager.isSafeZoneFamilyOnly(getApplication())) {
+                com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GEOFENCE
+            } else 0
+            val scopedItems = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(
+                getApplication(),
+                geoPermMask
+            )
             val nameToCodeMap = mutableMapOf<String, String>()
             val codeToNameMap = mutableMapOf<String, String>()
             val codeToRoleMap = mutableMapOf<String, String>()
             val codeToAvatarMap = mutableMapOf<String, String>()
-            for (node in roster) {
-                val cName = node["fullName"]?.toString() ?: ""
-                val cCode = node["uid_1"]?.toString() ?: ""
-                val cRole = node["role_type"]?.toString() ?: "MEMBER"
-                val cAvatar = node["avatar_id"]?.toString() ?: "butterfly"
-                if (cCode.isNotEmpty()) {
-                    if (cName.isNotEmpty()) nameToCodeMap[cName] = cCode
-                    nameToCodeMap[cCode] = cCode
-                    codeToNameMap[cCode] = cName.ifEmpty { cCode }
-                    codeToRoleMap[cCode] = cRole
-                    codeToAvatarMap[cCode] = cAvatar
-                }
+            for (item in scopedItems) {
+                nameToCodeMap[item.displayName] = item.uid
+                nameToCodeMap[item.uid] = item.uid
+                codeToNameMap[item.uid] = item.displayName
+                codeToRoleMap[item.uid] = item.roleTitle
+                codeToAvatarMap[item.uid] = item.avatarId
             }
 
             for (zone in safeZones) {
@@ -597,15 +597,27 @@ class GeofenceViewModel(application: Application) : AndroidViewModel(application
             .addListenerForSingleValueEvent(object : ValueEventListener {
                 override fun onDataChange(snapshot: DataSnapshot) {
                     viewModelScope.launch(Dispatchers.IO) {
+                        val activeGrp = getApplication<Application>().getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
+                            .getString("active_group", null)
                         for (snap in snapshot.children) {
                             val peerUid = snap.key ?: continue
+                            val cleanPeer = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(peerUid)
+                            if (cleanPeer.isBlank() ||
+                                com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(getApplication(), cleanPeer) ||
+                                dbDelegate.isDeviceDeleted(cleanPeer, activeGrp) ||
+                                dbDelegate.isDeviceDeleted(peerUid, activeGrp)) {
+                                continue
+                            }
                             val name = snap.child("name").getValue(String::class.java) ?: snap.child("display_name").getValue(String::class.java) ?: "PEER"
                             val role = snap.child("role").getValue(String::class.java) ?: snap.child("role_title").getValue(String::class.java) ?: "FAMILY"
+                            val isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(role)
                             
                             val v = ContentValues().apply {
                                 put("uid_1", peerUid)
                                 put("fullName", name)
                                 put("role_type", role)
+                                put("is_friend", if (isFriend) 1 else 0)
+                                put("circle_type", if (isFriend) "FRIENDS" else "FAMILY")
                                 put("st_session_state", "CONNECTED")
                             }
                             dbDelegate.saveRosterNode(v)
@@ -620,12 +632,16 @@ class GeofenceViewModel(application: Application) : AndroidViewModel(application
     
     fun fetchRosterMetadata() {
         viewModelScope.launch(Dispatchers.IO) {
-            val roster = dbDelegate.getOfflineRoster()
+            val geoPermMask = if (com.jdroidx.jfindme.utils.RegistryManager.isSafeZoneFamilyOnly(getApplication())) {
+                com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GEOFENCE
+            } else 0
+            val scopedItems = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(
+                getApplication(),
+                geoPermMask
+            )
             val mapping = mutableMapOf<String, String>()
-            for (node in roster) {
-                val name = node["fullName"]?.toString()
-                val role = node["role_type"]?.toString()
-                if (name != null) mapping[name] = role ?: "PEER"
+            for (item in scopedItems) {
+                mapping[item.displayName] = item.roleTitle
             }
             _rosterMapping.postValue(mapping)
         }
@@ -633,17 +649,21 @@ class GeofenceViewModel(application: Application) : AndroidViewModel(application
     
     fun fetchTargetableDevices() {
         viewModelScope.launch(Dispatchers.IO) {
-            val roster = dbDelegate.getOfflineRoster()
+            val geoPermMask = if (com.jdroidx.jfindme.utils.RegistryManager.isSafeZoneFamilyOnly(getApplication())) {
+                com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GEOFENCE
+            } else 0
+            val scopedItems = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(
+                getApplication(),
+                geoPermMask
+            )
             val devices = mutableSetOf<String>()
             devices.add("ALL CONNECTED DEVICES")
             
             deviceUidMap.clear()
-            for (node in roster) {
-                val name = node["fullName"]?.toString() ?: continue
-                val deviceCode = node["uid_1"]?.toString() ?: continue
-                devices.add(name)
-                deviceUidMap[name] = deviceCode
-                deviceUidMap[deviceCode] = deviceCode
+            for (item in scopedItems) {
+                devices.add(item.displayName)
+                deviceUidMap[item.displayName] = item.uid
+                deviceUidMap[item.uid] = item.uid
             }
             withContext(Dispatchers.Main) {
                 _activeTargetDevices.value = devices.toList()
@@ -756,24 +776,24 @@ class GeofenceViewModel(application: Application) : AndroidViewModel(application
             )
             val geofencingSafeZoneRef = FirebaseComm.getGeofencingSafeZoneRef(cleanHostCode, uniqueZoneId)
 
-            // Build canonical lookup from offline roster
-            val roster = dbDelegate.getOfflineRoster()
+            // Build canonical lookup from strictly scoped Geofence-permitted connected devices
+            val geoPermMask = if (com.jdroidx.jfindme.utils.RegistryManager.isSafeZoneFamilyOnly(getApplication())) {
+                com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GEOFENCE
+            } else 0
+            val scopedItems = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(
+                getApplication(),
+                geoPermMask
+            )
             val nameToCodeMap = mutableMapOf<String, String>()
             val codeToNameMap = mutableMapOf<String, String>()
             val codeToRoleMap = mutableMapOf<String, String>()
             val codeToAvatarMap = mutableMapOf<String, String>()
-            for (node in roster) {
-                val cName = node["fullName"]?.toString() ?: ""
-                val cCode = node["uid_1"]?.toString() ?: ""
-                val cRole = node["role_type"]?.toString() ?: "MEMBER"
-                val cAvatar = node["avatar_id"]?.toString() ?: "butterfly"
-                if (cCode.isNotEmpty()) {
-                    if (cName.isNotEmpty()) nameToCodeMap[cName] = cCode
-                    nameToCodeMap[cCode] = cCode
-                    codeToNameMap[cCode] = cName.ifEmpty { cCode }
-                    codeToRoleMap[cCode] = cRole
-                    codeToAvatarMap[cCode] = cAvatar
-                }
+            for (item in scopedItems) {
+                nameToCodeMap[item.displayName] = item.uid
+                nameToCodeMap[item.uid] = item.uid
+                codeToNameMap[item.uid] = item.displayName
+                codeToRoleMap[item.uid] = item.roleTitle
+                codeToAvatarMap[item.uid] = item.avatarId
             }
 
             // Register each assigned connected device using its UNIQUE canonical Device Code

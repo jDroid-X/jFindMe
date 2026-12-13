@@ -428,12 +428,9 @@ public class AuthActivity extends BaseActivityJava {
 
     private void performAutoSetup() {
         String canonicalAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
-        String sig = canonicalAgentId.toLowerCase();
-        
-        String domain = com.jdroidx.jfindme.utils.RegistryManager.INSTANCE.getEnterpriseDomain(this);
         if (etNick != null) etNick.setText(canonicalAgentId.toUpperCase());
-        if (etEmail != null) etEmail.setText("node_" + sig + "@" + domain);
-        if (etPass != null) etPass.setText("PassCode" + sig + "!");
+        if (etEmail != null) etEmail.setText(com.jdroidx.jfindme.engine.sync.FirebasePairingManager.buildNodeEmail(this, canonicalAgentId));
+        if (etPass != null) etPass.setText(com.jdroidx.jfindme.engine.sync.FirebasePairingManager.buildNodePassword(canonicalAgentId));
         
         // 🚀 QA Fix: Resolve Geographic Anchor for Registration Field
         try {

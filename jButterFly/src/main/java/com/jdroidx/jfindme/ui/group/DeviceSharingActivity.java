@@ -112,6 +112,7 @@ public class DeviceSharingActivity extends BaseActivityJava {
             DeviceSharingOrchestrator.syncCloudAcksAndRefresh(this, this::loadAndRender);
         });
         header.addView(btnRefresh);
+        applyFloatingHeaderEndPadding(header);
         root.addView(header);
 
         // 2. Primary Action Bar (New Share A/B -> C)
@@ -164,11 +165,7 @@ public class DeviceSharingActivity extends BaseActivityJava {
     @Override
     protected void setupLogic() {
         IntentFilter filter = new IntentFilter("com.jdroidx.jfindme.ACTION_MASTER_DATA_UPDATED");
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(syncReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(syncReceiver, filter);
-        }
+        com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(this, syncReceiver, filter, false);
         DeviceSharingOrchestrator.syncCloudAcksAndRefresh(this, this::loadAndRender);
         Intent launchIntent = getIntent();
         if (launchIntent != null && launchIntent.hasExtra(EXTRA_TARGET_UID)) {

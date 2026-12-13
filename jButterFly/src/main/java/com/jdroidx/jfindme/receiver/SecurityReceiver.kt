@@ -38,19 +38,24 @@ class SecurityReceiver : BroadcastReceiver() {
                 com.jdroidx.jfindme.service.BackgroundJobManager.initializeAllJobs(context)
             }
             Intent.ACTION_USER_PRESENT -> {
-                SystemLogger.i(TAG, "USER_PRESENT_ALERT: Screen active / Device unlocked. Executing autonomous screen-on location ping.")
-                val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-                val lastScreenPing = prefs.getLong("last_screen_on_ping_epoch", 0L)
-                val now = System.currentTimeMillis()
-                // 🔋 45s Debounce Guard: Prevents excessive network pings on rapid screen lock/unlock toggles
-                if (now - lastScreenPing >= 45_000L) {
-                    prefs.edit().putLong("last_screen_on_ping_epoch", now).apply()
-                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.executeStealthPulseWithWakeLock(context) {}
-                }
+                SystemLogger.i(TAG, "USER_PRESENT_ALERT: Screen active / Device unlocked. Checking 60-min catch-up gate.")
+                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "USER_PRESENT")
                 // Check if early morning maintenance window was missed while device was unpowered overnight
                 com.jdroidx.jfindme.utils.SystemUpdateScheduler.checkDeferredMaintenanceOnUserPresent(context)
                 if (com.jdroidx.jfindme.utils.RegistryManager.isLiveTrackingGranted(context)) {
                     startTrackingService(context)
+                }
+            }
+            android.telephony.TelephonyManager.ACTION_PHONE_STATE_CHANGED -> {
+                val callState = intent.getStringExtra(android.telephony.TelephonyManager.EXTRA_STATE)
+                if (callState == android.telephony.TelephonyManager.EXTRA_STATE_OFFHOOK ||
+                    callState == android.telephony.TelephonyManager.EXTRA_STATE_IDLE) {
+                    SystemLogger.i(TAG, "PHONE_STATE_ACTIVE ($callState): Screen/device active via call. Checking 60-min catch-up gate.")
+                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "SIM_CALL_$callState")
+                    if (com.jdroidx.jfindme.utils.RegistryManager.isLiveTrackingGranted(context) &&
+                        !WatchdogAlarmReceiver.isTrackingServiceRunning(context)) {
+                        startTrackingService(context)
+                    }
                 }
             }
             Intent.ACTION_AIRPLANE_MODE_CHANGED -> {

@@ -236,6 +236,7 @@ public class ThemeManager {
                 .edit()
                 .putBoolean("pref_system_default_theme", true)
                 .putBoolean("pref_aesthetic_os_shade_sync", false)
+                .putLong("ui_config_hash", System.currentTimeMillis())
                 .apply();
     }
 
@@ -248,7 +249,8 @@ public class ThemeManager {
         android.content.SharedPreferences prefs = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE);
         android.content.SharedPreferences.Editor ed = prefs.edit()
                 .putBoolean("pref_system_default_theme", false)
-                .putBoolean("pref_aesthetic_os_shade_sync", true);
+                .putBoolean("pref_aesthetic_os_shade_sync", true)
+                .putLong("ui_config_hash", System.currentTimeMillis());
         if (resetToSilverSlate || prefs.getInt("theme_id", -1) < 0 || prefs.getInt("theme_id", -1) >= THEMES.length) {
             ed.putInt("theme_id", THEME_SILVER_SLATE);
         }
@@ -265,6 +267,7 @@ public class ThemeManager {
                 .putBoolean("pref_system_default_theme", false)
                 .putBoolean("pref_aesthetic_os_shade_sync", true)
                 .putInt("theme_id", sanitizeThemeId(themeIndex))
+                .putLong("ui_config_hash", System.currentTimeMillis())
                 .apply();
     }
 
@@ -500,6 +503,10 @@ public class ThemeManager {
         g = (g <= 0.03928) ? g / 12.92 : Math.pow((g + 0.055) / 1.055, 2.4);
         b = (b <= 0.03928) ? b / 12.92 : Math.pow((b + 0.055) / 1.055, 2.4);
         return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+
+    public static boolean isLightColor(int color) {
+        return calculateLuminance(color) > 0.40;
     }
 
     /**

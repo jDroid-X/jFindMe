@@ -92,3 +92,34 @@ ROOT: APPLICATION MASTER PLAN
 
 - **Permissions Cards & Icons (`BR2.2`)**: Mandatory/OEM/Optional permission status icons and header action buttons scale uniformly per active `DesignStage` (`MobileSizeMatrixTable.reconcileStage()` when Auto) with dynamic Day/Night contrast from `ThemeManager`.
 - **Lifecycle-Safe Dialog Routing (`BR2.3`)**: Permission rationale popups route through `BaseActivityJava.showSafeDialog()` / `applyDialogTheme()` and resynchronize immediately on `onResume()` / `onConfigurationChanged(uiMode)`.
+
+---
+
+## Landscape Screen-Filtered Settings, Header Geometry & Stage Stability Addendum (2026-12-08)
+- **Orientation-Stable DesignStage (`UiArchitect.getStage`)**: Uses `Configuration.smallestScreenWidthDp` (with `min(widthPixels, heightPixels) / density` fallback) so rotating from Portrait to Landscape does NOT jump phone layouts into tablet `LIBERAL` scaling.
+- **Floating Header Controls & Zero-Overlap Geometry (`BaseActivityJava`)**:
+  - `reInjectHelpIcon(FrameLayout)` renders the Help (`?`) button (`ic_menu_help`) and, when `shouldShowLandscapeSettingsControl()` is true (`ORIENTATION_LANDSCAPE` and not `SettingsActivity` or `AuthActivity`), renders the Settings (`⚙`) button (`ic_menu_preferences`) beside it.
+  - `getFloatingHeaderReservedEndPx()` computes the exact top-right reserved width (1 button in Portrait, 2 buttons in Landscape), and `applyGlobalHeaderGeometry(LinearLayout)` appends it to `header.paddingRight` across all operational screens (including `DeviceSharingActivity`, `NetworkGatewayActivity`, and `UiConfigActivity`).
+- **Screen-Filtered Settings (`SettingsHierarchyRegistry` & `SettingsActivity`)**:
+  - `openScreenFilteredSettings()` passes `SOURCE_SCREEN = getClass().getSimpleName()` to `SettingsActivity`.
+  - `SettingsHierarchyRegistry.getScreenFilterSpec(screenClassName)` maps every screen to its `ScreenFilterSpec` (`screenLabel`, `categoryIds`).
+  - `SettingsActivity` persists `KEY_SETTINGS_SOURCE_SCREEN` across `onSaveCurrentState`/`onUiRebuilt`, displays the `rootFilterBanner` (`Tap to Show All`), and scopes both Level 0 category cards and `applyGlobalSearchFilter` results to `filterSpec.categoryIds`.
+- **Automated Regression Guardrails (`scripts/audit_zero_hardcode.py`)**: Enforces `smallestScreenWidthDp`, `getFloatingHeaderReservedEndPx()`, and `getScreenFilterSpec(` on every audit/build.
+
+---
+
+## Phase 26 Scale, Sync & Map Heatmap Editable Controls
+- **3 New Editable Settings Tiles (5 `RegistryManager` Keys)**:
+  - Under `SUB_VAULT` (Cat 09): `KEY_RTDB_CACHE_SIZE_MB` (RTDB Persistence Cache Size MB) and `KEY_OFFLINE_SYNC_BATCH_SIZE` + `KEY_OFFLINE_SYNC_TIMEOUT_SEC` (Offline Sync Batch Size & Timeout Sec).
+  - Under `SUB_MAP_RENDER` (Cat 10): `KEY_HEATMAP_RADIUS_PX` + `KEY_HEATMAP_OPACITY_PCT` (Crowd Heatmap Radius px & Opacity %).
+- **Settings Worker & Prune Wiring (`SettingsModel.kt`)**: Wired `rescheduleWorker`, `rescheduleStoragePruneWorker`, and `pruneHistoricalRecords` to `BackgroundJobManager.triggerJobNow`, `WorkManager` (`DatabaseMaintenanceWorker`), and `DatabaseHelper.pruneExpiredData`.
+- **Search Index Parity (`SettingsHierarchyRegistry.kt`)**: Indexed new scale/heatmap keys and `KEY_FRIEND_DEFAULT_PERM_MASK`.
+- **Stage-21 Build-Time Guard (`scripts/audit_permissions_and_contracts.py`)**: Enforces strict RTDB rules target, zero unbounded `FirebaseComm.devicesRef` listeners, `OfflineSyncManager` `isFlushing`, `LocationRepository` `refresh_roster` + `telemetryExecutor`, `MapViewModel` `friendMeshIds`, and all 5 scale Settings keys on every Gradle build.
+
+---
+
+## Multi-OS Distribution & 100-Device Isolation Addendum (2026-12-11)
+- **RTDB Multi-Tenant Isolation (`database.rules.json` & `firebase/database.rules.json`)**: Scoped `lookup_indices/active_monitors/$uid` writes to `auth.uid == $uid`, `pairing_sessions/$sessionId` to `PENDING` or owner `userId`/`primaryDevice`, and `circle_invites/$inviteId` to `ACTIVE` (read) and `host_agent` (write). Deployed to Firebase project `jfindme-3b15c`.
+- **OS-Aware First-Install Gate (`docs/jdroid-X-app_down.html`)**: Detects Android vs iOS vs Desktop, opens a confirmation `<dialog>` with detected OS pre-selected, serves `jButterFly.apk` from `https://media.githubusercontent.com/media/jDroid-X/jButterfly/main/jButterFly/jButterFly.apk` for Android, and safely blocks iOS users (`iOS Coming Soon`) from downloading `.apk` binaries.
+- **Release Studio Sync (`C:\Users\jiten\jAnitGravity\jFindMeWeb\jbutterfly_sync_config.json`)**: Added `ios_release_dir` (`apk/GitHub/jButterFly_iOS`) and `target_ipa_alias` (`jButterFly.ipa`) alongside the existing Android `jButterFly.apk` pipeline.
+- **100-Device Concurrency & Load Verification (`scratch/test_100_device_load.py`)**: Verified 100 concurrent threads × 5 telemetry payloads (500 ops, `address <= 120` chars) with `0` errors (`TOTAL_MS=50.67`).

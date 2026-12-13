@@ -205,15 +205,29 @@ class LocationRepository(internal val context: Context) {
                     async {
                         try {
                             val cleanId = targetId.removePrefix("HW_")
-                            var snap = try {
-                                Tasks.await(FirebaseComm.devicesRef.child(cleanId).child("device").child("live").get(), 3, java.util.concurrent.TimeUnit.SECONDS)
-                            } catch (_: Exception) { null }
-
-                            if (snap == null || !snap.exists()) {
-                                snap = try {
-                                    Tasks.await(FirebaseComm.devicesRef.child("HW_$cleanId").child("device").child("live").get(), 2, java.util.concurrent.TimeUnit.SECONDS)
+                            // ⚡ 2G/3G PARALLEL FETCH: Fetch live, telemetry, and profile concurrently instead of serial Tasks.await() stalls
+                            val liveDeferred = async {
+                                var s = try {
+                                    Tasks.await(FirebaseComm.devicesRef.child(cleanId).child("device").child("live").get(), 3, java.util.concurrent.TimeUnit.SECONDS)
+                                } catch (_: Exception) { null }
+                                if (s == null || !s.exists()) {
+                                    s = try {
+                                        Tasks.await(FirebaseComm.devicesRef.child("HW_$cleanId").child("device").child("live").get(), 2, java.util.concurrent.TimeUnit.SECONDS)
+                                    } catch (_: Exception) { null }
+                                }
+                                s
+                            }
+                            val teleDeferred = async {
+                                try {
+                                    Tasks.await(FirebaseComm.devicesRef.child(cleanId).child("telemetry").get(), 2, java.util.concurrent.TimeUnit.SECONDS)
                                 } catch (_: Exception) { null }
                             }
+                            val profDeferred = async {
+                                try {
+                                    Tasks.await(FirebaseComm.devicesRef.child(cleanId).child("profile").get(), 2, java.util.concurrent.TimeUnit.SECONDS)
+                                } catch (_: Exception) { null }
+                            }
+                            val snap = liveDeferred.await()
 
                             if (snap != null && snap.exists()) {
                                 val loc = snap.getValue(UserLocation::class.java)
@@ -233,10 +247,10 @@ class LocationRepository(internal val context: Context) {
                                     var explicitCharging = snap.child("is_charging").getValue(Boolean::class.java)
                                         ?: loc.isCharging
 
-                                    // SSOT Reference Join: Fetch telemetry node when battery/SOS/heartbeat live on devices/{id}/telemetry
+                                    // SSOT Reference Join: Consume parallel-fetched telemetry node
                                     if (explicitBattery == null || explicitSos == null || explicitTs <= 0L) {
                                         try {
-                                            val tSnap = Tasks.await(FirebaseComm.devicesRef.child(cleanId).child("telemetry").get(), 2, java.util.concurrent.TimeUnit.SECONDS)
+                                            val tSnap = teleDeferred.await()
                                             if (tSnap != null && tSnap.exists()) {
                                                 if (explicitBattery == null) {
                                                     explicitBattery = FirebaseComm.safeInt(tSnap.child("battery_pct"))
@@ -257,21 +271,34 @@ class LocationRepository(internal val context: Context) {
                                     loc.isCharging = explicitCharging
                                     if (explicitSos != null) loc.isSosActive = explicitSos
 
-                                    // If name/avatar missing from live cursor, fetch from profile
-                                    if (explicitName.isNullOrBlank() || explicitAvatar.isNullOrBlank() || explicitAvatar == "butterfly") {
-                                        try {
-                                            val pSnap = Tasks.await(FirebaseComm.devicesRef.child(cleanId).child("profile").get(), 2, java.util.concurrent.TimeUnit.SECONDS)
-                                            if (pSnap != null && pSnap.exists()) {
-                                                if (explicitName.isNullOrBlank()) {
-                                                    explicitName = pSnap.child("full_name").getValue(String::class.java)
-                                                        ?: pSnap.child("name").getValue(String::class.java)
-                                                }
-                                                if (explicitAvatar.isNullOrBlank() || explicitAvatar == "butterfly") {
-                                                    explicitAvatar = pSnap.child("avatar_id").getValue(String::class.java)
-                                                        ?: pSnap.child("equipped_avatar_id").getValue(String::class.java)
+                                    // Reinstall Cross-Connection Guard: Consume parallel-fetched profile node
+                                    var isReinstalledUnpaired = false
+                                    try {
+                                        val pSnap = profDeferred.await()
+                                        if (pSnap != null && pSnap.exists()) {
+                                            val peerGrp = pSnap.child("active_group").getValue(String::class.java) ?: ""
+                                            val myGrp = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context)
+                                            if (peerGrp == "GRP_$cleanId" && myGrp.isNotBlank() && myGrp != peerGrp) {
+                                                val relBack = try {
+                                                    Tasks.await(FirebaseComm.devicesRef.child(cleanId).child("relationships").child(myAgentId).get(), 2, java.util.concurrent.TimeUnit.SECONDS)
+                                                } catch (_: Exception) { null }
+                                                if (relBack == null || !relBack.exists()) {
+                                                    SystemLogger.w("LocationRepository", "Blocked asymmetric tracking for reinstalled unpaired peer: $cleanId (peerGrp=$peerGrp, myGrp=$myGrp)")
+                                                    isReinstalledUnpaired = true
                                                 }
                                             }
-                                        } catch (_: Exception) {}
+                                            if (explicitName.isNullOrBlank()) {
+                                                explicitName = pSnap.child("full_name").getValue(String::class.java)
+                                                    ?: pSnap.child("name").getValue(String::class.java)
+                                            }
+                                            if (explicitAvatar.isNullOrBlank() || explicitAvatar == "butterfly") {
+                                                explicitAvatar = pSnap.child("avatar_id").getValue(String::class.java)
+                                                    ?: pSnap.child("equipped_avatar_id").getValue(String::class.java)
+                                            }
+                                        }
+                                    } catch (_: Exception) {}
+                                    if (isReinstalledUnpaired) {
+                                        return@async
                                     }
 
                                     if (!explicitAvatar.isNullOrBlank()) loc.avatar_id = explicitAvatar
@@ -796,6 +823,8 @@ class LocationRepository(internal val context: Context) {
 
                                 // Cross-Platform iOS Peer Normalization (gated by RegistryManager SSOT)
                                 val peerPlatform = snapshot.child("platform").getValue(String::class.java)
+                                    ?: snapshot.child("device_os").getValue(String::class.java)
+                                    ?: snapshot.child("os").getValue(String::class.java)
                                 if (com.jdroidx.jfindme.utils.RegistryManager.isCrossPlatformIosSyncEnabled(context) &&
                                     com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isAppleIOSPeer(peerPlatform)) {
                                     val normalized = com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.normalizePeerPayload(
@@ -1163,116 +1192,126 @@ class LocationRepository(internal val context: Context) {
                     com.jdroidx.jfindme.utils.RegistryManager.setActiveGroup(context, myGroup)
                     
                     val relRef = FirebaseComm.relationshipsRef.child(myGroup)
-                    val relListener = object : ValueEventListener {
-                        override fun onDataChange(relSnap: DataSnapshot) {
-                            telemetryExecutor.execute {
-                                try {
-                                    val localDb = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
-                                    // [Variables] csv: StringBuilder, unifiedPairs: DataSnapshot, directPairs: DataSnapshot, approvals: DataSnapshot, membersSnap: DataSnapshot, devicesSnap: DataSnapshot, cleanPairKey: String, cleanTargetId: String, cleanMId: String, cleanDId: String | [Constants] None | [Dependencies] FirebaseComm, RegistryManager, SharedPreferences, DeviceIdentityHelper | [Integration Points] linked_devices_csv, updateTargetListeners
-                                    val csv = StringBuilder(finalId).append(",")
-                                    
-                                    // 1. Unified `devices/$finalId/paired_with`
-                                    val unifiedPairs = relSnap.child("devices").child(finalId).child("paired_with")
-                                    unifiedPairs.children.forEach { pair ->
-                                        val pairKey = pair.key
-                                        val cleanPairKey = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(pairKey)
-                                        if (cleanPairKey.isNotEmpty() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanPairKey) && !localDb.isDeviceDeleted(cleanPairKey) && !localDb.isDeviceDeleted(pairKey ?: "") && pair.getValue(Boolean::class.java) == true && pair.key != null) {
-                                            if (!csv.contains("${pair.key},")) {
-                                                csv.append(pair.key).append(",")
-                                            }
+                    val signalRef = relRef.child("signals").child("refresh_roster")
+                    val processSnapshot: (DataSnapshot) -> Unit = { relSnap ->
+                        telemetryExecutor.execute {
+                            try {
+                                val localDb = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
+                                // [Variables] csv: StringBuilder, unifiedPairs: DataSnapshot, directPairs: DataSnapshot, approvals: DataSnapshot, membersSnap: DataSnapshot, devicesSnap: DataSnapshot, cleanPairKey: String, cleanTargetId: String, cleanMId: String, cleanDId: String | [Constants] None | [Dependencies] FirebaseComm, RegistryManager, SharedPreferences, DeviceIdentityHelper | [Integration Points] linked_devices_csv, updateTargetListeners
+                                val csv = StringBuilder(finalId).append(",")
+                                
+                                // 1. Unified `devices/$finalId/paired_with`
+                                val unifiedPairs = relSnap.child("devices").child(finalId).child("paired_with")
+                                unifiedPairs.children.forEach { pair ->
+                                    val pairKey = pair.key
+                                    val cleanPairKey = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(pairKey)
+                                    if (cleanPairKey.isNotEmpty() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanPairKey) && !localDb.isDeviceDeleted(cleanPairKey) && !localDb.isDeviceDeleted(pairKey ?: "") && pair.getValue(Boolean::class.java) == true && pair.key != null) {
+                                        if (!csv.contains("${pair.key},")) {
+                                            csv.append(pair.key).append(",")
                                         }
                                     }
-
-                                    // 2. Legacy `direct_pairs/$finalId` for backwards compatibility
-                                    val directPairs = relSnap.child("direct_pairs").child(finalId)
-                                    directPairs.children.forEach { pair ->
-                                        val pairKey = pair.key
-                                        val cleanPairKey = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(pairKey)
-                                        if (cleanPairKey.isNotEmpty() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanPairKey) && !localDb.isDeviceDeleted(cleanPairKey) && !localDb.isDeviceDeleted(pairKey ?: "") && pair.getValue(Boolean::class.java) == true && pair.key != null) {
-                                            if (!csv.contains("${pair.key},")) {
-                                                csv.append(pair.key).append(",")
-                                            }
-                                        }
-                                    }
-                                    
-                                    val approvals = relSnap.child("sharing_approvals")
-                                    approvals.children.forEach { targetSnap ->
-                                        val targetId = targetSnap.key
-                                        val cleanTargetId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(targetId)
-                                        if (!targetId.isNullOrEmpty() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanTargetId) && !localDb.isDeviceDeleted(cleanTargetId) && !localDb.isDeviceDeleted(targetId) && targetSnap.child(finalId).getValue(Boolean::class.java) == true) {
-                                            if (!csv.contains("$targetId,")) {
-                                                csv.append(targetId).append(",")
-                                            }
-                                        }
-                                    }
-
-                                    // 2b. 🪦 Process incoming circle tombstones: evict unlinked/purged nodes dynamically without re-broadcasting
-                                    val tombstonesSnap = relSnap.child("tombstones")
-                                    tombstonesSnap.children.forEach { tSnap ->
-                                        val tId = (tSnap.child("agentId").getValue(String::class.java) ?: tSnap.key ?: "").trim()
-                                        val cleanTId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(tId)
-                                        if (cleanTId.isNotBlank() && cleanTId != finalId) {
-                                            if (!com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanTId)) {
-                                                com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(context, cleanTId)
-                                                localDb.deleteRosterNode(cleanTId, myGroup, pushToCloud = false)
-                                                removeTarget(cleanTId)
-                                            }
-                                        }
-                                    }
-
-                                    // 3. 🚀 CIRCLE MEMBERS & DEVICES SSOT: Host sees non-restricted circle members; non-host peers ONLY see directly paired devices
-                                    val isHostNode = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, finalId)
-                                    val membersSnap = relSnap.child("members")
-                                    membersSnap.children.forEach { mSnap ->
-                                        val mId = mSnap.key
-                                        val cleanMId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(mId)
-                                        val mScope = mSnap.child("scope").getValue(String::class.java) ?: ""
-                                        val mRole = mSnap.child("role").getValue(String::class.java) ?: ""
-                                        val isRestrictedPeer = mScope.equals("DIRECT_PAIR_ONLY", true) ||
-                                            com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(mRole)
-                                        val isDirectlyPaired = (!isRestrictedPeer && isHostNode) ||
-                                            relSnap.child("devices").child(finalId).child("paired_with").hasChild(mId ?: "") ||
-                                            relSnap.child("direct_pairs").child(finalId).child(mId ?: "").getValue(Boolean::class.java) == true ||
-                                            localDb.isDevicePairedWith(finalId, cleanMId)
-                                        if (isDirectlyPaired && !mId.isNullOrEmpty() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanMId) && !localDb.isDeviceDeleted(cleanMId) && !localDb.isDeviceDeleted(mId) && !csv.contains("$mId,")) {
-                                            csv.append(mId).append(",")
-                                        }
-                                    }
-                                    val devicesSnap = relSnap.child("devices")
-                                    devicesSnap.children.forEach { dSnap ->
-                                        val dId = dSnap.key
-                                        val cleanDId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(dId)
-                                        val dScope = dSnap.child("membership").child("scope").getValue(String::class.java) ?: ""
-                                        val dRole = dSnap.child("membership").child("role").getValue(String::class.java) ?: ""
-                                        val isRestrictedPeer = dScope.equals("DIRECT_PAIR_ONLY", true) ||
-                                            com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(dRole)
-                                        val isDirectlyPaired = (!isRestrictedPeer && isHostNode) ||
-                                            dSnap.child("paired_with").hasChild(finalId) ||
-                                            relSnap.child("direct_pairs").child(finalId).child(dId ?: "").getValue(Boolean::class.java) == true ||
-                                            localDb.isDevicePairedWith(finalId, cleanDId)
-                                        if (isDirectlyPaired && !dId.isNullOrEmpty() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanDId) && !localDb.isDeviceDeleted(cleanDId) && !localDb.isDeviceDeleted(dId) && !csv.contains("$dId,")) {
-                                            csv.append(dId).append(",")
-                                        }
-                                    }
-                                    
-                                    val oldCsv = prefs.getString("linked_devices_csv", "") ?: ""
-                                    val newCsv = csv.toString()
-                                    if (oldCsv != newCsv) {
-                                        prefs.edit().putString("linked_devices_csv", newCsv).apply()
-                                        updateTargetListeners()
-                                    }
-                                } catch (e: Exception) {
-                                    SystemLogger.e("LocationRepository", "Error resolving active group devices: ${e.message}")
                                 }
+
+                                // 2. Legacy `direct_pairs/$finalId` for backwards compatibility
+                                val directPairs = relSnap.child("direct_pairs").child(finalId)
+                                directPairs.children.forEach { pair ->
+                                    val pairKey = pair.key
+                                    val cleanPairKey = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(pairKey)
+                                    if (cleanPairKey.isNotEmpty() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanPairKey) && !localDb.isDeviceDeleted(cleanPairKey) && !localDb.isDeviceDeleted(pairKey ?: "") && pair.getValue(Boolean::class.java) == true && pair.key != null) {
+                                        if (!csv.contains("${pair.key},")) {
+                                            csv.append(pair.key).append(",")
+                                        }
+                                    }
+                                }
+                                
+                                val approvals = relSnap.child("sharing_approvals")
+                                approvals.children.forEach { targetSnap ->
+                                    val targetId = targetSnap.key
+                                    val cleanTargetId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(targetId)
+                                    if (!targetId.isNullOrEmpty() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanTargetId) && !localDb.isDeviceDeleted(cleanTargetId) && !localDb.isDeviceDeleted(targetId) && targetSnap.child(finalId).getValue(Boolean::class.java) == true) {
+                                        if (!csv.contains("$targetId,")) {
+                                            csv.append(targetId).append(",")
+                                        }
+                                    }
+                                }
+
+                                // 2b. 🪦 Process incoming circle tombstones: evict unlinked/purged nodes dynamically without re-broadcasting
+                                val tombstonesSnap = relSnap.child("tombstones")
+                                tombstonesSnap.children.forEach { tSnap ->
+                                    val tId = (tSnap.child("agentId").getValue(String::class.java) ?: tSnap.key ?: "").trim()
+                                    val cleanTId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(tId)
+                                    if (cleanTId.isNotBlank() && cleanTId != finalId) {
+                                        if (!com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanTId)) {
+                                            com.jdroidx.jfindme.utils.RegistryManager.decommissionDevice(context, cleanTId)
+                                            localDb.deleteRosterNode(cleanTId, myGroup, pushToCloud = false)
+                                            removeTarget(cleanTId)
+                                        }
+                                    }
+                                }
+
+                                // 3. 🚀 CIRCLE MEMBERS & DEVICES SSOT: Host sees non-restricted circle members; non-host peers ONLY see directly paired devices
+                                val isHostNode = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(context, finalId)
+                                val membersSnap = relSnap.child("members")
+                                membersSnap.children.forEach { mSnap ->
+                                    val mId = mSnap.key
+                                    val cleanMId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(mId)
+                                    val mScope = mSnap.child("scope").getValue(String::class.java) ?: ""
+                                    val mRole = mSnap.child("role").getValue(String::class.java) ?: ""
+                                    val isRestrictedPeer = mScope.equals("DIRECT_PAIR_ONLY", true) ||
+                                        com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(mRole)
+                                    val isDirectlyPaired = (!isRestrictedPeer && isHostNode) ||
+                                        relSnap.child("devices").child(finalId).child("paired_with").hasChild(mId ?: "") ||
+                                        relSnap.child("direct_pairs").child(finalId).child(mId ?: "").getValue(Boolean::class.java) == true ||
+                                        localDb.isDevicePairedWith(finalId, cleanMId)
+                                    if (isDirectlyPaired && !mId.isNullOrEmpty() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanMId) && !localDb.isDeviceDeleted(cleanMId) && !localDb.isDeviceDeleted(mId) && !csv.contains("$mId,")) {
+                                        csv.append(mId).append(",")
+                                    }
+                                }
+                                val devicesSnap = relSnap.child("devices")
+                                devicesSnap.children.forEach { dSnap ->
+                                    val dId = dSnap.key
+                                    val cleanDId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(dId)
+                                    val dScope = dSnap.child("membership").child("scope").getValue(String::class.java) ?: ""
+                                    val dRole = dSnap.child("membership").child("role").getValue(String::class.java) ?: ""
+                                    val isRestrictedPeer = dScope.equals("DIRECT_PAIR_ONLY", true) ||
+                                        com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(dRole)
+                                    val isDirectlyPaired = (!isRestrictedPeer && isHostNode) ||
+                                        dSnap.child("paired_with").hasChild(finalId) ||
+                                        relSnap.child("direct_pairs").child(finalId).child(dId ?: "").getValue(Boolean::class.java) == true ||
+                                        localDb.isDevicePairedWith(finalId, cleanDId)
+                                    if (isDirectlyPaired && !dId.isNullOrEmpty() && !com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanDId) && !localDb.isDeviceDeleted(cleanDId) && !localDb.isDeviceDeleted(dId) && !csv.contains("$dId,")) {
+                                        csv.append(dId).append(",")
+                                    }
+                                }
+                                
+                                val oldCsv = prefs.getString("linked_devices_csv", "") ?: ""
+                                val newCsv = csv.toString()
+                                if (oldCsv != newCsv) {
+                                    prefs.edit().putString("linked_devices_csv", newCsv).apply()
+                                    updateTargetListeners()
+                                }
+                            } catch (e: Exception) {
+                                SystemLogger.e("LocationRepository", "Error resolving active group devices: ${e.message}")
+                            }
+                        }
+                    }
+
+                    // 🛡️ SCALE GUARD: Listen ONLY to the 8-byte refresh_roster signal instead of the entire /relationships/$myGroup tree
+                    val signalListener = object : ValueEventListener {
+                        override fun onDataChange(sigSnap: DataSnapshot) {
+                            relRef.get().addOnSuccessListener { relSnap ->
+                                processSnapshot(relSnap)
+                            }.addOnFailureListener { err ->
+                                SystemLogger.w("LocationRepository", "Group roster fetch failed: ${err.message}")
                             }
                         }
                         override fun onCancelled(err: DatabaseError) {
-                            SystemLogger.e("LocationRepository", "Active Group Sync Failed: ${err.message}")
+                            SystemLogger.e("LocationRepository", "Active Group Signal Sync Failed: ${err.message}")
                         }
                     }
-                    activeListeners.remove(relRef)?.let { try { relRef.removeEventListener(it) } catch (_: Exception) {} }
-                    relRef.addValueEventListener(relListener)
-                    activeListeners[relRef] = relListener
+                    activeListeners.remove(signalRef)?.let { try { signalRef.removeEventListener(it) } catch (_: Exception) {} }
+                    signalRef.addValueEventListener(signalListener)
+                    activeListeners[signalRef] = signalListener
                 }
                 override fun onCancelled(err: DatabaseError) {
                     SystemLogger.e("LocationRepository", "Group Lookup Failed: ${err.message}")
@@ -1321,31 +1360,32 @@ class LocationRepository(internal val context: Context) {
             val selfRelListener = object : ValueEventListener {
                 // [Variables] selfRelSnap, peerId, cleanPeerId, role, group, localDb, changed | [Constants] None | [Dependencies] DatabaseHelper, RegistryManager, SystemLogger, DeviceIdentityHelper | [Integration Points] LocationRepository, MapActivity, FamilyFriendsActivity
                 override fun onDataChange(selfRelSnap: DataSnapshot) {
-                    try {
-                        val localDb = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
-                        var changed = false
-                        for (relChild in selfRelSnap.children) {
-                            val peerId = relChild.key ?: continue
-                            if (peerId.isBlank()) continue
-                            val cleanPeerId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(peerId)
-                            if (com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanPeerId) || localDb.isDeviceDeleted(cleanPeerId) || localDb.isDeviceDeleted(peerId)) continue
-                            val role = relChild.child("role").value?.toString() ?: "Member"
-                            val group = relChild.child("group").value?.toString() ?: ("GRP_" + finalId)
-                            val isFriend = role.contains("Friend", ignoreCase = true) || role.contains("Peer", ignoreCase = true) || role.contains("Colleague", ignoreCase = true)
-                            val famRole = if (isFriend) "None" else role
-                            val frRole = if (isFriend) role else "None"
+                    telemetryExecutor.execute {
+                        try {
+                            val localDb = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
+                            var changed = false
+                            for (relChild in selfRelSnap.children) {
+                                val peerId = relChild.key ?: continue
+                                if (peerId.isBlank()) continue
+                                val cleanPeerId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(peerId)
+                                if (com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanPeerId) || localDb.isDeviceDeleted(cleanPeerId) || localDb.isDeviceDeleted(peerId)) continue
+                                val role = relChild.child("role").value?.toString() ?: "Member"
+                                val group = relChild.child("group").value?.toString() ?: ("GRP_" + finalId)
+                                val isFriend = role.contains("Friend", ignoreCase = true) || role.contains("Peer", ignoreCase = true) || role.contains("Colleague", ignoreCase = true)
+                                val famRole = if (isFriend) "None" else role
+                                val frRole = if (isFriend) role else "None"
 
-                            localDb.updateCitizenRole(peerId, famRole, frRole, isFriend, group)
-                            // [Variables] rName | [Constants] None | [Dependencies] DevicePresentationResolver | [Integration Points] LocationRepository self relationships sync
-                            val rName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(context, peerId)
-                            localDb.saveRosterNode(peerId, rName, role, "LIVE", false, isFriend)
-                            changed = true
+                                localDb.updateCitizenRole(peerId, famRole, frRole, isFriend, group)
+                                val rName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(context, peerId)
+                                localDb.saveRosterNode(peerId, rName, role, "LIVE", false, isFriend)
+                                changed = true
+                            }
+                            if (changed) {
+                                updateTargetListeners()
+                            }
+                        } catch (e: Exception) {
+                            SystemLogger.e("LocationRepository", "Self relationships sync failed", e)
                         }
-                        if (changed) {
-                            updateTargetListeners()
-                        }
-                    } catch (e: Exception) {
-                        SystemLogger.e("LocationRepository", "Self relationships sync failed", e)
                     }
                 }
                 override fun onCancelled(err: DatabaseError) {
@@ -1396,31 +1436,26 @@ class LocationRepository(internal val context: Context) {
         lastGeocodeTime = currentTime
         lastGeocodedLocation = currentLocation
 
+        // ⚡ ZERO-BLOCK HOST REFRESH: Push live coordinates immediately using cached/fallback address;
+        // refresh Geocoder asynchronously in background so 2G/3G Geocoder timeouts never stall host device updates.
+        val immediateAddr = cachedHumanAddress ?: String.format(
+            Locale.US, "%.5f° %s, %.5f° %s",
+            kotlin.math.abs(userLocation.latitude), if (userLocation.latitude >= 0) "N" else "S",
+            kotlin.math.abs(userLocation.longitude), if (userLocation.longitude >= 0) "E" else "W"
+        )
+        finalizeLocationPush(userLocation, immediateAddr)
+
         val geocoder = Geocoder(context, Locale.getDefault())
-        
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            var humanAddress: String? = cachedHumanAddress
             try {
                 @Suppress("DEPRECATION")
                 val addresses = geocoder.getFromLocation(userLocation.latitude, userLocation.longitude, 1)
                 if (!addresses.isNullOrEmpty()) {
-                    humanAddress = addresses[0].getAddressLine(0)
-                    cachedHumanAddress = humanAddress
-                } else if (humanAddress.isNullOrBlank()) {
-                    val lat = userLocation.latitude
-                    val lng = userLocation.longitude
-                    humanAddress = String.format(Locale.US, "%.5f° %s, %.5f° %s", kotlin.math.abs(lat), if (lat >= 0) "N" else "S", kotlin.math.abs(lng), if (lng >= 0) "E" else "W")
+                    cachedHumanAddress = addresses[0].getAddressLine(0)
                 }
             } catch (e: Exception) {
-                SystemLogger.e("LocationRepository", "Forensic Geocoding Blocked: ${e.message}")
-                if (humanAddress.isNullOrBlank()) {
-                    val lat = userLocation.latitude
-                    val lng = userLocation.longitude
-                    humanAddress = String.format(Locale.US, "%.5f° %s, %.5f° %s", kotlin.math.abs(lat), if (lat >= 0) "N" else "S", kotlin.math.abs(lng), if (lng >= 0) "E" else "W")
-                }
+                SystemLogger.d("LocationRepository", "Background Geocoding skipped/timed out: ${e.message}")
             }
-            
-            finalizeLocationPush(userLocation, humanAddress)
         }
     }
 

@@ -945,36 +945,21 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
     }
 
     private void showTargetSelector() {
-        List<HistoryViewModel.TrackingTarget> targets = viewModel.getTrackingTargets().getValue();
-        
-        if (targets == null || targets.isEmpty()) {
-            Toast.makeText(this, "Refilling Target Matrix...", Toast.LENGTH_SHORT).show();
-            viewModel.fetchTrackingTargets(this);
-            return;
-        }
-
-        UiArchitect.OptionItem[] options = new UiArchitect.OptionItem[targets.size()];
-        for (int i = 0; i < targets.size(); i++) {
-            HistoryViewModel.TrackingTarget t = targets.get(i);
-            int iconRes = com.jdroidx.jfindme.R.drawable.ic_family_friends;
-            if (t.getRole().equalsIgnoreCase("Host")) {
-                iconRes = android.R.drawable.ic_menu_myplaces;
-            } else if (t.getRole().toUpperCase().contains("CHILD") || t.getRole().toUpperCase().contains("SON") || t.getRole().toUpperCase().contains("DAUGHTER")) {
-                iconRes = com.jdroidx.jfindme.R.drawable.ic_user_profile;
-            }
-            options[i] = new UiArchitect.OptionItem("👤 " + t.getName(), "Role: " + t.getRole() + " • Node: " + t.getUid(), iconRes);
-        }
-
-        UiArchitect.showRichOptionsDialog(this, "Select Tracking Target", options, (index, label) -> {
-            HistoryViewModel.TrackingTarget selected = targets.get(index);
-            currentTargetUid = selected.getUid();
-            currentTargetName = selected.getName();
-            currentTargetAvatarId = selected.getAvatarId();
-            updateTrackLabel();
-            loadHistoryData(DURATIONS[selectedTimeIndex]);
-            updateTimeTileStyles(selectedTimeIndex);
-            Toast.makeText(this, "Target Synchronized: " + currentTargetName, Toast.LENGTH_SHORT).show();
-        });
+        UiArchitect.showConnectedDevicePickerDialog(
+                this,
+                "Select Tracking Target",
+                com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_HISTORY,
+                true,
+                (uid, displayName, roleTitle, avatarId) -> {
+                    currentTargetUid = uid;
+                    currentTargetName = displayName;
+                    currentTargetAvatarId = avatarId;
+                    updateTrackLabel();
+                    loadHistoryData(DURATIONS[selectedTimeIndex]);
+                    updateTimeTileStyles(selectedTimeIndex);
+                    Toast.makeText(this, "Target Synchronized: " + currentTargetName, Toast.LENGTH_SHORT).show();
+                }
+        );
     }
 
     private void updateHistoryTable(List<Map<String, Object>> sessions) {

@@ -433,8 +433,8 @@ class FamilyFriendsViewModel : ViewModel() {
                 continue
             }
 
-            // 🛡️ Scoped connected device visibility: strictly isolate to respective connected peers
-            val inScope = if (isHost) true else (scopedIds.contains(canonicalAgentId) || scopedIds.contains(rawKey))
+            // 🛡️ Scoped connected device visibility: strictly isolate to respective connected peers (Host must also obey scopedIds)
+            val inScope = scopedIds.contains(canonicalAgentId) || scopedIds.contains(rawKey)
             if (!inScope) {
                 continue
             }
@@ -544,7 +544,11 @@ class FamilyFriendsViewModel : ViewModel() {
 
             // [Variables] directHb, rawDirectBattery, lastHeartbeat, batteryPct, isSos, rag, isDeviceOnline, statusLabel | [Constants] None | [Dependencies] safeLong, safeInt, DeviceRagEngine, DatabaseHelper | [Integration Points] FamilyFriendsActivity, DeviceVitalsTable
             // Direct Multi-Path Heartbeat Resolution (Unified Cloud Fan-Out) with Type-Safe Deserialization
-            val directHb = safeLong(nodeSnap.child("device").child("live").child("last_heartbeat"))
+            val resolvedLiveSnap = resolvedDevSnap?.child("device")?.child("live")
+            val directHb = safeLong(resolvedLiveSnap?.child("last_heartbeat"))
+                ?: safeLong(resolvedLiveSnap?.child("timestamp"))
+                ?: safeLong(resolvedLiveSnap?.child("updated_at"))
+                ?: safeLong(nodeSnap.child("device").child("live").child("last_heartbeat"))
                 ?: safeLong(nodeSnap.child("device").child("live").child("timestamp"))
                 ?: safeLong(nodeSnap.child("device").child("live").child("updated_at"))
                 ?: safeLong(nodeSnap.child("telemetry").child("last_heartbeat"))
@@ -553,7 +557,9 @@ class FamilyFriendsViewModel : ViewModel() {
                 ?: safeLong(nodeSnap.child("last_seen"))
                 ?: safeLong(nodeSnap.child("timestamp"))
                 ?: safeLong(nodeSnap.child("updated_at"))
-            val rawDirectBattery = safeInt(nodeSnap.child("device").child("live").child("battery"))
+            val rawDirectBattery = safeInt(resolvedLiveSnap?.child("battery"))
+                ?: safeInt(resolvedLiveSnap?.child("battery_pct"))
+                ?: safeInt(nodeSnap.child("device").child("live").child("battery"))
                 ?: safeInt(nodeSnap.child("device").child("live").child("battery_pct"))
                 ?: safeInt(nodeSnap.child("battery"))
                 ?: safeInt(nodeSnap.child("battery_pct"))
@@ -580,7 +586,16 @@ class FamilyFriendsViewModel : ViewModel() {
             val isSos = telemetrySnap?.child("is_sos")?.getValue(Boolean::class.java)
                 ?: nodeSnap.child("is_sos").getValue(Boolean::class.java)
                 ?: false
-            val rag = com.jdroidx.jfindme.utils.DeviceRagEngine.evaluate(lastHeartbeat, batteryPct, isSos)
+            val permInactiveMs = com.jdroidx.jfindme.utils.RegistryManager.getCriticalOfflineHours(context).toLong().coerceAtLeast(6L) * 24L * 3600_000L
+            val isPermanentInactive = (resolvedDevSnap != null && !resolvedDevSnap.exists() && lastHeartbeat <= 0L) ||
+                (lastHeartbeat > 0L && (now - lastHeartbeat) > permInactiveMs)
+            val rag = com.jdroidx.jfindme.utils.DeviceRagEngine.evaluate(
+                context = context,
+                timestamp = lastHeartbeat,
+                batteryLevel = batteryPct,
+                isSos = isSos,
+                isPermanentInactive = isPermanentInactive
+            )
             val isDeviceOnline = rag.status == com.jdroidx.jfindme.utils.DeviceRagEngine.RagStatus.GREEN
             val statusLabel = rag.statusText
 
@@ -597,9 +612,11 @@ class FamilyFriendsViewModel : ViewModel() {
 
             val assignedZone = localDb.getAssignedSafeZoneForDevice(canonicalAgentId)
             val szName = assignedZone?.get("name")
+                ?: resolvedLiveSnap?.child("current_safe_zone_name")?.getValue(String::class.java)
                 ?: nodeSnap.child("device").child("live").child("current_safe_zone_name").getValue(String::class.java)
                 ?: nodeSnap.child("safe_zone_name").getValue(String::class.java)
             val szAddr = assignedZone?.get("address")
+                ?: resolvedLiveSnap?.child("current_safe_zone_address")?.getValue(String::class.java)
                 ?: nodeSnap.child("device").child("live").child("current_safe_zone_address").getValue(String::class.java)
             val szId = assignedZone?.get("zone_id")
 
@@ -982,17 +999,8 @@ class FamilyFriendsViewModel : ViewModel() {
     }
 
     companion object {
-        fun classifyCategory(role: String, isAdmin: Boolean, isFriend: Boolean): String {
-            val upper = role.uppercase()
-            return when {
-                isFriend || com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(role) -> "FRIEND"
-                upper.contains("SPOUSE") || upper.contains("WIFE") || upper.contains("HUSBAND") || upper.contains("PARTNER") -> "SPOUSE"
-                upper.contains("CHILD") || upper.contains("WARD") || upper.contains("SON") || upper.contains("DAUGHTER") || upper.contains("DEPENDENT") || upper.contains("KID") -> "DEPENDENT_CHILD"
-                isAdmin || upper.contains("CO_GUARDIAN") || upper.contains("CO-GUARDIAN") || upper.contains("GUARDIAN") || upper.contains("FATHER") || upper.contains("MOTHER") || upper.contains("PARENT") || upper.contains("ADMIN") -> "GUARDIAN"
-                upper.contains("FAMILY") || upper.contains("RELATIVE") || upper.contains("SIBLING") || upper.contains("BROTHER") || upper.contains("SISTER") -> "FAMILY_MEMBER"
-                else -> "FRIEND" // Default unclassified members to FRIEND; explicit family/guardian/spouse/child roles go to Family tab
-            }
-        }
+        fun classifyCategory(role: String, isAdmin: Boolean, isFriend: Boolean): String =
+            com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.classifyCategory(role, isAdmin, isFriend)
     }
 
     /**

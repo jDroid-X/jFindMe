@@ -60,6 +60,37 @@ object StealthAlarmSentinelEngine {
     private const val STEALTH_ALARM_REQ_CODE = 8801
     private const val WAKELOCK_TAG = "jFindMe:StealthAlarmSentinelWakeLock"
     private const val WAKELOCK_TIMEOUT_MS = 15_000L // 15s safety cutoff to prevent phantom battery drain
+    const val PREF_LAST_ONLINE_PING_EPOCH = "pref_last_online_ping_epoch"
+
+    /**
+     * Checks if the last online telemetry ping is older than the configured stealth interval (default 60 min).
+     * If overdue (e.g., device slept 3-4+ hours or days and just woke up with connectivity), fires immediately.
+     * Otherwise skips to prevent duplicate wakeups and OEM battery-killer flags.
+     */
+    @JvmStatic
+    fun triggerCatchUpIfOverdue(context: Context, source: String) {
+        val appContext = context.applicationContext ?: context
+        val prefs = appContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("is_decommissioned_by_admin", false) ||
+            prefs.getBoolean("pref_service_halted", false) ||
+            !RegistryManager.isWakeupCatchupEnabled(appContext)) {
+            return
+        }
+        val intervalMins = RegistryManager.getStealthIntervalMins(appContext)
+            .takeIf { it > 0 } ?: BackgroundJobManager.DEFAULT_STEALTH_DORMANT_MINS
+        val intervalMs = intervalMins * 60_000L
+        val lastPingEpoch = prefs.getLong(PREF_LAST_ONLINE_PING_EPOCH, 0L)
+        val now = System.currentTimeMillis()
+        val elapsedMs = now - lastPingEpoch
+
+        if (lastPingEpoch == 0L || elapsedMs >= intervalMs) {
+            SystemLogger.i(TAG, "[$source] Catch-Up Ping TRIGGERED (elapsed=${elapsedMs / 60_000L}m >= threshold=${intervalMins}m).")
+            executeStealthPulseWithWakeLock(appContext) {}
+        } else {
+            val remainingMins = ((intervalMs - elapsedMs) / 60_000L).coerceAtLeast(1L)
+            SystemLogger.d(TAG, "[$source] Catch-Up Ping SKIPPED (elapsed=${elapsedMs / 60_000L}m < ${intervalMins}m). Next in ~${remainingMins}m.")
+        }
+    }
 
     @JvmStatic
     fun scheduleNextStealthPulse(context: Context, customIntervalMins: Long = 0L) {
@@ -83,9 +114,9 @@ object StealthAlarmSentinelEngine {
         val intervalMins = if (customIntervalMins > 0) {
             customIntervalMins
         } else if (isChildMode || isPowerSave) {
-            15L
+            RegistryManager.getStealthChildPowerSaveMins(appContext)
         } else {
-            repo.getStealthIntervalMins().takeIf { it > 0 } ?: 60L
+            repo.getStealthIntervalMins().takeIf { it > 0 } ?: BackgroundJobManager.DEFAULT_STEALTH_DORMANT_MINS
         }
 
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
@@ -210,10 +241,12 @@ object StealthAlarmSentinelEngine {
                     )
                     val result = TelemetryFailoverRouter.dispatchLocationWithFailover(appContext, userLoc)
                     SystemLogger.i(TAG, "Stealth Telemetry Dispatched (${acq.sourceTier}): [${result.routeLabel}] - ${result.detailMessage}")
+                    prefs.edit().putLong(PREF_LAST_ONLINE_PING_EPOCH, System.currentTimeMillis()).apply()
                 } else {
                     com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.dispatchCellularOnlyHeartbeat(
                         appContext, agentId, cellData, "TIER_3_CELLULAR_TOWER"
                     )
+                    prefs.edit().putLong(PREF_LAST_ONLINE_PING_EPOCH, System.currentTimeMillis()).apply()
                 }
 
                 repo.logSecurityEvent("STEALTH_PULSE_SUCCESS", "Alarm pulse executed successfully. Route: ${cellData.operator}", "INFO")

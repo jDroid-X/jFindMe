@@ -468,27 +468,7 @@ class TrackingService : Service() {
         // [Variables]: activeGrp, tombRef, peerId, action | [Constants]: ACTION_MASTER_DATA_UPDATED
         // [Dependencies]: FirebaseComm, AcousticBeaconEngine, DeviceRepository, LocationRepository, RegistryManager
         // [Integration Points]: jFindMeWeb /api/device/delete-everywhere STEP 2 Tombstone Broadcast
-        val activeGrp = RegistryManager.getActiveGroup(applicationContext)
-        if (activeGrp.isNotBlank() && circleTombstoneListener == null) {
-            circleTombstoneRef = FirebaseDatabase.getInstance()
-                .getReference(FirebaseComm.NODE_RELATIONSHIPS)
-                .child(activeGrp)
-                .child("tombstones")
-            circleTombstoneListener = object : ChildEventListener {
-                override fun onChildAdded(snapshot: DataSnapshot, previousChildName: String?) {
-                    handlePeerTombstone(snapshot)
-                }
-                override fun onChildChanged(snapshot: DataSnapshot, previousChildName: String?) {
-                    handlePeerTombstone(snapshot)
-                }
-                override fun onChildRemoved(snapshot: DataSnapshot) {}
-                override fun onChildMoved(snapshot: DataSnapshot, previousChildName: String?) {}
-                override fun onCancelled(error: DatabaseError) {
-                    SystemLogger.w(TAG, "Circle tombstone listener cancelled: ${error.message}")
-                }
-            }
-            circleTombstoneRef?.addChildEventListener(circleTombstoneListener!!)
-        }
+        bindCircleTombstoneListener()
 
         val cmdRef = FirebaseComm.getDeviceRef(localAgentId).child("device").child("remote_command")
         remoteCommandListener = object : ValueEventListener {
@@ -1531,6 +1511,20 @@ class TrackingService : Service() {
                         val lng = snap.child("lng").getValue(Double::class.java)
                         val radius = snap.child("radius").getValue(Double::class.java)
                         
+                        val requesterId = snap.child("requester_id").getValue(String::class.java)
+                            ?: snap.child("creator_id").getValue(String::class.java)
+                        if (!requesterId.isNullOrBlank()) {
+                            val cleanReq = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(requesterId)
+                            if (!com.jdroidx.jfindme.engine.security.PrivacyEngine.isCapabilityAllowedForPeer(
+                                    applicationContext,
+                                    cleanReq,
+                                    com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GEOFENCE
+                                )
+                            ) {
+                                SystemLogger.w(TAG, "GEOFENCE_SYNC_BLOCKED: $cleanReq lacks PERM_GEOFENCE.")
+                                return@forEach
+                            }
+                        }
                         // 🛰️ AUTO-SYNC: Fetch mission data from the group registry
                         processBackgroundSync(requestId, zoneId ?: zoneName, zoneName, groupId, lat, lng, radius)
                     }
@@ -1608,13 +1602,8 @@ class TrackingService : Service() {
             }
         }
         
-        batteryReceiver?.let { 
-            // Register safely
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(it, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                registerReceiver(it, filter)
-            }
+        batteryReceiver?.let {
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(this, it, filter, false)
         }
     }
 
@@ -1647,11 +1636,7 @@ class TrackingService : Service() {
             }
         }
         screenReceiver?.let {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(it, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                registerReceiver(it, filter)
-            }
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(this, it, filter, false)
         }
     }
 
@@ -1757,6 +1742,37 @@ class TrackingService : Service() {
         }
     }
 
+    private var boundTombstoneGroup: String? = null
+
+    private fun bindCircleTombstoneListener() {
+        val activeGrp = RegistryManager.getEffectiveActiveGroup(applicationContext)
+        if (activeGrp.isBlank() || activeGrp == "DEFAULT_GROUP") return
+        if (circleTombstoneListener != null && boundTombstoneGroup == activeGrp) return
+
+        circleTombstoneListener?.let { oldListener ->
+            try { circleTombstoneRef?.removeEventListener(oldListener) } catch (_: Exception) {}
+        }
+        boundTombstoneGroup = activeGrp
+        circleTombstoneRef = FirebaseDatabase.getInstance()
+            .getReference(FirebaseComm.NODE_RELATIONSHIPS)
+            .child(activeGrp)
+            .child("tombstones")
+        circleTombstoneListener = object : ChildEventListener {
+            override fun onChildAdded(snapshot: DataSnapshot, previousChildName: String?) {
+                handlePeerTombstone(snapshot)
+            }
+            override fun onChildChanged(snapshot: DataSnapshot, previousChildName: String?) {
+                handlePeerTombstone(snapshot)
+            }
+            override fun onChildRemoved(snapshot: DataSnapshot) {}
+            override fun onChildMoved(snapshot: DataSnapshot, previousChildName: String?) {}
+            override fun onCancelled(error: DatabaseError) {
+                SystemLogger.w(TAG, "Circle tombstone listener cancelled: ${error.message}")
+            }
+        }
+        circleTombstoneRef?.addChildEventListener(circleTombstoneListener!!)
+    }
+
     /**
      * Processes incoming circle tombstone from /relationships/{groupId}/tombstones/{agentId}.
      * Silences host siren, evicts peer from local SQLite/map cache, and notifies UI within <500ms.
@@ -1805,6 +1821,7 @@ class TrackingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         SystemLogger.i(TAG, "onStartCommand received (flags: $flags, startId: $startId)")
+        bindCircleTombstoneListener()
         if (getSharedPreferences("system_registry", Context.MODE_PRIVATE).getBoolean("is_decommissioned_by_admin", false)) {
             SystemLogger.w(TAG, "🛡️ TrackingService onStartCommand aborted: is_decommissioned_by_admin=true")
             try {

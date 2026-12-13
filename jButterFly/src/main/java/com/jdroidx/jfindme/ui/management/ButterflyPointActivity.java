@@ -354,12 +354,31 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
         // Sync defaults from Settings (RegistryManager)
         double regRadius = RegistryManager.getButterflyArrivalRadius(this);
         if (regRadius > 0) {
-            selectedRadiusMeters = regRadius;
+            double bestRadius = RADII_M[0];
+            double minDiff = Math.abs(regRadius - bestRadius);
+            for (double r : RADII_M) {
+                double diff = Math.abs(regRadius - r);
+                if (diff < minDiff) {
+                    minDiff = diff;
+                    bestRadius = r;
+                }
+            }
+            selectedRadiusMeters = bestRadius;
             refreshRadiusChipStyles();
         }
         int regExpiryHours = RegistryManager.getButterflyExpiryHours(this);
         if (regExpiryHours > 0) {
-            selectedDurationMin = regExpiryHours * 60;
+            int regMin = regExpiryHours * 60;
+            int bestMin = DURATIONS_MIN[0];
+            int minDiff = Math.abs(regMin - bestMin);
+            for (int m : DURATIONS_MIN) {
+                int diff = Math.abs(regMin - m);
+                if (diff < minDiff) {
+                    minDiff = diff;
+                    bestMin = m;
+                }
+            }
+            selectedDurationMin = bestMin;
             refreshChipStyles(durationChips, DURATIONS_MIN, selectedDurationMin);
         }
 
@@ -378,11 +397,7 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
     protected void onStart() {
         super.onStart();
         android.content.IntentFilter filter = new android.content.IntentFilter("com.jdroidx.jfindme.ACTION_BUTTERFLY_STATE_CHANGED");
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(butterflyStateReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(butterflyStateReceiver, filter);
-        }
+        com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(this, butterflyStateReceiver, filter, false);
     }
 
     @Override
@@ -571,12 +586,31 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
         // Sync defaults from Settings (RegistryManager)
         double regRadius = RegistryManager.getButterflyArrivalRadius(this);
         if (regRadius > 0) {
-            selectedRadiusMeters = regRadius;
+            double bestRadius = RADII_M[0];
+            double minDiff = Math.abs(regRadius - bestRadius);
+            for (double r : RADII_M) {
+                double diff = Math.abs(regRadius - r);
+                if (diff < minDiff) {
+                    minDiff = diff;
+                    bestRadius = r;
+                }
+            }
+            selectedRadiusMeters = bestRadius;
             refreshRadiusChipStyles();
         }
         int regExpiryHours = RegistryManager.getButterflyExpiryHours(this);
         if (regExpiryHours > 0) {
-            selectedDurationMin = regExpiryHours * 60;
+            int regMin = regExpiryHours * 60;
+            int bestMin = DURATIONS_MIN[0];
+            int minDiff = Math.abs(regMin - bestMin);
+            for (int m : DURATIONS_MIN) {
+                int diff = Math.abs(regMin - m);
+                if (diff < minDiff) {
+                    minDiff = diff;
+                    bestMin = m;
+                }
+            }
+            selectedDurationMin = bestMin;
             refreshChipStyles(durationChips, DURATIONS_MIN, selectedDurationMin);
         }
                     });

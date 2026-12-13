@@ -9,6 +9,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -22,7 +23,9 @@ import com.jdroidx.jfindme.ui.base.BaseActivityJava;
 import com.jdroidx.jfindme.ui.base.ThemeManager;
 import com.jdroidx.jfindme.ui.base.UiArchitect;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 🛠️ BackgroundJobsConfigDialog: Interactive Management Console for all
@@ -54,6 +57,7 @@ public class BackgroundJobsConfigDialog {
 
     public static void show(BaseActivityJava activity, Runnable onDialogDismissed) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        selectedJobIds.clear();
         Dialog dialog = new Dialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         if (onDialogDismissed != null) {
@@ -123,6 +127,8 @@ public class BackgroundJobsConfigDialog {
         }
     }
 
+    private static final Set<String> selectedJobIds = new HashSet<>();
+
     private static void renderJobList(BaseActivityJava activity, LinearLayout container, Dialog parentDialog) {
         container.removeAllViews();
         List<BackgroundJobManager.JobMetadata> jobs = BackgroundJobManager.INSTANCE.getAllJobs(activity);
@@ -134,6 +140,152 @@ public class BackgroundJobsConfigDialog {
         int textSecondary = ThemeManager.getTextSecondaryColor(themeId);
         int gradStart = ThemeManager.getGradientStart(themeId);
         int gradOverlay = ThemeManager.getGradientOverlayColor(themeId);
+
+        // --- MANDATORY BACKGROUND JOBS MASTER CARD (Tri-State: All / Partial / None) ---
+        int mandatoryTotal = 0;
+        int mandatoryEnabled = 0;
+        for (BackgroundJobManager.JobMetadata j : jobs) {
+            if (j.isMandatory()) {
+                mandatoryTotal++;
+                if (j.isEnabled()) mandatoryEnabled++;
+            }
+        }
+        final boolean allMandatoryOn = (mandatoryTotal > 0 && mandatoryEnabled == mandatoryTotal);
+        final boolean partialMandatory = (mandatoryEnabled > 0 && mandatoryEnabled < mandatoryTotal);
+
+        LinearLayout mandatoryCard = new LinearLayout(activity);
+        mandatoryCard.setOrientation(LinearLayout.VERTICAL);
+        mandatoryCard.setBackground(activity.getSolidDrawable(cardBg, activity.scaleRadius(16)));
+        int mPad = activity.scale(24);
+        mandatoryCard.setPadding(mPad, mPad, mPad, mPad);
+        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mLp.setMargins(0, 0, 0, activity.scale(16));
+        mandatoryCard.setLayoutParams(mLp);
+
+        LinearLayout mTopRow = new LinearLayout(activity);
+        mTopRow.setOrientation(LinearLayout.HORIZONTAL);
+        mTopRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView mStateBadge = new TextView(activity);
+        String triGlyph = allMandatoryOn ? "[✓]" : (partialMandatory ? "[-]" : "[ ]");
+        String triLabel = allMandatoryOn ? "ALL ACTIVE" : (partialMandatory ? "PARTIAL (" + mandatoryEnabled + "/" + mandatoryTotal + ")" : "PAUSED");
+        mStateBadge.setText(triGlyph + " MANDATORY CORE JOBS (" + triLabel + ")");
+        mStateBadge.setTextColor(partialMandatory ? textPrimary : gradStart);
+        mStateBadge.setTextSize(UiArchitect.getResponsiveTextSize(activity, "TEXT_TITLE"));
+        mStateBadge.setTypeface(null, Typeface.BOLD);
+        mStateBadge.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        mTopRow.addView(mStateBadge);
+
+        Switch mandatorySwitch = new Switch(activity);
+        mandatorySwitch.setChecked(allMandatoryOn || partialMandatory);
+        mandatorySwitch.setOnClickListener(v -> {
+            boolean target = !allMandatoryOn;
+            if (!target) {
+                BaseActivityJava.showNestedSafeAlert(activity, new AlertDialog.Builder(activity)
+                        .setTitle("⚠️ Pause All Mandatory Core Jobs?")
+                        .setMessage("Turning off Mandatory Background Jobs may halt live location and SIM tower safety tracking. Continue?")
+                        .setPositiveButton("PAUSE ALL", (d, w) -> {
+                            for (BackgroundJobManager.JobMetadata j : jobs) {
+                                if (j.isMandatory()) {
+                                    BackgroundJobManager.INSTANCE.toggleJobEnabled(activity, j.getJobId(), false);
+                                }
+                            }
+                            renderJobList(activity, container, parentDialog);
+                        })
+                        .setNegativeButton("KEEP ACTIVE", (d, w) -> mandatorySwitch.setChecked(true))
+                        .setOnCancelListener(d -> mandatorySwitch.setChecked(true)));
+            } else {
+                for (BackgroundJobManager.JobMetadata j : jobs) {
+                    if (j.isMandatory()) {
+                        BackgroundJobManager.INSTANCE.toggleJobEnabled(activity, j.getJobId(), true);
+                    }
+                }
+                Toast.makeText(activity, "All Mandatory Core Jobs Activated", Toast.LENGTH_SHORT).show();
+                renderJobList(activity, container, parentDialog);
+            }
+        });
+        mTopRow.addView(mandatorySwitch);
+        mandatoryCard.addView(mTopRow);
+
+        TextView mSub = new TextView(activity);
+        mSub.setText("Selecting toggles all Mandatory Safety Jobs. Unselecting any Mandatory job below switches this header to Partial Select [-].");
+        mSub.setTextColor(textSecondary);
+        mSub.setTextSize(UiArchitect.getResponsiveTextSize(activity, "TEXT_LABEL"));
+        mSub.setPadding(0, activity.scale(6), 0, 0);
+        mandatoryCard.addView(mSub);
+        container.addView(mandatoryCard);
+
+        // --- MULTI-SELECT BATCH BAR ---
+        LinearLayout batchBar = new LinearLayout(activity);
+        batchBar.setOrientation(LinearLayout.HORIZONTAL);
+        batchBar.setGravity(Gravity.CENTER_VERTICAL);
+        batchBar.setPadding(0, 0, 0, activity.scale(16));
+
+        TextView selectAllBtn = new TextView(activity);
+        selectAllBtn.setText(selectedJobIds.size() == jobs.size() ? "☐ Unselect All" : "☑ Select All");
+        selectAllBtn.setTextColor(gradStart);
+        selectAllBtn.setTextSize(UiArchitect.getResponsiveTextSize(activity, "TEXT_LABEL"));
+        selectAllBtn.setTypeface(null, Typeface.BOLD);
+        selectAllBtn.setPadding(0, 0, activity.scale(18), 0);
+        selectAllBtn.setOnClickListener(v -> {
+            if (selectedJobIds.size() == jobs.size()) {
+                selectedJobIds.clear();
+            } else {
+                for (BackgroundJobManager.JobMetadata j : jobs) selectedJobIds.add(j.getJobId());
+            }
+            renderJobList(activity, container, parentDialog);
+        });
+        batchBar.addView(selectAllBtn);
+
+        TextView enableSelBtn = new TextView(activity);
+        enableSelBtn.setText("▶ Enable (" + selectedJobIds.size() + ")");
+        enableSelBtn.setTextColor(gradStart);
+        enableSelBtn.setTextSize(UiArchitect.getResponsiveTextSize(activity, "TEXT_LABEL"));
+        enableSelBtn.setTypeface(null, Typeface.BOLD);
+        enableSelBtn.setPadding(0, 0, activity.scale(18), 0);
+        enableSelBtn.setOnClickListener(v -> {
+            if (selectedJobIds.isEmpty()) return;
+            for (String id : selectedJobIds) {
+                BackgroundJobManager.INSTANCE.toggleJobEnabled(activity, id, true);
+            }
+            Toast.makeText(activity, "Enabled " + selectedJobIds.size() + " selected job(s)", Toast.LENGTH_SHORT).show();
+            renderJobList(activity, container, parentDialog);
+        });
+        batchBar.addView(enableSelBtn);
+
+        TextView pauseSelBtn = new TextView(activity);
+        pauseSelBtn.setText("⏸ Pause (" + selectedJobIds.size() + ")");
+        pauseSelBtn.setTextColor(textSecondary);
+        pauseSelBtn.setTextSize(UiArchitect.getResponsiveTextSize(activity, "TEXT_LABEL"));
+        pauseSelBtn.setTypeface(null, Typeface.BOLD);
+        pauseSelBtn.setOnClickListener(v -> {
+            if (selectedJobIds.isEmpty()) return;
+            boolean includesMandatory = false;
+            for (BackgroundJobManager.JobMetadata j : jobs) {
+                if (j.isMandatory() && selectedJobIds.contains(j.getJobId())) {
+                    includesMandatory = true;
+                    break;
+                }
+            }
+            Runnable doPauseBatch = () -> {
+                for (String id : selectedJobIds) {
+                    BackgroundJobManager.INSTANCE.toggleJobEnabled(activity, id, false);
+                }
+                Toast.makeText(activity, "Paused " + selectedJobIds.size() + " selected job(s)", Toast.LENGTH_SHORT).show();
+                renderJobList(activity, container, parentDialog);
+            };
+            if (includesMandatory) {
+                BaseActivityJava.showNestedSafeAlert(activity, new AlertDialog.Builder(activity)
+                        .setTitle("⚠️ Pause Selected Mandatory Jobs?")
+                        .setMessage("Your selection includes Mandatory Core Safety jobs. Pausing them may halt background location or SIM tower tracking. Continue?")
+                        .setPositiveButton("PAUSE SELECTED", (d, w) -> doPauseBatch.run())
+                        .setNegativeButton("CANCEL", null));
+            } else {
+                doPauseBatch.run();
+            }
+        });
+        batchBar.addView(pauseSelBtn);
+        container.addView(batchBar);
 
         String lastCat = "";
         for (BackgroundJobManager.JobMetadata job : jobs) {
@@ -158,10 +310,19 @@ public class BackgroundJobsConfigDialog {
             cardLp.setMargins(0, 0, 0, activity.scale(20));
             card.setLayoutParams(cardLp);
 
-            // Job Title + Switch + Status Pill
+            // Job Checkbox (Multi-Select) + Title + Switch
             LinearLayout topRow = new LinearLayout(activity);
             topRow.setOrientation(LinearLayout.HORIZONTAL);
             topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            CheckBox multiSelectBox = new CheckBox(activity);
+            multiSelectBox.setChecked(selectedJobIds.contains(job.getJobId()));
+            multiSelectBox.setOnCheckedChangeListener((btn, isChecked) -> {
+                if (isChecked) selectedJobIds.add(job.getJobId());
+                else selectedJobIds.remove(job.getJobId());
+                renderJobList(activity, container, parentDialog);
+            });
+            topRow.addView(multiSelectBox);
 
             TextView jobTitle = new TextView(activity);
             jobTitle.setText(job.getTitle());
@@ -203,8 +364,18 @@ public class BackgroundJobsConfigDialog {
             desc.setText(job.getDescription());
             desc.setTextColor(textSecondary);
             desc.setTextSize(UiArchitect.getResponsiveTextSize(activity, "TEXT_BODY"));
-            desc.setPadding(0, activity.scale(8), 0, activity.scale(10));
+            desc.setPadding(0, activity.scale(8), 0, activity.scale(6));
             card.addView(desc);
+
+            if (job.getLinkedSettingsSummary() != null && !job.getLinkedSettingsSummary().isEmpty()) {
+                TextView linkedView = new TextView(activity);
+                linkedView.setText("🔗 " + job.getLinkedSettingsSummary());
+                linkedView.setTextColor(gradStart);
+                linkedView.setTextSize(UiArchitect.getResponsiveTextSize(activity, "TEXT_LABEL"));
+                linkedView.setTypeface(null, Typeface.ITALIC);
+                linkedView.setPadding(0, 0, 0, activity.scale(10));
+                card.addView(linkedView);
+            }
 
             // Telemetry Status Details (Frequency & Last Executed)
             LinearLayout statsRow = new LinearLayout(activity);

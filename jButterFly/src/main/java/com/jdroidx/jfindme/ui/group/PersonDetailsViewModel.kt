@@ -205,7 +205,11 @@ class PersonDetailsViewModel : ViewModel() {
     fun fetchLocalRoster(context: Context) {
         viewModelScope.launch(Dispatchers.IO) {
             val localDb = DeviceRepository.getInstance(context)
-            _rosterLiveData.postValue(localDb.getOfflineRoster())
+            val scopedRoster = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.filterRosterMapsByScope(
+                context,
+                localDb.getOfflineRoster()
+            )
+            _rosterLiveData.postValue(scopedRoster)
         }
     }
 
@@ -242,7 +246,11 @@ class PersonDetailsViewModel : ViewModel() {
             FirebaseComm.logChange(targetUid, FirebaseComm.LOG_ITEM_FAMILY_FRIENDS, "ROLE_UPDATE", targetUid, mapOf("role_family" to famRole, "role_friend" to frRole, "isFriend" to isFriend))
             
             // 3. Refresh Roster
-            _rosterLiveData.postValue(localDb.getOfflineRoster())
+            val scopedRoster = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.filterRosterMapsByScope(
+                context,
+                localDb.getOfflineRoster()
+            )
+            _rosterLiveData.postValue(scopedRoster)
         }
     }
 
@@ -345,8 +353,8 @@ class PersonDetailsViewModel : ViewModel() {
                 FirebaseComm.getProfileRef(finalTargetId).updateChildren(profileSync)
                 
                 // Push lean reference + role/ACL to Group Roster if active
-                val myGrp = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE).getString("active_group", null)
-                if (myGrp != null) {
+                val myGrp = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context)
+                if (myGrp.isNotBlank() && myGrp != "DEFAULT_GROUP") {
                     val rosterUpdate = mapOf(
                         "device_ref" to "${FirebaseComm.NODE_DEVICES}/$finalTargetId",
                         "role" to (sRole ?: "Member"),

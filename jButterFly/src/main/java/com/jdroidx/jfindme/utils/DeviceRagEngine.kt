@@ -42,7 +42,8 @@ object DeviceRagEngine {
         isSos: Boolean = false,
         isDeleted: Boolean = false,
         isGhost: Boolean = false,
-        isPendingUnlink: Boolean = false
+        isPendingUnlink: Boolean = false,
+        isPermanentInactive: Boolean = false
     ): EvaluationResult {
         return evaluate(
             context = com.jdroidx.jfindme.JFindMeApplication.getContext(),
@@ -51,7 +52,8 @@ object DeviceRagEngine {
             isSos = isSos,
             isDeleted = isDeleted,
             isGhost = isGhost,
-            isPendingUnlink = isPendingUnlink
+            isPendingUnlink = isPendingUnlink,
+            isPermanentInactive = isPermanentInactive
         )
     }
 
@@ -64,7 +66,8 @@ object DeviceRagEngine {
         isSos: Boolean = false,
         isDeleted: Boolean = false,
         isGhost: Boolean = false,
-        isPendingUnlink: Boolean = false
+        isPendingUnlink: Boolean = false,
+        isPermanentInactive: Boolean = false
     ): EvaluationResult {
         if (isPendingUnlink) {
             return EvaluationResult(
@@ -72,6 +75,17 @@ object DeviceRagEngine {
                 statusColor = RagStatus.GREY.colorInt,
                 statusText = "⏳ UNLINK REQUESTED (PARKED)",
                 cardAlpha = 0.55f,
+                isDesaturated = true,
+                strokeColor = Color.parseColor("#64748B")
+            )
+        }
+
+        if (isPermanentInactive) {
+            return EvaluationResult(
+                status = RagStatus.GREY,
+                statusColor = RagStatus.GREY.colorInt,
+                statusText = "⚪ PERMANENT INACTIVE",
+                cardAlpha = 0.50f,
                 isDesaturated = true,
                 strokeColor = Color.parseColor("#64748B")
             )

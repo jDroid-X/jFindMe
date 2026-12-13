@@ -62,6 +62,7 @@ public class UiConfigActivity extends BaseActivityJava {
         subtitle.setAlpha(0.8f);
         UiArchitect.applyText(this, subtitle, "TEXT_SUB");
         header.addView(subtitle);
+        applyGlobalHeaderGeometry(header);
         
         mainRoot.addView(header);
 
@@ -922,8 +923,10 @@ public class UiConfigActivity extends BaseActivityJava {
             if (isSystemThemeActive) return;
             rbSystemTheme.setChecked(true);
             rbGlobalAesthetic.setChecked(false);
-            com.jdroidx.jfindme.ui.base.ThemeManager.setSystemDefaultMode(this);
-            AngelLoad.engage(this, "RESETTING TO ANDROID OS DEFAULT THEME...", this::safeRecreate);
+            AngelLoad.engage(this, "RESETTING TO ANDROID OS DEFAULT THEME...", () -> {
+                com.jdroidx.jfindme.ui.base.ThemeManager.setSystemDefaultMode(this);
+                safeRecreate();
+            });
         };
         systemThemeCard.setOnClickListener(selectSystemDefault);
         rbSystemTheme.setOnClickListener(selectSystemDefault);
@@ -932,8 +935,10 @@ public class UiConfigActivity extends BaseActivityJava {
             if (!isSystemThemeActive && selectedBaseTheme == com.jdroidx.jfindme.ui.base.ThemeManager.THEME_SILVER_SLATE) return;
             rbGlobalAesthetic.setChecked(true);
             rbSystemTheme.setChecked(false);
-            com.jdroidx.jfindme.ui.base.ThemeManager.setGlobalAestheticMode(this, true);
-            AngelLoad.engage(this, "APPLYING SILVER SLATE GLOBAL AESTHETIC...", this::safeRecreate);
+            AngelLoad.engage(this, "APPLYING SILVER SLATE GLOBAL AESTHETIC...", () -> {
+                com.jdroidx.jfindme.ui.base.ThemeManager.setGlobalAestheticMode(this, true);
+                safeRecreate();
+            });
         };
         aestheticSyncCard.setOnClickListener(selectGlobalAesthetic);
         rbGlobalAesthetic.setOnClickListener(selectGlobalAesthetic);
@@ -1238,8 +1243,12 @@ public class UiConfigActivity extends BaseActivityJava {
         UiArchitect.applyCard(this, container, "CARD_STANDARD");
         UiArchitect.DesignStage stage = UiArchitect.getStage(this);
         Integer currentTheme = viewModel.getThemeId().getValue();
+        int idxVal = currentTheme != null ? currentTheme : com.jdroidx.jfindme.ui.base.ThemeManager.THEME_SILVER_SLATE;
+        String activeLabel = com.jdroidx.jfindme.ui.base.ThemeManager.isSystemThemeId(idxVal)
+                ? (idxVal == com.jdroidx.jfindme.ui.base.ThemeManager.THEME_OS_DARK ? "Android OS Dark (101)" : "Android OS Light (100)")
+                : com.jdroidx.jfindme.ui.base.ThemeManager.THEME_NAMES[com.jdroidx.jfindme.ui.base.ThemeManager.clampToManualThemeId(idxVal)] + " (" + idxVal + ")";
         String[][] data = {
-            {"Themed Control Tint (Theme Index: " + (currentTheme != null ? currentTheme : 0) + ")", "LIBERAL"},
+            {"Themed Control Tint (" + activeLabel + ")", "LIBERAL"},
             {"High-Contrast Widget Tints (80% Luminance)", "STANDARD"},
             {"Balanced Widget Intensity (Baseline)", "COMPACT"},
             {"Subtle Micro-Controls (Narrow Tints)", "SLIM"},

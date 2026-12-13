@@ -123,8 +123,9 @@ public class JFindMeApplication extends Application {
 
         try {
             com.google.firebase.database.FirebaseDatabase fb = com.google.firebase.database.FirebaseDatabase.getInstance();
+            long rtdbCacheBytes = com.jdroidx.jfindme.utils.RegistryManager.getRtdbCacheSizeMb(this) * 1024L * 1024L;
             fb.setPersistenceEnabled(true);
-            fb.setPersistenceCacheSizeBytes(4 * 1024 * 1024L);
+            fb.setPersistenceCacheSizeBytes(rtdbCacheBytes);
             fb.purgeOutstandingWrites();
         } catch (Exception e) {}
         

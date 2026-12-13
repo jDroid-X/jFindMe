@@ -371,30 +371,7 @@ public class NotifActivity extends BaseActivityJava {
                 if (req.get("polygon_points") != null) polyJson = req.get("polygon_points");
                 else if (req.get("polygonPointsJson") != null) polyJson = req.get("polygonPointsJson");
             }
-            com.jdroidx.jfindme.data.repository.DeviceRepository db = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(NotifActivity.this);
-            android.content.ContentValues v = new android.content.ContentValues();
-            v.put("zone_id", cleanZoneId); v.put("name", name); v.put("lat", reqLat); v.put("lng", reqLng); v.put("radius", reqRad); v.put("st_sync_state", "ACCEPTED");
-            v.put("dwell_minutes", dwellMinutes);
-            if (!polyJson.isEmpty()) v.put("polygon_points", polyJson);
-            v.put("flag_a", 1); v.put("flag_b", 1);
-            db.saveSafeZone(v);
-            
-            com.jdroidx.jfindme.engine.location.GeofenceHelper helper = new com.jdroidx.jfindme.engine.location.GeofenceHelper(NotifActivity.this);
-            String myUid = com.google.firebase.auth.FirebaseAuth.getInstance().getUid();
-            if (myUid == null || myUid.isEmpty()) {
-                myUid = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(NotifActivity.this);
-            }
-            helper.addGeofence(cleanZoneId + (myUid != null ? "___" + myUid : ""), reqLat, reqLng, reqRad.floatValue(), dwellMinutes);
-            
-            if (myUid != null) {
-                final String currentIdentity = myUid;
-                com.jdroidx.jfindme.data.remote.FirebaseComm.resolveHardwareIdentity(currentIdentity, agentId -> {
-                    String finalId = agentId != null ? agentId : currentIdentity;
-                    String cleanReqId = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(reqId);
-                    com.jdroidx.jfindme.data.remote.FirebaseComm.getDevicesRef().child(finalId).child("Identity").child("geofence_sync_requests").child(cleanReqId).child("status").setValue("SYNC_CONFIRMED");
-                    return null;
-                });
-            }
+            activateSyncedSafeZone(cleanZoneId, name, reqLat, reqLng, reqRad, dwellMinutes, polyJson, reqId);
             Toast.makeText(NotifActivity.this, "Safe Zone '" + name + "' activated on hardware! ✅", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -432,30 +409,7 @@ public class NotifActivity extends BaseActivityJava {
                             String polyJson = snap.child("polygonPointsJson").getValue(String.class);
                             if (polyJson == null) polyJson = snap.child("polygon_points").getValue(String.class);
 
-                            com.jdroidx.jfindme.data.repository.DeviceRepository db = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(NotifActivity.this);
-                            android.content.ContentValues v = new android.content.ContentValues();
-                            v.put("zone_id", cleanZoneId); v.put("name", name); v.put("lat", lat); v.put("lng", lng); v.put("radius", rad); v.put("st_sync_state", "ACCEPTED");
-                            v.put("dwell_minutes", dwellMinutes);
-                            if (polyJson != null && !polyJson.isEmpty()) v.put("polygon_points", polyJson);
-                            v.put("flag_a", 1); v.put("flag_b", 1);
-                            db.saveSafeZone(v);
-                            
-                            com.jdroidx.jfindme.engine.location.GeofenceHelper helper = new com.jdroidx.jfindme.engine.location.GeofenceHelper(NotifActivity.this);
-                            String myUid = com.google.firebase.auth.FirebaseAuth.getInstance().getUid();
-                            if (myUid == null || myUid.isEmpty()) {
-                                myUid = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(NotifActivity.this);
-                            }
-                            helper.addGeofence(cleanZoneId + (myUid != null ? "___" + myUid : ""), lat, lng, rad.floatValue(), dwellMinutes);
-                            
-                            if (myUid != null) {
-                                final String currentIdentity = myUid;
-                                com.jdroidx.jfindme.data.remote.FirebaseComm.resolveHardwareIdentity(currentIdentity, agentId -> {
-                                    String finalId = agentId != null ? agentId : currentIdentity;
-                                    String cleanReqId = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(reqId);
-                                    com.jdroidx.jfindme.data.remote.FirebaseComm.getDevicesRef().child(finalId).child("Identity").child("geofence_sync_requests").child(cleanReqId).child("status").setValue("SYNC_CONFIRMED");
-                                    return null;
-                                });
-                            }
+                            activateSyncedSafeZone(cleanZoneId, name, lat, lng, rad, dwellMinutes, polyJson, reqId);
                             Toast.makeText(NotifActivity.this, "Safe Zone '" + name + "' activated on hardware! ✅", Toast.LENGTH_SHORT).show();
                         }
                     }
@@ -503,6 +457,42 @@ public class NotifActivity extends BaseActivityJava {
     // [Constants] ACTION_MASTER_DATA_UPDATED
     // [Dependencies] BaseActivityJava, NotifViewModel
     // [Integration Points] NotifActivity, AlertManager, TrackingService, PairingRepository
+    /** Shared OOPS helper to persist, register, and confirm an accepted SafeZone sync request. */
+    private void activateSyncedSafeZone(String cleanZoneId, String name, double lat, double lng, double rad,
+                                        int dwellMinutes, String polyJson, String reqId) {
+        com.jdroidx.jfindme.data.repository.DeviceRepository db = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(NotifActivity.this);
+        android.content.ContentValues v = new android.content.ContentValues();
+        v.put("zone_id", cleanZoneId);
+        v.put("name", name);
+        v.put("lat", lat);
+        v.put("lng", lng);
+        v.put("radius", rad);
+        v.put("st_sync_state", "ACCEPTED");
+        v.put("dwell_minutes", dwellMinutes);
+        if (polyJson != null && !polyJson.isEmpty()) v.put("polygon_points", polyJson);
+        v.put("flag_a", 1);
+        v.put("flag_b", 1);
+        db.saveSafeZone(v);
+
+        com.jdroidx.jfindme.engine.location.GeofenceHelper helper = new com.jdroidx.jfindme.engine.location.GeofenceHelper(NotifActivity.this);
+        String myUid = com.google.firebase.auth.FirebaseAuth.getInstance().getUid();
+        if (myUid == null || myUid.isEmpty()) {
+            myUid = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(NotifActivity.this);
+        }
+        helper.addGeofence(cleanZoneId + (myUid != null ? "___" + myUid : ""), lat, lng, (float) rad, dwellMinutes);
+
+        if (myUid != null) {
+            final String currentIdentity = myUid;
+            com.jdroidx.jfindme.data.remote.FirebaseComm.resolveHardwareIdentity(currentIdentity, agentId -> {
+                String finalId = agentId != null ? agentId : currentIdentity;
+                String cleanReqId = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(reqId);
+                com.jdroidx.jfindme.data.remote.FirebaseComm.getDevicesRef().child(finalId).child("Identity")
+                    .child("geofence_sync_requests").child(cleanReqId).child("status").setValue("SYNC_CONFIRMED");
+                return null;
+            });
+        }
+    }
+
     @Override
     protected void onMasterDataUpdated(String category, String changeType, String entityId, String senderId) {
         super.onMasterDataUpdated(category, changeType, entityId, senderId);

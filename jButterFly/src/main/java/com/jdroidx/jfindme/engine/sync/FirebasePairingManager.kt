@@ -80,18 +80,38 @@ object FirebasePairingManager {
 
 
 
-    // [Variables] auth, onReady | [Constants] None | [Dependencies] FirebaseAuth, SystemLogger | [Integration Points] startHostPairingSession, requestJoinGroup
-    private fun ensureAuthReady(onReady: (Boolean) -> Unit) {
+    // [Variables] context, hardwareId, domain | [Constants] None | [Dependencies] RegistryManager | [Integration Points] ensureNodeAuthReady, AuthActivity.performAutoSetup
+    @JvmStatic
+    fun buildNodeEmail(context: android.content.Context, hardwareId: String): String {
+        val domain = com.jdroidx.jfindme.utils.RegistryManager.getEnterpriseDomain(context)
+        return "node_${hardwareId.lowercase()}@$domain"
+    }
+
+    @JvmStatic
+    fun buildNodePassword(hardwareId: String): String {
+        return "PassCode${hardwareId.lowercase()}!"
+    }
+
+    // [Variables] auth, localHardwareId, email, pass, onReady | [Constants] None | [Dependencies] FirebaseAuth, DeviceIdentityHelper, SystemLogger | [Integration Points] startHostPairingSession, requestJoinGroup, SplashActivity
+    @JvmStatic
+    fun ensureNodeAuthReady(context: android.content.Context, onReady: (Boolean) -> Unit) {
         val auth = FirebaseAuth.getInstance()
-        if (auth.currentUser != null) {
+        if (auth.currentUser != null && !auth.currentUser!!.isAnonymous) {
             onReady(true)
             return
         }
-        auth.signInAnonymously()
+        val localHardwareId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+        val email = buildNodeEmail(context, localHardwareId)
+        val pass = buildNodePassword(localHardwareId)
+        auth.signInWithEmailAndPassword(email, pass)
             .addOnSuccessListener { onReady(true) }
-            .addOnFailureListener { ex ->
-                SystemLogger.e(TAG, "Anonymous FirebaseAuth failed for pairing: ${ex.message}")
-                onReady(false)
+            .addOnFailureListener {
+                auth.createUserWithEmailAndPassword(email, pass)
+                    .addOnSuccessListener { onReady(true) }
+                    .addOnFailureListener { createEx ->
+                        SystemLogger.e(TAG, "Node FirebaseAuth failed ($email): ${createEx.message}")
+                        onReady(auth.currentUser != null)
+                    }
             }
     }
 
@@ -103,10 +123,10 @@ object FirebasePairingManager {
      * arrive as null (defaulting to "Friends") before the write fully propagated.
      */
     fun startHostPairingSession(context: android.content.Context, onCodeGenerated: (Bitmap?, String) -> Unit, onChildRequestReceived: (String, String, String) -> Unit) {
-        ensureAuthReady { authed ->
+        ensureNodeAuthReady(context) { authed ->
             if (!authed) {
                 onCodeGenerated(null, "")
-                return@ensureAuthReady
+                return@ensureNodeAuthReady
             }
             val finalHostId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
             val inviteCode = generateSecureToken()
@@ -178,10 +198,10 @@ object FirebasePairingManager {
             return
         }
 
-        ensureAuthReady { authed ->
+        ensureNodeAuthReady(context) { authed ->
             if (!authed) {
                 onStatusUpdate(false, "Authentication required for cloud pairing. Please check network.")
-                return@ensureAuthReady
+                return@ensureNodeAuthReady
             }
             val finalChildId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
             val dbHelper = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
@@ -270,8 +290,8 @@ object FirebasePairingManager {
                 val cleanInviteCode = FirebaseComm.sanitizePathKey(inviteCode)
 
                 // 🛡️ SSOT Role-Option Data Isolation: Compute least-privilege bitmask from chosen roles
-                val hostToChildMask = com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(childRole)
-                val childToHostMask = com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(hostRole)
+                val hostToChildMask = com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(childRole, context)
+                val childToHostMask = com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(hostRole, context)
                 val hostToChildMaskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(hostToChildMask)
                 val childToHostMaskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(childToHostMask)
                 val isFriendLink = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(childRole) ||
@@ -514,7 +534,7 @@ object FirebasePairingManager {
                             com.jdroidx.jfindme.utils.RegistryManager.upsertRelativeRole(context, finalChildId, hostId, finalHostRole)
 
                             val childToHostMaskHex = com.jdroidx.jfindme.engine.security.PrivacyEngine.formatPermissionsMask(
-                                com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(finalHostRole)
+                                com.jdroidx.jfindme.engine.security.PrivacyEngine.resolveDefaultPermissionsMaskForRole(finalHostRole, context)
                             )
                             val scopeLabel = if (com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(finalChildRole) ||
                                 com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(finalHostRole)) "DIRECT_PAIR_ONLY" else "CIRCLE"

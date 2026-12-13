@@ -81,4 +81,27 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
             _obfuscationRadius.postValue(radiusMeters)
         }
     }
+
+    fun getDynamicConfigLong(key: String, defaultValue: Long): Long {
+        return com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(getApplication())
+            .getDynamicConfigLong(key, defaultValue)
+    }
+
+    fun setDynamicConfig(key: String, value: String, description: String, updatedBy: Long = 0L) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(getApplication())
+                    .setDynamicConfig(key, value, description, updatedBy)
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun updateSelfRoleEntity(selfAgent: String, role: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(getApplication())
+                    .updateUnifiedEntity(selfAgent, null, null, role, null)
+            } catch (_: Exception) {}
+        }
+    }
 }

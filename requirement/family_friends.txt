@@ -59,3 +59,25 @@ For full hierarchical decomposition (`ROOT ⊃ BR ⊃ EL ⊃ FE ⊃ BE ⊃ DB`) 
 - **Stage-Invariant Member Avatars (`BR2.1`)**: Roster avatars in `FamilyFriendsActivity` MUST remain stage-invariant (`UiArchitect.getUniversalAvatarSize(ctx)` = `44dp` `dpToPx`, decoupled from `UiScalingMatrixTable.iconScale`) across `LIBERAL <-> ULTRA_SLIM`.
 - **Unified Vector Pencil Edit Icon (`BR2.2`)**: Replaced legacy `android.R.drawable.ic_menu_edit` (`L1042`) with `com.jdroidx.jfindme.R.drawable.ic_edit` (24dp Material pencil vector) with uniform stage-scaled sizing and WCAG contrast tinting (`ThemeManager.getContrastTextColor`).
 - **Safe Dialogs & Theme Polarity (`BR1 & BR2.3`)**: Migrate remaining `13` raw `AlertDialog.Builder` sites in `FamilyFriendsActivity` through `BaseActivityJava.showSafeDialog()` + `applyDialogTheme()` to guarantee Day/Night contrast and prevent `BadTokenException` on rotation.
+
+---
+
+## ConnectedDeviceCatalog OOPS MVC SSOT, Strict Circle Segregation & Editable Settings Addendum (Phase 25)
+- **Single Source of Truth (`ConnectedDeviceCatalog.kt`)**: Unified `ConnectedDeviceItem` + `ConnectedDeviceCatalog` (`classifyCategory`, `getCategoryDisplayTitle`, `getCategoryRank`, `getScopedConnectedDevices`, `groupByCategory`, `filterRosterMapsByScope`) eliminates duplicate roster grouping/filtering across `FamilyFriendsViewModel`, `FamilyFriendsActivity`, `NetworkGatewayActivity`, `GroupViewModel`, `PersonDetailsViewModel`, `GeofenceViewModel`/`GeofenceActivity`, `EmergencyAlertHelper`, `HistoryViewModel`, `ButterflyPointViewModel`/`ButterflyPointDialog`, `MapViewModel`, `MapActivity`, `LocationRepository`, `TrackingService`, and `DeviceSharingOrchestrator`.
+- **Zero Cross-Connection / No Host Bypass**: Removed `if (isHost)` `scopedIds`/`getOfflineRoster()` bypasses in `FamilyFriendsViewModel`, `FamilyFriendsActivity`, `NetworkGatewayActivity`, `LocationRepository`, `GroupViewModel`, and `PersonDetailsViewModel`. Enforced `DatabaseHelper` SQLite `FRIENDS` exclusion guards (`isDevicePairedWith`, `getConnectedDeviceIds`) and blocked `DIRECT_PAIR_ONLY` transitive Friend sharing in `DeviceSharingOrchestrator`.
+- **Unified Role Classification**: Standardized `PrivacyEngine.isFriendOrRestrictedRole` and `ConnectedDeviceCatalog.classifyCategory` (`FAMILY_MEMBER` -> `FAMILY`; `FRIEND`/`COLLEAGUE`/`PEER` -> `FRIENDS`) across UI, Map filters, Geofence, Siren, and History.
+- **5 Editable Settings Keys (`RegistryManager` / `SettingsActivity` / `SettingsHierarchyRegistry`)**:
+  1. `KEY_FRIEND_DEFAULT_PERM_MASK` (`pref_friend_default_perm_mask`)
+  2. `KEY_BLOCK_FRIEND_TRANSITIVE_SHARE` (`pref_block_friend_transitive_share`)
+  3. `KEY_STRICT_ROSTER_SCOPE` (`pref_strict_roster_scope`)
+  4. `KEY_SAFEZONE_FAMILY_ONLY` (`pref_safezone_family_only`)
+  5. `KEY_SIREN_FAMILY_ONLY` (`pref_siren_family_only`)
+- **Build-Time Regression Lock**: Stage-20 automated invariants in `scripts/audit_permissions_and_contracts.py` (`preBuild -> verifyEnterpriseContracts` with `isIgnoreExitValue = false`).
+
+---
+
+## Phase 26 Scale, Handshake & Schema Segregation Addendum
+- **2-Phase Reciprocal Handshake (`PairingRepository.kt`)**: Split `executeFamilyHandshake` into Phase 1 (`direct_pairs`, `members`, host `relationships`) and Phase 2 (`devices/$cleanTarget/relationships/$cleanHost`) without unauthorized cross-device `Identity/valid_linked_agents` writes.
+- **Strict RTDB Rules Target (`firebase/firebase.json`, `database.rules.json`, `firebase/database.rules.json`)**: Aligned Firebase rules target to `database.rules.json`, restricted `pairing_requests/$requestId`, `devices/$agentId/commands_ack`, `butterfly_points/$pointId`, and locked root `/safe_zones`, `/geofences`, `/locations`, `/system_audit`, `/system_settings`, `/config`, and `/Version_Update`.
+- **SQLite Group & Circle Type Isolation (`DeviceSharingTable.kt`, `DatabaseHelper.kt`, `GeofenceViewModel.kt`)**: Added `group_id` and `circle_type` columns (with `ALTER TABLE` migration) to `device_sharing`, updated `upsertDeviceSharing` & `getOfflineRoster` (`JOIN group_members`), and added `isAgentIdDecommissioned` / `isDeviceDeleted` + `is_friend`/`circle_type` checks in `GeofenceViewModel.syncCloudRosterRegistry`.
+- **Host Bypass Elimination (`FamilyFriendsViewModel.kt`)**: Removed `if (isHost) true` bypass on `scopedIds`.

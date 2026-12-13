@@ -139,12 +139,18 @@ object PrivacyEngine {
      * SSOT Role-to-Permission-Mask resolver: enforces least-privilege sharing based on the chosen pairing option.
      */
     @JvmStatic
-    fun resolveDefaultPermissionsMaskForRole(role: String?): Int {
+    @JvmOverloads
+    fun resolveDefaultPermissionsMaskForRole(role: String?, context: Context? = null): Int {
         val roleNorm = role?.trim()?.lowercase(java.util.Locale.US) ?: ""
         return when {
             roleNorm.contains("close friend") -> PERM_GPS or PERM_HISTORY
             roleNorm.contains("friend") || roleNorm.contains("guest") || roleNorm.contains("temp") ||
-                roleNorm.contains("colleague") || roleNorm.contains("peer") || roleNorm.contains("neighbor") -> PERM_GPS
+                roleNorm.contains("colleague") || roleNorm.contains("peer") || roleNorm.contains("neighbor") -> {
+                if (context != null) {
+                    val configured = com.jdroidx.jfindme.utils.RegistryManager.getFriendDefaultPermMask(context)
+                    parsePermissionsMask(configured, role)
+                } else PERM_GPS
+            }
             roleNorm.contains("child") || roleNorm.contains("kid") || roleNorm.contains("dependent") -> PERM_GPS or PERM_GEOFENCE
             roleNorm.contains("spouse") || roleNorm.contains("partner") || roleNorm.contains("guardian") ||
                 roleNorm.contains("parent") || roleNorm.contains("owner") || roleNorm.contains("admin") ||
@@ -169,7 +175,8 @@ object PrivacyEngine {
     fun formatPermissionsMask(mask: Int): String = String.format(java.util.Locale.US, "0x%02X", mask)
 
     @JvmStatic
-    fun parsePermissionsMask(raw: Any?, fallbackRole: String? = null): Int {
+    @JvmOverloads
+    fun parsePermissionsMask(raw: Any?, fallbackRole: String? = null, context: Context? = null): Int {
         val str = raw?.toString()?.trim()
         if (!str.isNullOrEmpty()) {
             try {
@@ -180,7 +187,7 @@ object PrivacyEngine {
                 }
             } catch (_: Exception) {}
         }
-        return resolveDefaultPermissionsMaskForRole(fallbackRole)
+        return resolveDefaultPermissionsMaskForRole(fallbackRole, context)
     }
 
     /**
@@ -199,22 +206,23 @@ object PrivacyEngine {
         if (db.isDeviceDeleted(cleanPeerId) || db.isDeviceDeleted(peerAgentId)) return false
 
         val activeGroup = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context)
+        val strictScope = com.jdroidx.jfindme.utils.RegistryManager.isStrictRosterScopeEnabled(context)
         val groupRoster = db.getOfflineRoster(activeGroup)
-        val roster = if (groupRoster.isNotEmpty()) groupRoster else db.getOfflineRoster(null)
+        val roster = if (groupRoster.isNotEmpty() || strictScope) groupRoster else db.getOfflineRoster(null)
         val match = roster.firstOrNull { row ->
             val rowU1 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["uid_1"]?.toString())
             val rowU2 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["uid_2"]?.toString())
             val rowConn = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["connected_id"]?.toString())
             rowU1 == cleanPeerId || rowU2 == cleanPeerId || rowConn == cleanPeerId
-        } ?: db.getOfflineRoster(null).firstOrNull { row ->
+        } ?: (if (!strictScope) db.getOfflineRoster(null).firstOrNull { row ->
             val rowU1 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["uid_1"]?.toString())
             val rowU2 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["uid_2"]?.toString())
             val rowConn = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["connected_id"]?.toString())
             rowU1 == cleanPeerId || rowU2 == cleanPeerId || rowConn == cleanPeerId
-        } ?: return false
+        } else null) ?: return false
 
         val status = match["status"]?.toString() ?: ""
-        if (status.equals("DELETED", true) || status.equals("UNLINKED", true)) return false
+        if (status.equals("DELETED", true) || status.equals("UNLINKED", true) || status.equals("ARCHIVED_GHOST", true)) return false
 
         val role = match["role_type"]?.toString() ?: match["role"]?.toString()
         val effectiveMask = parsePermissionsMask(match["permissions_mask"], role)

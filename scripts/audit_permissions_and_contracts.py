@@ -453,9 +453,10 @@ def audit_battery_multi_os_and_closed_loop_invariants():
 
     with open(offline_mgr, "r", encoding="utf-8") as f:
         om_content = f.read()
-    if "onOfflineRecoveryReset" not in om_content:
-        print("❌ [FAIL] OfflineSyncManager.kt missing TelemetryClosedLoopSentinel.onOfflineRecoveryReset trigger.")
-        return False
+    for sym in ["onOfflineRecoveryReset", "ExistingWorkPolicy.REPLACE", "isUnmeteredWifiConnected"]:
+        if sym not in om_content:
+            print(f"❌ [FAIL] OfflineSyncManager.kt missing closed-loop / Wi-Fi-only / SOS-replace guard '{sym}'.")
+            return False
 
     for p, lbl in [(PERM_MGR_PATH, "ProfilePermissionsManager.kt"), (sim_val, "SimTransportValidator.kt"), (TRACKING_SVC_PATH, "TrackingService.kt")]:
         with open(p, "r", encoding="utf-8") as f:
@@ -465,6 +466,186 @@ def audit_battery_multi_os_and_closed_loop_invariants():
 
     print("✅ [PASS] Battery Saver SSOT, Multi-OS Peer Sync, Transport Pre-Flight, and Closed-Loop Reset invariants verified.")
     return True
+
+
+def audit_wakeup_catchup_and_butterfly_invariants():
+    passed = True
+    java_pkg = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme")
+    checks = [
+        (MAP_ACT_PATH, "LottieDrawable.INFINITE", "MapActivity continuous butterfly flutter"),
+        (MAP_ACT_PATH, "binding.logo.resumeAnimation()", "MapActivity.onResume butterfly resume"),
+        (OEM_MGR_PATH, "pref_bg_loc_was_granted", "OEMPowerWhitelistManager background revocation latch"),
+        (PERM_MGR_PATH, "Build.VERSION_CODES.R", "ProfilePermissionsManager Android 11+ App Info routing"),
+        (os.path.join(java_pkg, "service", "StealthAlarmSentinelEngine.kt"), "triggerCatchUpIfOverdue", "StealthAlarmSentinelEngine wake-up catch-up gate"),
+        (os.path.join(java_pkg, "receiver", "SecurityReceiver.kt"), "triggerCatchUpIfOverdue", "SecurityReceiver USER_PRESENT catch-up routing"),
+        (os.path.join(java_pkg, "engine", "sync", "OfflineSyncWorker.kt"), "triggerCatchUpIfOverdue", "OfflineSyncWorker network-restored catch-up routing"),
+        (os.path.join(java_pkg, "service", "BackgroundJobManager.kt"), "linkedSettingsSummary", "BackgroundJobManager linked Settings metadata"),
+        (os.path.join(java_pkg, "ui", "settings", "BackgroundJobsConfigDialog.java"), "isMandatory", "BackgroundJobsConfigDialog Mandatory tri-state & guard"),
+    ]
+    for path, token, label in checks:
+        if not os.path.exists(path):
+            print(f"[FAIL] Missing file for invariant: {path}")
+            passed = False
+            continue
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            content = f.read()
+        if token not in content:
+            print(f"[FAIL] {label} missing SSOT token '{token}'")
+            passed = False
+    if passed:
+        print("[PASS] Wake-Up Catch-Up, OEM Revocation Recovery, Butterfly Loop & Mandatory Jobs UI invariants verified.")
+    return passed
+
+
+def audit_roster_isolation_and_ssot_invariants():
+    """
+    Stage 20 Regression-Lock: Verifies ConnectedDeviceCatalog OOPS MVC SSOT,
+    Family vs Friends segregation (isFriendOrRestrictedRole), zero isHost scopedIds bypass,
+    and all 5 editable Settings keys for isolation/ACL policies.
+    """
+    passed = True
+    java_pkg = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme")
+    roster_catalog = os.path.join(java_pkg, "engine", "roster", "ConnectedDeviceCatalog.kt")
+    ff_vm = os.path.join(java_pkg, "ui", "group", "FamilyFriendsViewModel.kt")
+    ff_act = os.path.join(java_pkg, "ui", "group", "FamilyFriendsActivity.java")
+    gw_act = os.path.join(java_pkg, "ui", "group", "NetworkGatewayActivity.java")
+    geofence_vm = os.path.join(java_pkg, "ui", "management", "GeofenceViewModel.kt")
+    emergency_helper = os.path.join(java_pkg, "ui", "alert", "EmergencyAlertHelper.java")
+    butterfly_vm = os.path.join(java_pkg, "ui", "management", "ButterflyPointViewModel.kt")
+    butterfly_dlg = os.path.join(java_pkg, "ui", "map", "ButterflyPointDialog.java")
+    history_vm = os.path.join(java_pkg, "ui", "management", "HistoryViewModel.kt")
+    settings_model = os.path.join(java_pkg, "ui", "settings", "SettingsModel.kt")
+    schema_json = os.path.join(ROOT, "jButterFly", "src", "main", "assets", "valuebase_schema.json")
+    map_vm = os.path.join(java_pkg, "ui", "map", "MapViewModel.kt")
+    loc_repo = os.path.join(java_pkg, "data", "repository", "LocationRepository.kt")
+    share_orch = os.path.join(java_pkg, "engine", "action", "DeviceSharingOrchestrator.java")
+    settings_reg = os.path.join(java_pkg, "ui", "settings", "SettingsHierarchyRegistry.kt")
+
+    positive_checks = [
+        (roster_catalog, "getScopedConnectedDevices", "ConnectedDeviceCatalog.getScopedConnectedDevices SSOT"),
+        (roster_catalog, "filterRosterMapsByScope", "ConnectedDeviceCatalog.filterRosterMapsByScope SSOT"),
+        (roster_catalog, "classifyCategory", "ConnectedDeviceCatalog.classifyCategory SSOT"),
+        (geofence_vm, "ConnectedDeviceCatalog.getScopedConnectedDevices", "GeofenceViewModel ConnectedDeviceCatalog SSOT"),
+        (emergency_helper, "ConnectedDeviceCatalog.getScopedConnectedDevices", "EmergencyAlertHelper ConnectedDeviceCatalog SSOT"),
+        (butterfly_vm, "ConnectedDeviceCatalog.getScopedConnectedDevices", "ButterflyPointViewModel ConnectedDeviceCatalog SSOT"),
+        (butterfly_dlg, "ConnectedDeviceCatalog.getScopedConnectedDevices", "ButterflyPointDialog ConnectedDeviceCatalog SSOT"),
+        (history_vm, "ConnectedDeviceCatalog.getScopedConnectedDevices", "HistoryViewModel ConnectedDeviceCatalog SSOT"),
+        (settings_model, "safeZoneFamilyOnly", "SettingsModel Section 15 Isolation SSOT"),
+        (schema_json, "pref_safezone_family_only", "valuebase_schema.json Section 15 Isolation schema"),
+        (ff_vm, "ConnectedDeviceCatalog.classifyCategory", "FamilyFriendsViewModel ConnectedDeviceCatalog SSOT"),
+        (ff_act, "PrivacyEngine.isFriendOrRestrictedRole", "FamilyFriendsActivity Family/Friends segregation"),
+        (gw_act, "PrivacyEngine.isFriendOrRestrictedRole", "NetworkGatewayActivity Family/Friends segregation"),
+        (map_vm, "PrivacyEngine.isFriendOrRestrictedRole", "MapViewModel Family/Friends segregation"),
+        (share_orch, "isBlockFriendTransitiveShare", "DeviceSharingOrchestrator transitive friend share guard"),
+        (REG_MGR_PATH, "KEY_FRIEND_DEFAULT_PERM_MASK", "RegistryManager KEY_FRIEND_DEFAULT_PERM_MASK"),
+        (REG_MGR_PATH, "KEY_BLOCK_FRIEND_TRANSITIVE_SHARE", "RegistryManager KEY_BLOCK_FRIEND_TRANSITIVE_SHARE"),
+        (REG_MGR_PATH, "KEY_STRICT_ROSTER_SCOPE", "RegistryManager KEY_STRICT_ROSTER_SCOPE"),
+        (REG_MGR_PATH, "KEY_SAFEZONE_FAMILY_ONLY", "RegistryManager KEY_SAFEZONE_FAMILY_ONLY"),
+        (REG_MGR_PATH, "KEY_SIREN_FAMILY_ONLY", "RegistryManager KEY_SIREN_FAMILY_ONLY"),
+        (SETTINGS_ACT_PATH, "isSafeZoneFamilyOnly", "SettingsActivity editable SafeZone isolation control"),
+        (settings_reg, "KEY_FRIEND_DEFAULT_PERM_MASK", "SettingsHierarchyRegistry search index for isolation keys"),
+    ]
+    for path, token, label in positive_checks:
+        if not os.path.exists(path):
+            print(f"[FAIL] Missing file for Stage 20 invariant: {path}")
+            passed = False
+            continue
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            content = f.read()
+        if token not in content:
+            print(f"[FAIL] {label} missing SSOT token '{token}'")
+            passed = False
+
+    forbidden_checks = [
+        (loc_repo, "if (isHost) return", "LocationRepository must not bypass pairing scope for host"),
+        (ff_vm, "if (isHost) true", "FamilyFriendsViewModel must not bypass scopedIds for host"),
+        (butterfly_dlg, "getAllPairedDeviceIds", "ButterflyPointDialog must not fall back to unfiltered getAllPairedDeviceIds()"),
+    ]
+    for path, bad_token, label in forbidden_checks:
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                if bad_token in f.read():
+                    print(f"[FAIL] Forbidden regression pattern '{bad_token}' found in {label}")
+                    passed = False
+
+    if passed:
+        print("[PASS] Stage 20 ConnectedDeviceCatalog SSOT, Role Isolation & Editable Settings invariants verified.")
+    return passed
+
+
+def audit_scale_security_and_race_invariants():
+    """
+    Stage 21 Regression-Lock: Prevents recurrence of 1k-10k scale bottlenecks,
+    open RTDB rule targets, unbounded device listeners, Main Thread SQLite writes,
+    OfflineSyncManager concurrent flush races, and Family/Friends mesh bleed.
+    """
+    passed = True
+    java_pkg = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme")
+    firebase_json = os.path.join(ROOT, "firebase", "firebase.json")
+    firebase_rules = os.path.join(ROOT, "firebase", "database.rules.json")
+    root_rules = os.path.join(ROOT, "database.rules.json")
+    heatmap_engine = os.path.join(java_pkg, "engine", "map", "HeatmapEngine.kt")
+    loc_repo = os.path.join(java_pkg, "data", "repository", "LocationRepository.kt")
+    offline_sync = os.path.join(java_pkg, "data", "remote", "OfflineSyncManager.kt")
+    pairing_repo = os.path.join(java_pkg, "data", "repository", "PairingRepository.kt")
+    map_vm = os.path.join(java_pkg, "ui", "map", "MapViewModel.kt")
+    db_helper = os.path.join(java_pkg, "data", "local", "DatabaseHelper.kt")
+    settings_reg = os.path.join(java_pkg, "ui", "settings", "SettingsHierarchyRegistry.kt")
+
+    positive_checks = [
+        (firebase_json, '"rules": "database.rules.json"', "firebase.json points to strict database.rules.json"),
+        (root_rules, '"pairing_requests"', "root database.rules.json restricts pairing_requests"),
+        (root_rules, '"$groupId"', "root database.rules.json defines groups/$groupId rules"),
+        (firebase_rules, '"pairing_requests"', "firebase/database.rules.json synced with strict pairing_requests"),
+        (firebase_rules, '"$groupId"', "firebase/database.rules.json synced with groups/$groupId rules"),
+        (heatmap_engine, "renderAuthorizedCrowdDensity", "HeatmapEngine uses authorized caller-scoped crowd density"),
+        (loc_repo, "refresh_roster", "LocationRepository uses lightweight signals/refresh_roster trigger"),
+        (loc_repo, "telemetryExecutor", "LocationRepository offloads relationship SQLite writes to telemetryExecutor"),
+        (offline_sync, "AtomicBoolean", "OfflineSyncManager guards processQueue with AtomicBoolean"),
+        (offline_sync, "isFlushing", "OfflineSyncManager enforces isFlushing single-flight guard"),
+        (offline_sync, "latestLiveTsByAgent", "OfflineSyncManager coalesces stale live packets by timestamp"),
+        (pairing_repo, "Phase 2", "PairingRepository separates reciprocal relationship handshake phases"),
+        (map_vm, "friendMeshIds", "MapViewModel segregates friendMeshIds from familyMeshIds"),
+        (map_vm, "refresh_roster", "MapViewModel uses signals/refresh_roster instead of full relationships listener"),
+        (PRIVACY_ENGINE_PATH, "isStrictRosterScopeEnabled", "PrivacyEngine respects isStrictRosterScopeEnabled"),
+        (db_helper, "circle_type", "DatabaseHelper persists circle_type in device_sharing/offline roster"),
+        (REG_MGR_PATH, "KEY_RTDB_CACHE_SIZE_MB", "RegistryManager KEY_RTDB_CACHE_SIZE_MB"),
+        (REG_MGR_PATH, "KEY_OFFLINE_SYNC_BATCH_SIZE", "RegistryManager KEY_OFFLINE_SYNC_BATCH_SIZE"),
+        (REG_MGR_PATH, "KEY_OFFLINE_SYNC_TIMEOUT_SEC", "RegistryManager KEY_OFFLINE_SYNC_TIMEOUT_SEC"),
+        (REG_MGR_PATH, "KEY_HEATMAP_RADIUS_PX", "RegistryManager KEY_HEATMAP_RADIUS_PX"),
+        (REG_MGR_PATH, "KEY_HEATMAP_OPACITY_PCT", "RegistryManager KEY_HEATMAP_OPACITY_PCT"),
+        (SETTINGS_ACT_PATH, "KEY_RTDB_CACHE_SIZE_MB", "SettingsActivity editable RTDB cache tile"),
+        (SETTINGS_ACT_PATH, "KEY_OFFLINE_SYNC_BATCH_SIZE", "SettingsActivity editable Offline Sync batch/timeout tile"),
+        (SETTINGS_ACT_PATH, "KEY_HEATMAP_RADIUS_PX", "SettingsActivity editable Heatmap radius/opacity tile"),
+        (settings_reg, "rtdb cache mb batch size timeout", "SettingsHierarchyRegistry search index for RTDB cache & sync batch keys"),
+        (settings_reg, "heatmap thermal radius opacity", "SettingsHierarchyRegistry search index for heatmap radius/opacity keys"),
+    ]
+    for path, token, label in positive_checks:
+        if not os.path.exists(path):
+            print(f"[FAIL] Missing file for Stage 21 invariant: {path}")
+            passed = False
+            continue
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            content = f.read()
+        if token not in content:
+            print(f"[FAIL] {label} missing SSOT token '{token}'")
+            passed = False
+
+    forbidden_checks = [
+        (firebase_json, '"rules": "firebase-rules.json"', "firebase.json must not point to wide-open firebase-rules.json"),
+        (heatmap_engine, "FirebaseComm.devicesRef", "HeatmapEngine must not attach unbounded FirebaseComm.devicesRef listener"),
+        (heatmap_engine, "liveUsersEndpoint", "HeatmapEngine must not scan global liveUsersEndpoint"),
+    ]
+    for path, bad_token, label in forbidden_checks:
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                if bad_token in f.read():
+                    print(f"[FAIL] Forbidden Stage 21 regression pattern '{bad_token}' found in {label}")
+                    passed = False
+
+    if passed:
+        print("[PASS] Stage 21 10k-Scale, RTDB Rule Target, Sync Race & Mesh Isolation invariants verified.")
+    return passed
 
 
 def run_all():
@@ -498,10 +679,13 @@ def run_all():
         all_ok &= audit_platform_and_multi_brand_invariants()
         all_ok &= audit_navigation_and_history_invariants()
         all_ok &= audit_battery_multi_os_and_closed_loop_invariants()
+        all_ok &= audit_wakeup_catchup_and_butterfly_invariants()
+        all_ok &= audit_roster_isolation_and_ssot_invariants()
+        all_ok &= audit_scale_security_and_race_invariants()
     
     print("=" * 60)
     if all_ok:
-        print("🎉 ALL 19-STAGE INVARIANTS PASS: REGRESSION FREE")
+        print("🎉 ALL 21-STAGE INVARIANTS PASS: REGRESSION FREE")
         sys.exit(0)
     else:
         print("🚨 AUDIT FAILED: ARCHITECTURAL CONTRACT DRIFT DETECTED")

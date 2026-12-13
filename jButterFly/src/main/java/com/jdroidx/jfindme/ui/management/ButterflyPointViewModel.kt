@@ -48,15 +48,9 @@ class ButterflyPointViewModel(application: Application) : BaseViewModel(applicat
             val active = repo.getActiveButterflyPoints()
             val archived = repo.getArchivedButterflyPoints()
 
-            val selfId = DeviceIdentityHelper.getOrGenerateAgentId(context)
-            val pairedIds = repo.getAllPairedDeviceIds()
-            val candidates = mutableListOf<PeerCandidate>()
-            for (rawId in pairedIds) {
-                val cleanId = DeviceIdentityHelper.toCanonicalAgentId(rawId)
-                if (cleanId.isBlank() || cleanId.equals(selfId, ignoreCase = true)) continue
-                val name = DevicePresentationResolver.resolveDisplayName(context, cleanId, null)
-                val role = repo.getRoleForDevice(cleanId).ifBlank { "Peer" }
-                candidates.add(PeerCandidate(cleanId, name, role))
+            val scopedItems = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(context)
+            val candidates = scopedItems.map { item ->
+                PeerCandidate(item.uid, item.displayName, item.roleTitle)
             }
 
             _activePoints.postValue(active)
