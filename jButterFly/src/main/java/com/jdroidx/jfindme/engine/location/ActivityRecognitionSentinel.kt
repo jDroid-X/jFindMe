@@ -40,7 +40,7 @@ object ActivityRecognitionSentinel {
     }
 
     private var currentMotionState = MotionState.UNKNOWN
-    private val stateChangeListeners = mutableListOf<(MotionState) -> Unit>()
+    private val stateChangeListeners = java.util.concurrent.CopyOnWriteArrayList<(MotionState) -> Unit>()
     private var isTrackingActive = false
 
     fun getMotionState(): MotionState = currentMotionState

@@ -103,7 +103,12 @@ data class SettingsModel(
     var blockFriendTransitiveShare: Boolean = true,
     var strictRosterScopeEnabled: Boolean = true,
     var safeZoneFamilyOnly: Boolean = true,
-    var sirenFamilyOnly: Boolean = true
+    var sirenFamilyOnly: Boolean = true,
+
+    // Section 16: Screen Saver Mode & Idle Dimming SSOT
+    var screenSaverEnabled: Boolean = false,
+    var screenSaverTimeoutSec: Int = 60,
+    var screenSaverBrightnessPct: Int = 5
 )
 
 /**
@@ -190,7 +195,11 @@ class SettingsController(private val context: Context) {
             blockFriendTransitiveShare = com.jdroidx.jfindme.utils.RegistryManager.isBlockFriendTransitiveShare(context),
             strictRosterScopeEnabled = com.jdroidx.jfindme.utils.RegistryManager.isStrictRosterScopeEnabled(context),
             safeZoneFamilyOnly = com.jdroidx.jfindme.utils.RegistryManager.isSafeZoneFamilyOnly(context),
-            sirenFamilyOnly = com.jdroidx.jfindme.utils.RegistryManager.isSirenFamilyOnly(context)
+            sirenFamilyOnly = com.jdroidx.jfindme.utils.RegistryManager.isSirenFamilyOnly(context),
+            // Section 16: Screen Saver Mode & Idle Dimming SSOT (KEY_SCREEN_SAVER_ENABLED / TIMEOUT_SEC / BRIGHTNESS_PCT)
+            screenSaverEnabled = com.jdroidx.jfindme.utils.RegistryManager.isScreenSaverEnabled(context),
+            screenSaverTimeoutSec = com.jdroidx.jfindme.utils.RegistryManager.getScreenSaverTimeoutSec(context),
+            screenSaverBrightnessPct = com.jdroidx.jfindme.utils.RegistryManager.getScreenSaverBrightnessPct(context)
         )
     }
 
@@ -215,6 +224,9 @@ class SettingsController(private val context: Context) {
         com.jdroidx.jfindme.utils.RegistryManager.setStrictRosterScopeEnabled(context, model.strictRosterScopeEnabled)
         com.jdroidx.jfindme.utils.RegistryManager.setSafeZoneFamilyOnly(context, model.safeZoneFamilyOnly)
         com.jdroidx.jfindme.utils.RegistryManager.setSirenFamilyOnly(context, model.sirenFamilyOnly)
+        com.jdroidx.jfindme.utils.RegistryManager.setScreenSaverEnabled(context, model.screenSaverEnabled)
+        com.jdroidx.jfindme.utils.RegistryManager.setScreenSaverTimeoutSec(context, model.screenSaverTimeoutSec)
+        com.jdroidx.jfindme.utils.RegistryManager.setScreenSaverBrightnessPct(context, model.screenSaverBrightnessPct)
 
         prefs.edit().apply {
             putLong("pref_tracking_interval", model.pingIntervalSec * 1000L)
@@ -261,9 +273,9 @@ class SettingsController(private val context: Context) {
             putString("pref_firebase_plan_tier", model.firebasePlanTier)
             putInt("pref_spark_daily_download_mb", model.sparkDailyDownloadMb)
             putInt("pref_spark_monthly_download_gb", model.sparkMonthlyDownloadGb)
-            putBoolean("pref_spark_bandwidth_saver", model.sparkBandwidthSaver)
-            putLong("pref_closed_loop_ack_timeout_ms", model.closedLoopAckTimeoutMs)
-            putInt("pref_circuit_breaker_max_failures", model.circuitBreakerFailures)
+            putBoolean(com.jdroidx.jfindme.utils.RegistryManager.KEY_SPARK_BANDWIDTH_SAVER_ENABLED, model.sparkBandwidthSaver)
+            putLong(com.jdroidx.jfindme.utils.RegistryManager.KEY_CLOSED_LOOP_ACK_TIMEOUT_MS, model.closedLoopAckTimeoutMs)
+            putInt(com.jdroidx.jfindme.utils.RegistryManager.KEY_MAX_ACK_FAILURES, model.circuitBreakerFailures)
             putString(com.jdroidx.jfindme.utils.RegistryManager.KEY_FAILOVER_SMS_TARGET, model.failoverSmsTarget)
 
             // Section 10: Butterfly Point & Tactical Rendezvous Hub
@@ -280,9 +292,6 @@ class SettingsController(private val context: Context) {
             putFloat("butterfly_nominal_speed_kmh", model.butterflyNominalSpeedKmh)
             putInt("butterfly_approach_window_mins", model.butterflyApproachWindowMinutes)
             putFloat("butterfly_tactical_radius_km", model.butterflyTacticalRadiusKm)
-
-            // Section 11: Tactical Map HUD & Multi-Marker Anti-Overlap Engine
-            putLong("pref_map_render_throttle_ms", model.mapRenderThrottleMs)
 
             // Section 13: Dynamic Relational Role Matrix
             putString(com.jdroidx.jfindme.utils.RegistryManager.KEY_RELATIVE_ROLES_MAP, model.relativeRolesMap)
@@ -325,7 +334,16 @@ class SettingsController(private val context: Context) {
         com.jdroidx.jfindme.utils.RegistryManager.setKalmanMeasurementNoise(context, 25.0f)
 
         // Geofence Sentinel
-        com.jdroidx.jfindme.utils.RegistryManager.setGeofenceJitterDebounceMs(context, 15000L)
+        com.jdroidx.jfindme.utils.RegistryManager.setGeofenceJitterDebounceMs(context, com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_GEOFENCE_JITTER_DEBOUNCE_MS)
+        com.jdroidx.jfindme.utils.RegistryManager.setGeofenceResponsivenessMs(context, com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_GEOFENCE_RESPONSIVENESS_MS)
+        com.jdroidx.jfindme.utils.RegistryManager.setGeofenceDwellEdgeMarginMeters(context, com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_GEOFENCE_DWELL_EDGE_MARGIN_M.toFloat())
+        com.jdroidx.jfindme.utils.RegistryManager.setGeofenceCatchupWindowMs(context, com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_GEOFENCE_CATCHUP_WINDOW_MS)
+        // Background Acquisition & Avatar Sync Bounds
+        com.jdroidx.jfindme.utils.RegistryManager.setAcqCoalesceWindowMs(context, com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_ACQ_COALESCE_WINDOW_MS)
+        com.jdroidx.jfindme.utils.RegistryManager.setStealthWakeLockTimeoutMs(context, com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_STEALTH_WAKELOCK_TIMEOUT_MS)
+        com.jdroidx.jfindme.utils.RegistryManager.setAvatarThumbSizePx(context, com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_AVATAR_THUMB_SIZE_PX)
+        com.jdroidx.jfindme.utils.RegistryManager.setAvatarMaxB64Bytes(context, com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_AVATAR_MAX_B64_BYTES)
+        com.jdroidx.jfindme.utils.RegistryManager.setAvatarTargetB64Bytes(context, com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_AVATAR_TARGET_B64_BYTES)
         com.jdroidx.jfindme.utils.RegistryManager.setGeofenceLatchEnabled(context, true)
         com.jdroidx.jfindme.utils.RegistryManager.setGeofenceSnapCenterEnabled(context, true)
         com.jdroidx.jfindme.utils.RegistryManager.setGeofenceLocalNotifEnabled(context, true)
@@ -336,11 +354,11 @@ class SettingsController(private val context: Context) {
         com.jdroidx.jfindme.utils.RegistryManager.setLowBatteryThreshold(context, 20)
         com.jdroidx.jfindme.utils.RegistryManager.setStaleInactiveMinutes(context, 15)
         com.jdroidx.jfindme.utils.RegistryManager.setCriticalOfflineHours(context, 6)
-        com.jdroidx.jfindme.utils.RegistryManager.setDistantDeviceThresholdMeters(context, 200)
+        com.jdroidx.jfindme.utils.RegistryManager.setDistantDeviceThresholdMeters(context, 50)
         com.jdroidx.jfindme.utils.RegistryManager.setRadarProximityRadiusMeters(context, 100)
         com.jdroidx.jfindme.utils.RegistryManager.setRemoteLocateTimeoutMs(context, 20000L)
         com.jdroidx.jfindme.utils.RegistryManager.setMapRenderThrottleMs(context, 350L)
-        com.jdroidx.jfindme.utils.RegistryManager.setClusterSpacingDp(context, 64.0)
+        com.jdroidx.jfindme.utils.RegistryManager.setClusterSpacingDp(context, 50.0)
 
         // Emergency SOS & Siren
         com.jdroidx.jfindme.utils.RegistryManager.setSirenDurationSec(context, 30)
@@ -356,13 +374,13 @@ class SettingsController(private val context: Context) {
         // Offline Vault, Storage, Spark & Failover
         com.jdroidx.jfindme.utils.RegistryManager.setOfflineQueueMaxPoints(context, 500)
         com.jdroidx.jfindme.utils.RegistryManager.setSyncWifiOnly(context, false)
-        com.jdroidx.jfindme.utils.RegistryManager.setStorageRetentionDays(context, 3)
+        com.jdroidx.jfindme.utils.RegistryManager.setStorageRetentionDays(context, 7)
         com.jdroidx.jfindme.utils.RegistryManager.setMaxGeocodeCacheSize(context, 5000)
         com.jdroidx.jfindme.utils.RegistryManager.setSparkBandwidthSaverEnabled(context, true)
         com.jdroidx.jfindme.utils.RegistryManager.setDeadReckoningRadiusMeters(context, 15.0f)
         com.jdroidx.jfindme.utils.RegistryManager.setPresencePulseIntervalMs(context, 180_000L)
-        com.jdroidx.jfindme.utils.RegistryManager.setClosedLoopAckTimeoutMs(context, 5000L)
-        com.jdroidx.jfindme.utils.RegistryManager.setMaxAckFailures(context, 2)
+        com.jdroidx.jfindme.utils.RegistryManager.setClosedLoopAckTimeoutMs(context, 10000L)
+        com.jdroidx.jfindme.utils.RegistryManager.setMaxAckFailures(context, 3)
         com.jdroidx.jfindme.utils.RegistryManager.setUnitMetric(context, true)
         com.jdroidx.jfindme.utils.RegistryManager.setSmartAvatarClusteringEnabled(context, true)
         com.jdroidx.jfindme.utils.RegistryManager.setLocationPauseDurationMin(context, 30)
@@ -380,6 +398,11 @@ class SettingsController(private val context: Context) {
         com.jdroidx.jfindme.utils.RegistryManager.setButterflyNominalSpeedKmh(context, 25.0f)
         com.jdroidx.jfindme.utils.RegistryManager.setButterflyApproachWindowMinutes(context, 45)
         com.jdroidx.jfindme.utils.RegistryManager.setButterflyTacticalRadiusKm(context, 3.0f)
+
+        // Screen Saver Mode & Idle Dimming SSOT
+        com.jdroidx.jfindme.utils.RegistryManager.setScreenSaverEnabled(context, false)
+        com.jdroidx.jfindme.utils.RegistryManager.setScreenSaverTimeoutSec(context, 60)
+        com.jdroidx.jfindme.utils.RegistryManager.setScreenSaverBrightnessPct(context, 5)
 
         // [Variables]: None | [Constants]: None | [Dependencies]: NotificationPolicyController | [Integration Points]: SettingsActivity, NotifActivity
         com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(context).resetToDefaults()

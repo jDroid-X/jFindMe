@@ -82,7 +82,7 @@ class GeofenceRepository private constructor(private val context: Context) {
                     put(SafeZoneTable.COL_RADIUS, zone.radius)
                     put(SafeZoneTable.COL_IS_ACTIVE, if (zone.isZoneActive) 1 else 0)
                     put(SafeZoneTable.COL_IS_ALERTS_ENABLED, if (zone.alertsEnabled) 1 else 0)
-                    put(SafeZoneTable.COL_UPDATED_AT, FirebaseComm.getForensicTimestamp())
+                    put(SafeZoneTable.COL_UPDATED_AT, System.currentTimeMillis())
                 }
                 writableDb.insertWithOnConflict(
                     SafeZoneTable.TABLE_NAME,

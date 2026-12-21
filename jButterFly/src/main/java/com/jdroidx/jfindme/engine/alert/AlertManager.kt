@@ -118,6 +118,7 @@ object AlertManager {
 
     private const val CHANNEL_BATTERY_ID = "battery_alerts"
     private const val NOTIFICATION_BATTERY_ID = 912
+    private val geoNotifIdCounter = java.util.concurrent.atomic.AtomicInteger(9200)
     private var mediaPlayer: android.media.MediaPlayer? = null
     // 🛡️ FIX-2: Use application context to avoid Activity leak; hold as instance field for lifecycle sync
     private var applicationContext: android.content.Context? = null
@@ -143,6 +144,12 @@ object AlertManager {
             stopRingBeaconAlarm()
             val alertUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
                 ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE)
+                ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+            if (alertUri == null) {
+                SystemLogger.w(TAG, "No default alarm/ringtone URI available; falling back to haptic only.")
+                triggerLocalSOSFeedback(context)
+                return
+            }
 
             // 🛡️ FIX-2: Store app context reference for safe MediaPlayer ownership transfer
             val appCtx = applicationContext ?: context.applicationContext
@@ -157,9 +164,8 @@ object AlertManager {
                         .build()
                 )
                 isLooping = true
-                // 🛡️ FIX-2: Use onPrepared listener instead of blocking prepare() — prevents
-                // IllegalStateException when called off the main thread
                 setOnPreparedListener { start() }
+                prepareAsync()
             }
 
             // Vibrate synchronously with pattern
@@ -292,15 +298,47 @@ object AlertManager {
     }
 
     @JvmStatic
-    fun showGeofenceNotification(context: Context, zoneName: String, transitionName: String, userName: String) {
-        val nowTime = java.text.SimpleDateFormat("hh:mm:ss a", java.util.Locale.getDefault()).format(java.util.Date())
-        val nowDate = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date())
-        val notificationMessage = "$userName has $transitionName the '$zoneName' Safe Zone.\nDate: $nowDate • Time: $nowTime"
-        showGeofenceNotification(context, notificationMessage)
+    @JvmOverloads
+    fun showGeofenceNotification(
+        context: Context,
+        zoneName: String,
+        transitionName: String,
+        userName: String,
+        eventTimestampMs: Long = System.currentTimeMillis()
+    ) {
+        val timeStr = java.text.SimpleDateFormat("hh:mm:ss a", java.util.Locale.getDefault()).format(java.util.Date(eventTimestampMs))
+        val dateStr = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(eventTimestampMs))
+        val verb = when {
+            transitionName.contains("ENTER", ignoreCase = true) || transitionName.equals("IN", ignoreCase = true) -> "entered"
+            transitionName.contains("DWELL", ignoreCase = true) -> "remained inside"
+            else -> "exited"
+        }
+        val title = when (verb) {
+            "entered" -> "🟢 Entered Safe Zone: $zoneName"
+            "remained inside" -> "📍 Dwelling in Safe Zone: $zoneName"
+            else -> "🔴 Exited Safe Zone: $zoneName"
+        }
+        val summarySentence = "$userName has $verb the '$zoneName' Safe Zone at $timeStr."
+        val expandedDetails = "$userName has $verb the '$zoneName' Safe Zone.\nDevice: $userName\nSafe Zone: $zoneName\nStatus: $transitionName\nDate: $dateStr • Time: $timeStr"
+        showGeofenceNotificationInternal(context, title, summarySentence, expandedDetails, eventTimestampMs)
     }
 
     @JvmStatic
     fun showGeofenceNotification(context: Context, payload: String) {
+        val now = System.currentTimeMillis()
+        val timeStr = java.text.SimpleDateFormat("hh:mm:ss a", java.util.Locale.getDefault()).format(java.util.Date(now))
+        val dateStr = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(now))
+        val expanded = if (payload.contains("Date:", ignoreCase = true)) payload else "$payload\n\n🕒 Date: $dateStr | Time: $timeStr"
+        showGeofenceNotificationInternal(context, "📍 Safe Zone Alert • $timeStr", payload, expanded, now)
+    }
+
+    private fun showGeofenceNotificationInternal(
+        context: Context,
+        title: String,
+        contentText: String,
+        expandedText: String,
+        now: Long
+    ) {
         val policy = NotificationPolicyController.getInstance(context)
         if (!policy.isGeofenceAllowed()) {
             SystemLogger.d(TAG, "Geofence notification suppressed by policy.")
@@ -320,27 +358,64 @@ object AlertManager {
             notificationManager.createNotificationChannel(channel)
         }
 
-        val now = System.currentTimeMillis()
         val timeFormat = java.text.SimpleDateFormat("hh:mm:ss a", java.util.Locale.getDefault())
         val dateFormat = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault())
         val timeStr = timeFormat.format(java.util.Date(now))
         val dateStr = dateFormat.format(java.util.Date(now))
 
+        val tapIntent = Intent().apply {
+            setClassName(context, "com.jdroidx.jfindme.ui.management.GeofenceNotificationActivity")
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val tapPendingIntent = android.app.PendingIntent.getActivity(
+            context,
+            (now % 10000).toInt(),
+            tapIntent,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            else
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
         val notification = NotificationCompat.Builder(context, geoChannelId)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Perimeter Alert • $timeStr")
+            .setContentTitle(title)
             .setSubText(dateStr)
-            .setContentText(payload)
-            .setStyle(NotificationCompat.BigTextStyle().bigText("$payload\n\n🕒 Date: $dateStr | Time: $timeStr"))
+            .setContentText(contentText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(expandedText))
+            .setContentIntent(tapPendingIntent)
             .setShowWhen(true)
             .setWhen(now)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .build()
 
-        notificationManager.notify((now % 10000).toInt(), notification)
+        notificationManager.notify(geoNotifIdCounter.getAndIncrement(), notification)
         triggerGeofenceHapticAlert(context)
-        SystemLogger.i(TAG, "GEOFENCE_UI_ALERT_POSTED: $payload [$dateStr $timeStr]")
+        try {
+            val db = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).writableDatabase
+            com.jdroidx.jfindme.data.local.tables.InboxMessageTable.createTable(db)
+            val meta = org.json.JSONObject().apply {
+                put("channel", geoChannelId)
+                put("date", dateStr)
+                put("time", timeStr)
+            }.toString()
+            com.jdroidx.jfindme.data.local.tables.InboxMessageTable.insert(
+                db,
+                com.jdroidx.jfindme.data.local.tables.InboxMessageTable.InboxMessage(
+                    senderUid = "GEOFENCE_SENTINEL",
+                    senderName = "Safe Zone Sentinel",
+                    messageType = "GEOFENCE",
+                    title = title,
+                    body = expandedText,
+                    priority = "HIGH",
+                    isRead = false,
+                    metadataJson = meta,
+                    createdAt = now
+                )
+            )
+        } catch (_: Exception) {}
+        SystemLogger.i(TAG, "GEOFENCE_UI_ALERT_POSTED: $contentText [$dateStr $timeStr]")
     }
 
     // [Variables] notificationManager, channelId, notificationId, now, timeStr, dateStr, notification
@@ -399,7 +474,7 @@ object AlertManager {
             .setAutoCancel(true)
             .build()
 
-        notificationManager.notify((now % 10000).toInt(), notification)
+        notificationManager.notify(geoNotifIdCounter.getAndIncrement(), notification)
         triggerGeofenceHapticAlert(context)
         try {
             val db = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).writableDatabase

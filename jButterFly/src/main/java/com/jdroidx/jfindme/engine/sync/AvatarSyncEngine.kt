@@ -95,7 +95,8 @@ object AvatarSyncEngine {
             devicesRef.child(finalId).child("profile").updateChildren(payload)
                 .addOnSuccessListener {
                     SystemLogger.i(TAG, "Avatar sync executed. agentId=$finalId version=$localVersionCounter")
-                    pendingUpdates.clear() // Wipe queue ONLY on success
+                    // Remove only keys included in this flushed payload (preserve concurrent new edits)
+                    pendingUpdates.keys.removeAll(payload.keys.map { it.removePrefix("appearance/") }.toSet())
                 
                 // 10. END-TO-END FLOW: Broadcast to Unity Runtime via JNI
                     broadcastToUnitySandbox(payload)
@@ -288,7 +289,7 @@ object AvatarSyncEngine {
                 val nickname = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(context)
                 val db = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
 
-                if (equippedId == -1 || agentCustom.exists() || selfCustom.exists()) {
+                if (equippedId == -1) {
                     val photoSeq = prefs.getInt("custom_avatar_seq", 1)
                     val customAvatarTag = String.format(java.util.Locale.US, "AV_%s_%02d", agentId, photoSeq)
 
@@ -311,31 +312,39 @@ object AvatarSyncEngine {
                         try {
                             val bmp = android.graphics.BitmapFactory.decodeFile(targetFile.absolutePath)
                             if (bmp != null) {
-                                val thumb = android.graphics.Bitmap.createScaledBitmap(bmp, 120, 120, true)
+                                val thumbPx = com.jdroidx.jfindme.utils.RegistryManager.getAvatarThumbSizePx(context)
+                                val targetB64Bytes = com.jdroidx.jfindme.utils.RegistryManager.getAvatarTargetB64Bytes(context)
+                                val maxB64Bytes = com.jdroidx.jfindme.utils.RegistryManager.getAvatarMaxB64Bytes(context)
+                                val thumb = android.graphics.Bitmap.createScaledBitmap(bmp, thumbPx, thumbPx, true)
                                 var b64 = ""
                                 for (q in intArrayOf(65, 45, 30)) {
                                     val baos = java.io.ByteArrayOutputStream()
                                     thumb.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, baos)
                                     val candidate = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
                                     b64 = candidate
-                                    if (candidate.length < 7500) break
+                                    if (candidate.length < targetB64Bytes) break
                                 }
-                                if (b64.isNotEmpty() && b64.length < 9500) {
+                                if (b64.isNotEmpty() && b64.length < maxB64Bytes) {
                                     syncPayload["avatar_data"] = b64
                                     val bHash = "$agentId:$customAvatarTag:${b64.hashCode()}".hashCode()
                                     if (force || lastUploadedAvatarHash != bHash) {
-                                        lastUploadedAvatarHash = bHash
                                         val devRef = FirebaseComm.devicesRef.child(agentId)
-                                        devRef.child("profile").child("avatar_data").setValue(b64)
+                                        val profileUpdate = mapOf<String, Any>(
+                                            "avatar_data" to b64,
+                                            "avatar_id" to customAvatarTag,
+                                            "equipped_avatar_id" to -1
+                                        )
+                                        devRef.child("profile").updateChildren(profileUpdate)
+                                            .addOnSuccessListener {
+                                                lastUploadedAvatarHash = bHash
+                                                devRef.child("device").child("live").child("avatar_data").removeValue()
+                                                devRef.child("device").child("live").child("avatar_id").removeValue()
+                                                devRef.child("Identity").child("avatar_id").removeValue()
+                                                SystemLogger.i(TAG, "Uploaded Base64 custom avatar thumbnail to RTDB for $agentId ($customAvatarTag, len=${b64.length})")
+                                            }
                                             .addOnFailureListener { e ->
                                                 SystemLogger.w(TAG, "profile/avatar_data write rejected (len=${b64.length}): ${e.message}")
                                             }
-                                        devRef.child("profile").child("avatar_id").setValue(customAvatarTag)
-                                        devRef.child("profile").child("equipped_avatar_id").setValue(-1)
-                                        devRef.child("device").child("live").child("avatar_data").removeValue()
-                                        devRef.child("device").child("live").child("avatar_id").removeValue()
-                                        devRef.child("Identity").child("avatar_id").removeValue()
-                                        SystemLogger.i(TAG, "Uploaded Base64 custom avatar thumbnail to RTDB for $agentId ($customAvatarTag, len=${b64.length})")
                                     }
                                 }
                             }

@@ -775,6 +775,7 @@ class GeofenceViewModel(application: Application) : AndroidViewModel(application
                 "updated_at" to System.currentTimeMillis()
             )
             val geofencingSafeZoneRef = FirebaseComm.getGeofencingSafeZoneRef(cleanHostCode, uniqueZoneId)
+            geofencingSafeZoneRef.updateChildren(geofencingZoneData)
 
             // Build canonical lookup from strictly scoped Geofence-permitted connected devices
             val geoPermMask = if (com.jdroidx.jfindme.utils.RegistryManager.isSafeZoneFamilyOnly(getApplication())) {
@@ -840,11 +841,15 @@ class GeofenceViewModel(application: Application) : AndroidViewModel(application
                 put("name", name)
                 put("lat", lat); put("lng", lng); put("radius", radius)
                 put("target", assignedName)
+                put("created_by", cleanHostCode)
                 put("sync_status", "CLOUD_SYNCED")
                 put("is_active", 1)
                 put("is_alerts_enabled", 1)
                 put("polygon_points", polygonPointsJson)
                 put("dwell_minutes", dwellMinutes)
+                put("start_time", startTime)
+                put("end_time", endTime)
+                put("active_days", activeDays)
                 put("flag_a", 1); put("flag_b", 1)
             }
             dbDelegate.saveSafeZone(v)
@@ -853,25 +858,30 @@ class GeofenceViewModel(application: Application) : AndroidViewModel(application
             dbDelegate.syncSafeZoneGroup(uniqueZoneId, assignedName, startTime, endTime, activeDays, 1, 1, addr)
         }
         
-        // 🚀 TARGETED HANDSHAKE: Multi-Node Cluster Assignment (V50.0 - Full Payload)
-        if (FirebaseComm.isAuthenticated() && assignedName != "ALL CONNECTED DEVICES") {
-            val targets = assignedName.split(", ").map { it.trim() }
-            targets.forEach { target ->
-                val targetUid = deviceUidMap[target]
-                if (targetUid != null) {
-                    val syncRequest = mapOf(
-                        "type" to "GEOFENCE_ASSIGNMENT",
-                        "zone_id" to uniqueZoneId,
-                        "zone_name" to name,
-                        "group_id" to activeId,
-                        "lat" to lat,
-                        "lng" to lng,
-                        "radius" to radius,
-                        "status" to "PENDING_ACCEPTANCE",
-                        "timestamp" to System.currentTimeMillis()
-                    )
-                    FirebaseComm.resolveHardwareIdentity(targetUid) { agentId ->
-                        val finalTargetId = agentId ?: targetUid
+        // 🚀 TARGETED HANDSHAKE: Multi-Node Cluster Assignment (V50.0 - Full Payload, supports both specific & ALL CONNECTED DEVICES)
+        if (FirebaseComm.isAuthenticated()) {
+            val syncRequest = mapOf(
+                "type" to "GEOFENCE_ASSIGNMENT",
+                "zone_id" to uniqueZoneId,
+                "zone_name" to name,
+                "group_id" to activeId,
+                "creator_id" to cleanHostCode,
+                "requester_id" to cleanHostCode,
+                "lat" to lat,
+                "lng" to lng,
+                "radius" to radius,
+                "startTime" to startTime,
+                "endTime" to endTime,
+                "activeDays" to activeDays,
+                "polygon_points" to (polygonPointsJson ?: ""),
+                "dwell_minutes" to dwellMinutes,
+                "status" to "PENDING_ACCEPTANCE",
+                "timestamp" to System.currentTimeMillis()
+            )
+            val dispatchSyncToUid: (String) -> Unit = { targetUid ->
+                FirebaseComm.resolveHardwareIdentity(targetUid) { agentId ->
+                    val finalTargetId = FirebaseComm.sanitizePathKey(agentId ?: targetUid)
+                    if (finalTargetId.isNotBlank() && !finalTargetId.equals(cleanHostCode, ignoreCase = true)) {
                         FirebaseDatabase.getInstance().getReference(FirebaseComm.NODE_DEVICES)
                             .child(finalTargetId)
                             .child("Identity")
@@ -879,6 +889,21 @@ class GeofenceViewModel(application: Application) : AndroidViewModel(application
                             .push()
                             .setValue(syncRequest)
                     }
+                }
+            }
+            if (assignedName == "ALL CONNECTED DEVICES") {
+                val geoPermMask = if (com.jdroidx.jfindme.utils.RegistryManager.isSafeZoneFamilyOnly(getApplication())) {
+                    com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GEOFENCE
+                } else 0
+                com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog
+                    .getScopedConnectedDevices(getApplication(), geoPermMask)
+                    .map { it.uid }
+                    .distinct()
+                    .forEach { targetUid -> dispatchSyncToUid(targetUid) }
+            } else {
+                assignedName.split(", ").map { it.trim() }.forEach { target ->
+                    val targetUid = deviceUidMap[target]
+                    if (targetUid != null) dispatchSyncToUid(targetUid)
                 }
             }
         }
@@ -913,7 +938,7 @@ class GeofenceViewModel(application: Application) : AndroidViewModel(application
             }
 
             // 🌳 GEOFENCING MATRIX PARITY: Update is_active and is_archived flags
-            FirebaseComm.getGeofencingSafeZoneRef(grp, id).updateChildren(mapOf(
+            updateMatrixSafeZoneState(id, mapOf(
                 "is_active" to false,
                 "is_archived" to true,
                 "archived_at" to System.currentTimeMillis()
@@ -940,7 +965,7 @@ class GeofenceViewModel(application: Application) : AndroidViewModel(application
             }
 
             // 🌳 GEOFENCING MATRIX PARITY: Restore is_active and clear is_archived flag
-            FirebaseComm.getGeofencingSafeZoneRef(grp, id).updateChildren(mapOf(
+            updateMatrixSafeZoneState(id, mapOf(
                 "is_active" to true,
                 "is_archived" to false,
                 "restored_at" to System.currentTimeMillis()
@@ -1065,11 +1090,17 @@ class GeofenceViewModel(application: Application) : AndroidViewModel(application
         val grp = currentGroupId ?: return
         val newState = !currentState
         FirebaseComm.relationshipsRef.child(grp).child("geofences").child(id).child("isZoneActive").setValue(newState)
-        FirebaseComm.getGeofencingSafeZoneRef(grp, id).child("is_active").setValue(newState)
+        updateMatrixSafeZoneState(id, mapOf("is_active" to newState))
         viewModelScope.launch(Dispatchers.IO) {
             dbDelegate.updateSafeZoneActive(id, newState)
         }
         _uiToastEvent.postValue(SingleEvent(if (newState) "🟢 Safe Zone Monitoring Active" else "⏸️ Safe Zone Monitoring Paused"))
+    }
+
+    /** SSOT helper to sync Safe Zone matrix state flags under the sanitized host device key. */
+    private fun updateMatrixSafeZoneState(zoneId: String, updates: Map<String, Any>) {
+        val cleanHostCode = FirebaseComm.sanitizePathKey(getHostDeviceCode())
+        FirebaseComm.getGeofencingSafeZoneRef(cleanHostCode, zoneId).updateChildren(updates)
     }
     
     // 🚀 MISSION DEPLOYMENT HUB (V50: Targeted Forensic Handshake)
@@ -1132,7 +1163,8 @@ class GeofenceViewModel(application: Application) : AndroidViewModel(application
         }
 
         // Query Date-Grouped notifications tree from /Geofencing/{creatorId}/safe_zones/{id}/connected_devices
-        FirebaseComm.getGeofencingConnectedDevicesRef(activeId, id)
+        val cleanHostCode = FirebaseComm.sanitizePathKey(getHostDeviceCode())
+        FirebaseComm.getGeofencingConnectedDevicesRef(cleanHostCode, id)
             .addListenerForSingleValueEvent(object : ValueEventListener {
                 override fun onDataChange(snapshot: DataSnapshot) {
                     val logs = LinkedHashSet<String>()

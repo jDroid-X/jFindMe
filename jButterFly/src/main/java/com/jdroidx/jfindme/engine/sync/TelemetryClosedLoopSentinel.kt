@@ -270,10 +270,9 @@ object TelemetryClosedLoopSentinel {
         agentId: String,
         failedRoute: SimTransportValidator.FailoverRoute
     ) {
-        // Demote failed route and buffer immediately into offline queue
+        // Demote failed route and buffer immediately into offline queue WITHOUT re-triggering Geocoder/cloud push loop
         try {
-            val repo = com.jdroidx.jfindme.data.repository.LocationRepository(context)
-            repo.updateMyLocation(location)
+            OfflineSyncManager.getInstance(context).syncLocation(location, dispatchCloud = false)
             OfflineSyncManager.getInstance(context).triggerBackgroundSync()
         } catch (e: Exception) {
             SystemLogger.e(TAG, "Emergency failover buffer error: ${e.message}")

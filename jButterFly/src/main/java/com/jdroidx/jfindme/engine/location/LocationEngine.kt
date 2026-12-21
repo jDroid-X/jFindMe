@@ -35,9 +35,118 @@ class LocationEngine(private val context: Context, private val onLocationChanged
     private var updateInterval = 60000L
     @Volatile
     private var isNearGeofencePerimeter = false
+    @Volatile
+    private var isScreenOnState = true
+    @Volatile
+    private var isLowPowerRequested = false
+    @Volatile
+    private var lastMotionState = ActivityRecognitionSentinel.MotionState.UNKNOWN
+
+    /**
+     * Single SSOT policy applier: computes priority & interval exclusively via DualModeCoordinator
+     * so lifecycle, screen ON/OFF, motion, battery, and Power Save never overwrite each other.
+     */
+    private fun applyResolvedPolicy(source: String) {
+        val (batteryPct, isCharging) = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getResolvedBatteryAndCharging(context)
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val isPowerSave = pm?.isPowerSaveMode == true
+        val ecoAutoThrottle = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+            .getBoolean(com.jdroidx.jfindme.engine.sync.BatteryDrainWorker.PREF_ECO_AUTO_THROTTLE, false)
+        val isPowerSaveThrottled = (isPowerSave && RegistryManager.isOsBatterySaverThrottleEnabled(context)) || ecoAutoThrottle
+        val isSosActive = RegistryManager.getBoolean(context, "is_sos_active", false)
+        val isForeground = com.jdroidx.jfindme.JFindMeApplication.isAppInForeground()
+        val hasActivityPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.ACTIVITY_RECOGNITION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        // Universal fallback: if Activity Recognition is unavailable/denied, do NOT assume the device
+        // is permanently STILL (which would force PRIORITY_LOW_POWER in background and miss movement).
+        val motionUnknownWithoutSensor = !hasActivityPerm ||
+            !RegistryManager.isActivityRecognitionEnabled(context) ||
+            lastMotionState == ActivityRecognitionSentinel.MotionState.UNKNOWN
+        val motionActive = (RegistryManager.isActivityRecognitionEnabled(context) &&
+            lastMotionState != ActivityRecognitionSentinel.MotionState.STILL &&
+            lastMotionState != ActivityRecognitionSentinel.MotionState.UNKNOWN) ||
+            (!isForeground && motionUnknownWithoutSensor)
+        val isVehicleHighFreq = RegistryManager.isActivityRecognitionEnabled(context) &&
+            lastMotionState == ActivityRecognitionSentinel.MotionState.IN_VEHICLE &&
+            RegistryManager.isInVehicleHighFrequencyEnabled(context)
+
+        val policy = DualModeCoordinator.resolveLocationPolicy(
+            isAppInForeground = isForeground,
+            isScreenOn = isScreenOnState && !isLowPowerRequested,
+            isSosActive = isSosActive,
+            isBurstActive = isOnDemandBurstActive,
+            nearGeofencePerimeter = isNearGeofencePerimeter,
+            isMoving = motionActive,
+            isVehicleHighFreq = isVehicleHighFreq,
+            batteryPct = batteryPct,
+            isCharging = isCharging,
+            isPowerSaveThrottled = isPowerSaveThrottled,
+            userIntervalMs = RegistryManager.getTrackingInterval(context),
+            stillIntervalMs = RegistryManager.getMotionStillIntervalMs(context),
+            walkingIntervalMs = RegistryManager.getMotionWalkingIntervalMs(context),
+            vehicleIntervalMs = RegistryManager.getMotionVehicleIntervalMs(context)
+        )
+        trackingPriority = resolveEffectivePriority(policy.priority)
+        updateInterval = policy.intervalMs
+        updateTrackingParams()
+        SystemLogger.i(TAG, "Policy[$source] -> ${policy.reason} (mode=${policy.mode}, priority=$trackingPriority, interval=${updateInterval}ms, bat=$batteryPct%, chg=$isCharging)")
+    }
 
     companion object {
         const val ACTION_REQUEST_PRECISE_DRIVING = "com.jdroidx.jfindme.ACTION_REQUEST_PRECISE_DRIVING"
+        const val ACTION_ON_DEMAND_BURST = "com.jdroidx.jfindme.ACTION_ON_DEMAND_BURST"
+        private const val DEFAULT_BURST_DURATION_MS = 60_000L
+        private const val DEFAULT_BURST_INTERVAL_MS = 5_000L
+
+        @JvmStatic
+        @JvmOverloads
+        fun requestOnDemandBurst(
+            context: Context,
+            durationMs: Long = DEFAULT_BURST_DURATION_MS,
+            burstIntervalMs: Long = DEFAULT_BURST_INTERVAL_MS
+        ) {
+            try {
+                val intent = Intent(ACTION_ON_DEMAND_BURST).apply {
+                    setPackage(context.packageName)
+                    putExtra("duration_ms", durationMs)
+                    putExtra("burst_interval_ms", burstIntervalMs)
+                }
+                context.sendBroadcast(intent)
+            } catch (_: Exception) {}
+        }
+    }
+
+    @Volatile
+    private var isOnDemandBurstActive = false
+    fun isBurstActive(): Boolean = isOnDemandBurstActive
+    private val burstHandler = android.os.Handler(Looper.getMainLooper())
+    private var burstEndRunnable: Runnable? = null
+    private var burstReceiverRegistered = false
+
+    private val burstReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_ON_DEMAND_BURST) {
+                val dur = intent.getLongExtra("duration_ms", DEFAULT_BURST_DURATION_MS)
+                val interval = intent.getLongExtra("burst_interval_ms", DEFAULT_BURST_INTERVAL_MS)
+                activateOnDemandBurst(dur, interval)
+            }
+        }
+    }
+
+    private val movementWakeListener: (Location?) -> Unit = { wakeLoc ->
+        SystemLogger.i(TAG, "MovementWake exit -> resuming active balanced tracking.")
+        if (wakeLoc != null) {
+            onLocationChanged(wakeLoc)
+        }
+        if (!isOnDemandBurstActive) {
+            val userChoice = RegistryManager.getTrackingInterval(context)
+            trackingPriority = resolveEffectivePriority(Priority.PRIORITY_BALANCED_POWER_ACCURACY)
+            updateInterval = minOf(userChoice, 30000L)
+            updateTrackingParams()
+        }
     }
 
     private fun resolveEffectivePriority(desired: Int): Int {
@@ -49,7 +158,10 @@ class LocationEngine(private val context: Context, private val onLocationChanged
         val isSosActive = RegistryManager.getBoolean(context, "is_sos_active", false)
         val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
         val isPowerSave = pm?.isPowerSaveMode == true
-        if (isPowerSave && RegistryManager.isOsBatterySaverThrottleEnabled(context) && !isSosActive && !isNearGeofencePerimeter) {
+        val ecoAutoThrottle = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+            .getBoolean(com.jdroidx.jfindme.engine.sync.BatteryDrainWorker.PREF_ECO_AUTO_THROTTLE, false)
+        if ((isPowerSave && RegistryManager.isOsBatterySaverThrottleEnabled(context) || ecoAutoThrottle) &&
+            !isSosActive && !isNearGeofencePerimeter && !isOnDemandBurstActive) {
             return if (desired == Priority.PRIORITY_LOW_POWER) Priority.PRIORITY_LOW_POWER
             else Priority.PRIORITY_BALANCED_POWER_ACCURACY
         }
@@ -90,6 +202,10 @@ class LocationEngine(private val context: Context, private val onLocationChanged
         }
     }
 
+    private val lifecycleListener = com.jdroidx.jfindme.JFindMeApplication.AppLifecycleListener { _ ->
+        applyResolvedPolicy("LIFECYCLE")
+    }
+
     init {
         updateInterval = RegistryManager.getTrackingInterval(context)
 
@@ -117,41 +233,8 @@ class LocationEngine(private val context: Context, private val onLocationChanged
             }
         }
 
-        // 🛰️ Phase 2: Bind to Application Lifecycle via DualModeCoordinator SSOT
-        com.jdroidx.jfindme.JFindMeApplication.addLifecycleListener { isForeground ->
-            val isSosActive = RegistryManager.getBoolean(context, "is_sos_active", false)
-            val mode = DualModeCoordinator.resolveTelemetryMode(
-                isAppInForeground = isForeground,
-                isSosActive = isSosActive,
-                isMoving = trackingPriority == PRIORITY_HIGH_ACCURACY
-            )
-            when (mode) {
-                TelemetryMode.FOREGROUND_HIGH_GPS -> {
-                    updateInterval = RegistryManager.getTrackingInterval(context)
-                    trackingPriority = resolveEffectivePriority(PRIORITY_HIGH_ACCURACY)
-                    updateTrackingParams()
-                    SystemLogger.i(TAG, "Lifecycle -> Foreground High GPS ($updateInterval ms, priority=$trackingPriority)")
-                }
-                TelemetryMode.FOREGROUND_BALANCED_GPS -> {
-                    updateInterval = maxOf(30000L, RegistryManager.getTrackingInterval(context))
-                    trackingPriority = Priority.PRIORITY_BALANCED_POWER_ACCURACY
-                    updateTrackingParams()
-                    SystemLogger.i(TAG, "Lifecycle -> Foreground Balanced GPS ($updateInterval ms)")
-                }
-                TelemetryMode.BACKGROUND_SIM_FALLBACK -> {
-                    updateInterval = HEARTBEAT_INTERVAL_MS
-                    trackingPriority = Priority.PRIORITY_BALANCED_POWER_ACCURACY
-                    updateTrackingParams()
-                    SystemLogger.i(TAG, "Lifecycle -> Background SIM Fallback (GPS throttled, interval $updateInterval ms)")
-                }
-                TelemetryMode.DUAL_PARALLEL_SURGE -> {
-                    updateInterval = 5000L
-                    trackingPriority = PRIORITY_HIGH_ACCURACY
-                    updateTrackingParams()
-                    SystemLogger.w(TAG, "Lifecycle -> Emergency SOS Surge (5000 ms)")
-                }
-            }
-        }
+        // 🛰️ Phase 2: Bind to Application Lifecycle via DualModeCoordinator SSOT (removed cleanly in stopTracking)
+        com.jdroidx.jfindme.JFindMeApplication.addLifecycleListener(lifecycleListener)
     }
 
 
@@ -180,64 +263,32 @@ class LocationEngine(private val context: Context, private val onLocationChanged
 
     private val motionListener: (ActivityRecognitionSentinel.MotionState) -> Unit = { motionState ->
         SystemLogger.i(TAG, "Hardware Activity Recognition update in LocationEngine: $motionState")
-        if (!RegistryManager.isActivityRecognitionEnabled(context)) {
-            val userChoice = RegistryManager.getTrackingInterval(context)
-            trackingPriority = resolveEffectivePriority(Priority.PRIORITY_BALANCED_POWER_ACCURACY)
-            updateInterval = userChoice
-            updateTrackingParams()
-        } else {
+        lastMotionState = motionState
+        if (RegistryManager.isActivityRecognitionEnabled(context)) {
             when (motionState) {
                 ActivityRecognitionSentinel.MotionState.STILL -> {
-                    // 🔋 ZERO GPS SATELLITE DRAIN: Device is stationary, enter low-power heartbeat
-                    val stillInterval = RegistryManager.getMotionStillIntervalMs(context)
-                    trackingPriority = Priority.PRIORITY_LOW_POWER
-                    updateInterval = stillInterval
-                    updateTrackingParams()
-                    SystemLogger.i(TAG, "🔋 STILL detected: Low-power heartbeat enabled (${stillInterval / 1000}s / 25m).")
+                    if (!isOnDemandBurstActive) {
+                        MovementWakeEngine.armIfStationary(context)
+                    }
                 }
                 ActivityRecognitionSentinel.MotionState.IN_VEHICLE -> {
-                    // [Variables] highFreqEnabled, stillInterval, vehicleInterval | [Constants] KEY_IN_VEHICLE_HIGH_FREQUENCY | [Dependencies] RegistryManager, ProfilePermissionsManager | [Integration Points] GisSpatialEngine, SettingsActivity
-                    val highFreqEnabled = RegistryManager.isInVehicleHighFrequencyEnabled(context)
-                    if (!highFreqEnabled) {
-                        // 🔋 BATTERY OPTIMIZED (DEFAULT): Follows 300s resting cadence, low-power balanced accuracy
-                        val stillInterval = RegistryManager.getMotionStillIntervalMs(context)
-                        trackingPriority = Priority.PRIORITY_BALANCED_POWER_ACCURACY
-                        updateInterval = stillInterval
-                        updateTrackingParams()
-                        SystemLogger.i(TAG, "🚗 IN_VEHICLE detected (Battery-Optimized Mode Default): High-frequency driving tracking is OFF. Following relaxed cadence (${stillInterval / 1000}s).")
-                    } else {
-                        // 🚗 DRIVING MODE: Request Precise GPS ONLY if driving and not yet granted
-                        if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasPreciseLocationPermission(context)) {
-                            try {
-                                context.sendBroadcast(Intent(ACTION_REQUEST_PRECISE_DRIVING).setPackage(context.packageName))
-                            } catch (_: Exception) {}
-                        }
-                        val vehicleInterval = RegistryManager.getMotionVehicleIntervalMs(context)
-                        trackingPriority = resolveEffectivePriority(PRIORITY_HIGH_ACCURACY)
-                        updateInterval = vehicleInterval
-                        updateTrackingParams()
-                        SystemLogger.i(TAG, "🚗 IN_VEHICLE detected (High-Frequency Opt-In Active): Driving road tracking enabled (${vehicleInterval / 1000}s / priority=$trackingPriority).")
+                    MovementWakeEngine.disarm(context)
+                    if (RegistryManager.isInVehicleHighFrequencyEnabled(context) &&
+                        !com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasPreciseLocationPermission(context)) {
+                        try {
+                            context.sendBroadcast(Intent(ACTION_REQUEST_PRECISE_DRIVING).setPackage(context.packageName))
+                        } catch (_: Exception) {}
                     }
                 }
                 ActivityRecognitionSentinel.MotionState.WALKING,
                 ActivityRecognitionSentinel.MotionState.RUNNING,
                 ActivityRecognitionSentinel.MotionState.ON_BICYCLE -> {
-                    // 🚶 PEDESTRIAN MOTION: Low-precision balanced tracking works cleanly
-                    val walkingInterval = RegistryManager.getMotionWalkingIntervalMs(context)
-                    trackingPriority = Priority.PRIORITY_BALANCED_POWER_ACCURACY
-                    updateInterval = walkingInterval
-                    updateTrackingParams()
-                    SystemLogger.i(TAG, "🚶 MOTION detected ($motionState): Low-precision balanced tracking enabled (${walkingInterval / 1000}s).")
+                    MovementWakeEngine.disarm(context)
                 }
-                ActivityRecognitionSentinel.MotionState.UNKNOWN -> {
-                    // Default fallback uses low-precision balanced accuracy
-                    val userChoice = RegistryManager.getTrackingInterval(context)
-                    trackingPriority = Priority.PRIORITY_BALANCED_POWER_ACCURACY
-                    updateInterval = userChoice
-                    updateTrackingParams()
-                }
+                ActivityRecognitionSentinel.MotionState.UNKNOWN -> {}
             }
         }
+        applyResolvedPolicy("MOTION_$motionState")
     }
 
     private var trackingThread: android.os.HandlerThread? = null
@@ -245,6 +296,8 @@ class LocationEngine(private val context: Context, private val onLocationChanged
     @SuppressLint("MissingPermission")
     fun startTracking() {
         isTrackingStarted = true
+        // Re-bind lifecycle listener idempotently in case startTracking() is called after stopTracking()
+        com.jdroidx.jfindme.JFindMeApplication.addLifecycleListener(lifecycleListener)
         val hasGms = TacticalSensorEngine.checkGmsAvailability(context)
 
         if (hasGms) {
@@ -284,6 +337,9 @@ class LocationEngine(private val context: Context, private val onLocationChanged
                 SystemLogger.w(TAG, "Could not start ActivityRecognition: ${e.message}")
             }
         }
+
+        MovementWakeEngine.addWakeListener(movementWakeListener)
+        registerOnDemandBurstReceiver()
 
         val currentMode = EngineRegistry.getMode(EngineRegistry.ENGINE_LOCATION)
         if (currentMode == EngineRegistry.EngineMode.DORMANT) {
@@ -342,19 +398,10 @@ class LocationEngine(private val context: Context, private val onLocationChanged
     }
 
     fun setLowPowerMode(enabled: Boolean, nearGeofencePerimeter: Boolean = false) {
+        isLowPowerRequested = enabled
+        isScreenOnState = !enabled
         isNearGeofencePerimeter = nearGeofencePerimeter
-        val userChoice = RegistryManager.getTrackingInterval(context)
-        val desired = if (enabled && !nearGeofencePerimeter) Priority.PRIORITY_BALANCED_POWER_ACCURACY else Priority.PRIORITY_HIGH_ACCURACY
-        trackingPriority = resolveEffectivePriority(desired)
-        // If near a geofence perimeter (within 150m), hold cadence at max 30s to detect breaches promptly
-        updateInterval = if (nearGeofencePerimeter) {
-            minOf(userChoice, 30000L)
-        } else if (enabled) {
-            maxOf(userChoice, 60000L) // Capped at 60s instead of 300s
-        } else {
-            userChoice
-        }
-        updateTrackingParams()
+        applyResolvedPolicy(if (enabled) "LOW_POWER_ON" else "LOW_POWER_OFF")
         SystemLogger.i(TAG, "LowPowerMode=$enabled, NearGeofence=$nearGeofencePerimeter -> interval=${updateInterval}ms")
     }
 
@@ -395,11 +442,58 @@ class LocationEngine(private val context: Context, private val onLocationChanged
         }
     }
 
+    fun activateOnDemandBurst(durationMs: Long = DEFAULT_BURST_DURATION_MS, burstIntervalMs: Long = DEFAULT_BURST_INTERVAL_MS) {
+        if (!isTrackingStarted) return
+        isOnDemandBurstActive = true
+        MovementWakeEngine.disarm(context)
+        trackingPriority = resolveEffectivePriority(PRIORITY_HIGH_ACCURACY)
+        updateInterval = burstIntervalMs.coerceIn(3000L, 15000L)
+        updateTrackingParams()
+        SystemLogger.w(TAG, "⚡ On-Demand Real-Time Burst ACTIVE (${updateInterval}ms for ${durationMs / 1000}s).")
+
+        burstEndRunnable?.let { burstHandler.removeCallbacks(it) }
+        val restoreTask = Runnable {
+            isOnDemandBurstActive = false
+            val userChoice = RegistryManager.getTrackingInterval(context)
+            trackingPriority = resolveEffectivePriority(Priority.PRIORITY_BALANCED_POWER_ACCURACY)
+            updateInterval = userChoice
+            updateTrackingParams()
+            SystemLogger.i(TAG, "⚡ On-Demand Burst completed -> restored baseline interval (${userChoice}ms).")
+        }
+        burstEndRunnable = restoreTask
+        burstHandler.postDelayed(restoreTask, durationMs.coerceIn(10_000L, 180_000L))
+    }
+
+    private fun registerOnDemandBurstReceiver() {
+        if (burstReceiverRegistered) return
+        try {
+            val filter = android.content.IntentFilter(ACTION_ON_DEMAND_BURST)
+            androidx.core.content.ContextCompat.registerReceiver(
+                context,
+                burstReceiver,
+                filter,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            burstReceiverRegistered = true
+        } catch (e: Exception) {
+            SystemLogger.w(TAG, "Burst receiver registration deferred: ${e.message}")
+        }
+    }
+
     fun stopTracking() {
         if (!isTrackingStarted) return
         isTrackingStarted = false
+        isOnDemandBurstActive = false
+        burstEndRunnable?.let { burstHandler.removeCallbacks(it) }
+        if (burstReceiverRegistered) {
+            try { context.unregisterReceiver(burstReceiver) } catch (_: Exception) {}
+            burstReceiverRegistered = false
+        }
+        MovementWakeEngine.removeWakeListener(movementWakeListener)
+        MovementWakeEngine.disarm(context)
         ActivityRecognitionSentinel.removeListener(motionListener)
         ActivityRecognitionSentinel.stopMonitoring(context)
+        com.jdroidx.jfindme.JFindMeApplication.removeLifecycleListener(lifecycleListener)
         try {
             fusedLocationProviderClient.removeLocationUpdates(locationCallback)
         } catch (e: Exception) {}

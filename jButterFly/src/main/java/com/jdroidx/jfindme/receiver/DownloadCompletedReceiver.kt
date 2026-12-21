@@ -61,15 +61,8 @@ class DownloadCompletedReceiver : BroadcastReceiver() {
                             } catch (_: Exception) {}
                         }
 
-                        // Fallback: search in public Downloads folder for newest jButterFly*.apk
                         if (downloadedFile == null || !downloadedFile.exists()) {
-                            val pubDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                            if (pubDir != null && pubDir.exists()) {
-                                val apks = pubDir.listFiles { f -> f.isFile && f.name.startsWith("jButterFly") && f.name.endsWith(".apk") }
-                                if (apks != null && apks.isNotEmpty()) {
-                                    downloadedFile = apks.maxByOrNull { it.lastModified() }
-                                }
-                            }
+                            SystemLogger.w(TAG, "DownloadCompletedReceiver: missing localUri file for ID=$downloadId; skipping unsafe Downloads scan.")
                         }
 
                         if (downloadedFile != null && downloadedFile.exists() && ApkInstallerHelper.isValidApkFile(context, downloadedFile)) {

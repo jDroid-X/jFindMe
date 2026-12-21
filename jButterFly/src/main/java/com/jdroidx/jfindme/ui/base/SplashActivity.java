@@ -331,6 +331,21 @@ public class SplashActivity extends Activity {
                     java.io.File customPhoto = new java.io.File(getFilesDir() + "/avatars", "custom_photo.png");
                     java.io.File agentCustomPhoto = new java.io.File(getFilesDir() + "/avatars", (agentId != null ? agentId : "") + "_custom.png");
                     Integer equippedId = profileSnap.child("equipped_avatar_id").getValue(Integer.class);
+                    if ((equippedId != null && equippedId == -1) && (!customPhoto.exists() || !agentCustomPhoto.exists())) {
+                        String cloudAvatarData = profileSnap.child("avatar_data").getValue(String.class);
+                        if (cloudAvatarData != null && !cloudAvatarData.isEmpty()) {
+                            try {
+                                String cleanB64 = cloudAvatarData.contains(",") ? cloudAvatarData.substring(cloudAvatarData.indexOf(",") + 1) : cloudAvatarData;
+                                byte[] avBytes = android.util.Base64.decode(cleanB64, android.util.Base64.DEFAULT);
+                                java.io.File avDir = new java.io.File(getFilesDir(), "avatars");
+                                if (!avDir.exists()) avDir.mkdirs();
+                                try (java.io.FileOutputStream fos1 = new java.io.FileOutputStream(customPhoto)) { fos1.write(avBytes); }
+                                if (agentId != null && !agentId.isEmpty()) {
+                                    try (java.io.FileOutputStream fos2 = new java.io.FileOutputStream(agentCustomPhoto)) { fos2.write(avBytes); }
+                                }
+                            } catch (Exception ignored) {}
+                        }
+                    }
                     if ((equippedId != null && equippedId == -1) || customPhoto.exists() || (agentCustomPhoto.exists() && agentCustomPhoto.length() > 0)) {
                         avatarId = "AV_" + (agentId != null ? agentId : "0") + "_01";
                     } else if (avatarId == null) {
@@ -367,6 +382,10 @@ public class SplashActivity extends Activity {
                     final String hardwareUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getHardwareUid(SplashActivity.this);
                     final String androidId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getRawAndroidId(SplashActivity.this);
 
+                    final String restoredRole = profileSnap.child("role").getValue(String.class) != null
+                        ? profileSnap.child("role").getValue(String.class)
+                        : "MEMBER";
+
                     // Save to SQLite asynchronously off the UI thread to keep app launch lightweight & responsive
                     new Thread(() -> {
                         try {
@@ -374,7 +393,7 @@ public class SplashActivity extends Activity {
                             db.executeTieredHandshake(
                                 authUid, canonicalAgentId, hardwareUid, androidId,
                                 profileData, orgData, null, groupData, null, null, null,
-                                0.0, 0.0, null, "ADMIN"
+                                0.0, 0.0, null, restoredRole
                             );
                             db.pruneZombieNodes(canonicalAgentId, (phone != null && !phone.trim().isEmpty()) ? phone.trim() : null);
                             db.applyTtlDecay(7);

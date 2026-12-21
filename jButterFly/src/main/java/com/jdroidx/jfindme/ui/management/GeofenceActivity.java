@@ -624,9 +624,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         btnMinus.setOnClickListener(v -> {
             try {
                 int r = Integer.parseInt(edtRadius.getText().toString().trim());
-                if (r > 50) {
-                    edtRadius.setText(String.valueOf(r - 50));
-                }
+                edtRadius.setText(String.valueOf(Math.max(50, r - 50)));
             } catch (Exception ignored) {
                 edtRadius.setText("100");
             }
@@ -653,9 +651,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         btnPlus.setOnClickListener(v -> {
             try {
                 int r = Integer.parseInt(edtRadius.getText().toString().trim());
-                if (r < 5000) {
-                    edtRadius.setText(String.valueOf(r + 50));
-                }
+                edtRadius.setText(String.valueOf(Math.min(5000, r + 50)));
             } catch (Exception ignored) {
                 edtRadius.setText("150");
             }
@@ -1077,7 +1073,21 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
     }
 
     private void showMultiNodeSelector() {
-        if (deviceList.isEmpty()) {
+        int geoPermMask = com.jdroidx.jfindme.utils.RegistryManager.isSafeZoneFamilyOnly(this)
+                ? com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GEOFENCE
+                : 0;
+        java.util.List<com.jdroidx.jfindme.engine.roster.ConnectedDeviceItem> scopedCatalog =
+                com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(
+                        this,
+                        geoPermMask
+                );
+        java.util.List<com.jdroidx.jfindme.engine.roster.ConnectedDeviceItem> allScopedCatalog = (geoPermMask != 0)
+                ? com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(this, 0)
+                : scopedCatalog;
+        int hiddenByFamilyFilterCount = Math.max(0, allScopedCatalog.size() - scopedCatalog.size());
+
+        if (scopedCatalog.isEmpty() && allScopedCatalog.isEmpty()
+                && (deviceList.isEmpty() || (deviceList.size() == 1 && "ALL CONNECTED DEVICES".equals(deviceList.get(0))))) {
             showForensicDialog(
                     "NO LINKED DEVICES DETECTED",
                     "You currently have no connected family or team devices. This Safe Zone will be assigned to 'ALL CONNECTED DEVICES' (Global Sector Broadcast) and will automatically protect newly paired members.");
@@ -1170,14 +1180,6 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         java.util.List<String> combinedList = new java.util.ArrayList<>();
         combinedList.add("ALL CONNECTED DEVICES");
         java.util.Map<String, String> categoryHeaderBeforeDevice = new java.util.HashMap<>();
-        int geoPermMask = com.jdroidx.jfindme.utils.RegistryManager.isSafeZoneFamilyOnly(this)
-                ? com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GEOFENCE
-                : 0;
-        java.util.List<com.jdroidx.jfindme.engine.roster.ConnectedDeviceItem> scopedCatalog =
-                com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(
-                        this,
-                        geoPermMask
-                );
         java.util.Set<String> catalogAdded = new java.util.HashSet<>();
         java.util.Map<String, String> catalogRoleMap = new java.util.HashMap<>();
         String lastCat = null;
@@ -1324,6 +1326,32 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             }
         });
 
+        final android.app.AlertDialog[] activeDialogRef = new android.app.AlertDialog[1];
+        if (hiddenByFamilyFilterCount > 0) {
+            LinearLayout filterNotice = new LinearLayout(this);
+            filterNotice.setOrientation(LinearLayout.VERTICAL);
+            filterNotice.setPadding(scale(12), scale(8), scale(12), scale(8));
+            UiArchitect.applyCardWithOverride(this, filterNotice, "CARD_STANDARD", 0.95f);
+
+            TextView tvFilterInfo = new TextView(this);
+            tvFilterInfo.setText("⚠️ " + hiddenByFamilyFilterCount + " connected peer(s) hidden by 'Family Only (PERM_GEOFENCE)' filter.");
+            tvFilterInfo.setTextColor(Color.parseColor("#E65100"));
+            UiArchitect.applyText(this, tvFilterInfo, "TEXT_TINY");
+            filterNotice.addView(tvFilterInfo);
+
+            TextView btnIncludePeers = createPresetCapsule("🔓 INCLUDE ALL CONNECTED PEERS", v -> {
+                com.jdroidx.jfindme.utils.RegistryManager.setSafeZoneFamilyOnly(this, false);
+                if (activeDialogRef[0] != null) activeDialogRef[0].dismiss();
+                viewModel.fetchTargetableDevices();
+                viewModel.fetchRosterMetadata();
+                showMultiNodeSelector();
+            });
+            LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(-1, -2);
+            btnLp.topMargin = scale(6);
+            filterNotice.addView(btnIncludePeers, btnLp);
+            parent.addView(filterNotice);
+        }
+
         parent.addView(listContainer);
         scroll.addView(parent);
         builder.setView(scroll);
@@ -1348,6 +1376,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
         builder.setNegativeButton("CANCEL", null);
 
         android.app.AlertDialog alert = builder.create();
+        activeDialogRef[0] = alert;
         showSafeDialog(alert);
     }
 
@@ -2625,6 +2654,24 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
             if (activeBoundariesContainer != null)
                 activeBoundariesContainer.removeAllViews();
 
+            com.jdroidx.jfindme.engine.location.GeofenceHelper.ReadinessReport readiness =
+                    com.jdroidx.jfindme.engine.location.GeofenceHelper.evaluatePreFlightReadiness(this);
+            if (!readiness.isFullyReady() && activeBoundariesContainer != null) {
+                TextView readinessBanner = createPresetCapsule("⚠️ " + readiness.buildSummary() + " (Tap to fix)", v -> {
+                    try {
+                        android.content.Intent intent = new android.content.Intent(
+                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.fromParts("package", getPackageName(), null));
+                        startActivity(intent);
+                    } catch (Exception ignored) {}
+                });
+                readinessBanner.setPadding(scale(14), scale(10), scale(14), scale(10));
+                LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rLp.setMargins(0, 0, 0, scale(12));
+                activeBoundariesContainer.addView(readinessBanner, rLp);
+            }
+
             if (renderedGeofences == null || renderedGeofences.isEmpty()) {
                 View emptyCard = UiArchitect.createEmptyStateCard(
                         this,
@@ -2652,13 +2699,20 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 String gId = zone.getId(); // 🚀 Use Forensic UID as the hardware anchor
                 currentIds.add(gId);
 
+                String assigned = zone.getAssignedName();
+                String hardwareRequestId = com.jdroidx.jfindme.engine.location.GeofenceHelper
+                        .buildHardwareRequestId(gId, assigned);
+
                 if (zone.isZoneActive()) {
                     com.jdroidx.jfindme.data.model.SafeZoneModel szModel =
                             com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this).getSafeZoneById(gId);
                     int dwellMinutes = (szModel != null) ? szModel.getDwellThresholdMinutes() : 0;
-                    geofenceHelper.addGeofence(gId, zone.getLat(), zone.getLng(), (float) zone.getRadius(), dwellMinutes);
+                    geofenceHelper.addGeofence(hardwareRequestId, zone.getLat(), zone.getLng(), (float) zone.getRadius(), dwellMinutes);
                 } else {
                     geofenceHelper.removeGeofence(gId);
+                    if (!hardwareRequestId.equals(gId)) {
+                        geofenceHelper.removeGeofence(hardwareRequestId);
+                    }
                 }
 
                 // 🛡️ OWNER ENFORCEMENT: Full boundary editor tiles show only to the Creator /
@@ -2840,7 +2894,7 @@ public class GeofenceActivity extends BaseActivityJava implements OnMapReadyCall
                 viewModel.submitCloudCoordinateSync(
                         pendingZoneName, pendingAssignedName,
                         pendingLat, pendingLng,
-                        pendingRadius != null ? pendingRadius : 100.0,
+                        pendingRadius != null ? pendingRadius : (double) com.jdroidx.jfindme.utils.RegistryManager.getDefaultSafeZoneRadiusMeters(this),
                         pendingStartHour, pendingEndHour, pendingDays, pendingExistingId);
                 pendingZoneName = null;
                 pendingExistingId = null;

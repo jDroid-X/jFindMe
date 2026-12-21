@@ -352,6 +352,9 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         // 📡 Seamless Failover Tab Ingress
         int selectTab = getIntent().getIntExtra("SELECT_TAB", -1);
+        if (selectTab == -1) {
+            selectTab = getIntent().getIntExtra("REQUESTED_TAB", -1);
+        }
         if (selectTab != -1) {
             switchToTab(selectTab);
         }

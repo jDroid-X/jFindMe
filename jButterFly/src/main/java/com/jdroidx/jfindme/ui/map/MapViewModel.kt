@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
  */
 class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val TAG = "MapViewModel"
-    private val repository = LocationRepository(application)
+    private val repository = com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(application)
     private val auth = FirebaseAuth.getInstance()
     
     private val _filteredLocations = MutableLiveData<List<UserLocation>>()
@@ -132,9 +132,10 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 _safeZones.postValue(localZones)
             }
             
-            val currentGroupId = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(getApplication())
+            val localAgentId = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(getApplication())
+            if (localAgentId.isBlank()) return@launch
 
-            FirebaseDatabase.getInstance().reference.child("safe_zones").child(currentGroupId)
+            com.jdroidx.jfindme.data.remote.FirebaseComm.getGeofencingSafeZonesRef(localAgentId)
                 .addListenerForSingleValueEvent(object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
                         viewModelScope.launch(Dispatchers.IO) {
@@ -561,25 +562,30 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                     activeValueListeners[deviceRef] = deviceListener
                 }
         
-        // 🚀 V66.7: P2P Strict Tracking Array Matrix! Ensure offline strictly paired 1-to-1 users ALSO load!
-        val friendMatrixRef = FirebaseComm.getProfileRef(safeUid).child("friend_matrix")
-        activeValueListeners[friendMatrixRef]?.let { friendMatrixRef.removeEventListener(it) }
-        
-        val friendMatrixListener = object : com.google.firebase.database.ValueEventListener {
-            override fun onDataChange(snapshot: com.google.firebase.database.DataSnapshot) {
-                friendMeshIds.clear()
-                snapshot.children.forEach {
-                    val key = it.key
-                    if (!key.isNullOrBlank()) friendMeshIds.add(key)
+        // 🚀 V66.7: P2P Strict Tracking Array Matrix — resolve canonical hardware agentId (never listen on raw auth_uid)
+        FirebaseComm.resolveHardwareIdentity(safeUid) { resolvedId: String? ->
+            val finalId = resolvedId?.takeIf { it.isNotBlank() }
+                ?: com.jdroidx.jfindme.utils.RegistryManager.getAgentId(getApplication()).takeIf { it.isNotBlank() }
+                ?: return@resolveHardwareIdentity
+            val friendMatrixRef = FirebaseComm.getProfileRef(finalId).child("friend_matrix")
+            activeValueListeners[friendMatrixRef]?.let { friendMatrixRef.removeEventListener(it) }
+            
+            val friendMatrixListener = object : com.google.firebase.database.ValueEventListener {
+                override fun onDataChange(snapshot: com.google.firebase.database.DataSnapshot) {
+                    friendMeshIds.clear()
+                    snapshot.children.forEach {
+                        val key = it.key
+                        if (!key.isNullOrBlank()) friendMeshIds.add(key)
+                    }
+                    viewModelScope.launch(Dispatchers.Default) {
+                        applyTacticalFilter()
+                    }
                 }
-                viewModelScope.launch(Dispatchers.Default) {
-                    applyTacticalFilter()
-                }
+                override fun onCancelled(error: com.google.firebase.database.DatabaseError) {}
             }
-            override fun onCancelled(error: com.google.firebase.database.DatabaseError) {}
+            friendMatrixRef.addValueEventListener(friendMatrixListener)
+            activeValueListeners[friendMatrixRef] = friendMatrixListener
         }
-        friendMatrixRef.addValueEventListener(friendMatrixListener)
-        activeValueListeners[friendMatrixRef] = friendMatrixListener
     }
 
     private fun fetchCurrentUserRole() {

@@ -1,0 +1,84 @@
+================================================================================
+SAFEZONE GEOFENCING — HUMAN-IN-THE-LOOP SOP & CLOSED-LOOP ARCHITECTURE CONTRACT
+================================================================================
+Document SSOT : requirement/safezone_sop.txt
+OOPS/MVC Layer: View (GeofenceActivity, GeofenceNotificationActivity, SettingsActivity)
+             -> Controller (GeofenceHelper, TrackingService, OfflineSyncManager, GeofenceTransitionDispatcher)
+             -> Model (RegistryManager, DatabaseHelper, SafeZoneTable, SafeZoneUserMapTable, RTDB)
+
+--------------------------------------------------------------------------------
+PHASE 1: SETUP & ASSIGNMENT (PARENT -> CLOUD -> CHILD)
+--------------------------------------------------------------------------------
+1.1 Parent defines SafeZone geometry (circle radius >= minRadius in RegistryManager or polygon >= 3 vertices),
+    schedule (startTime, endTime including overnight wrap e.g. 22:00-06:00, activeDays), dwellMinutes,
+    and target device(s) (specific AgentId/Uid or "ALL CONNECTED DEVICES").
+1.2 Parent writes zone to RTDB: relationships/{group}/geofences/{zoneId} and dispatches sync request
+    to target device(s): devices/{targetAgentId}/Identity/geofence_sync_requests/{reqId}.
+1.3 Child device receives sync via TrackingService.setupBackgroundSyncListener (or NotifActivity) -> saves
+    local SQLite SafeZoneTable -> registers hardware geofence via GeofenceHelper.addGeofence(
+    GeofenceHelper.buildHardwareRequestId(zoneId, identity), ..., initialTriggerEnter=false)
+    -> writes SYNC_CONFIRMED back to RTDB.
+
+--------------------------------------------------------------------------------
+PHASE 2: PRE-FLIGHT READINESS GATE (HUMAN-IN-THE-LOOP CHECK)
+--------------------------------------------------------------------------------
+2.1 Before/during SafeZone monitoring, GeofenceHelper.evaluatePreFlightReadiness(context) verifies:
+    - ACCESS_FINE_LOCATION == GRANTED
+    - ACCESS_BACKGROUND_LOCATION == GRANTED (Android 10+)
+    - POST_NOTIFICATIONS == GRANTED (Android 13+)
+    - Battery Optimization Whitelist (OEMPowerWhitelistManager.isBatteryOptimizationIgnored)
+    - Last Sync Health (OfflineSyncManager pending queue / last online sync)
+2.2 GeofenceActivity surfaces a non-blocking Pre-Flight Readiness Banner if any gate is missing,
+    with direct one-tap navigation to App/Battery settings.
+
+--------------------------------------------------------------------------------
+PHASE 3: TRANSITION DETECTION & VALIDATION (HARDWARE + SOFTWARE DUAL GUARD)
+--------------------------------------------------------------------------------
+3.1 GPS & Coordinate Sanity Gate (SSOT: GeofenceHelper.isLocationValidForGeofence):
+    - Rejects NaN/Infinite coordinates, Null-Island (|lat| < 0.0001 && |lng| < 0.0001),
+      and fixes whose accuracyMeters > RegistryManager.getGeofenceMaxAccuracyMeters(context) (default 50m,
+      editable in Settings -> Geofencing).
+3.2 Hardware Path (GeofenceBroadcastReceiver) & Software Path (TrackingService.evaluateSoftwareGeofences):
+    - Multi-point identity match (Uid, AgentId, HardwareUid, RawAndroidId, Nickname, or ALL*).
+    - Temporal Schedule Sentinel (GisSpatialEngine.isSafeZoneInSchedule — supports overnight wrap).
+    - Polygon Ray-Casting Guard (PolygonGeofenceHelper) for polygon zones.
+    - Global Zone Mute check (db.isGeofenceAlertEnabled) BEFORE mutating transition latch.
+    - Temporal Jitter Debounce + Dormancy Latch (GeofenceTransitionDispatcher.tryAcquireTransitionLatch).
+    - Per-Device IN/OUT/DWELL Alert Flag check (GeofenceTransitionDispatcher.isDeviceTransitionAlertEnabled).
+3.3 Dispatch (GeofenceTransitionDispatcher.dispatchTransition):
+    - Updates local SQLite SafeZoneEventTable (preserving original eventTimestampMs) & RTDB Stream 1
+      (relationships/{group}/notifications) + Stream 2 (Geofencing/{creator}/safe_zones/{zoneId}/connected_devices/{target})
+      + device/live + queues FCM alert.
+
+--------------------------------------------------------------------------------
+PHASE 4: OFFLINE QUEUEING & MOBILE-DATA / WI-FI RECONNECT RECOVERY
+--------------------------------------------------------------------------------
+4.1 When offline or atomic RTDB write fails, OfflineSyncManager queues location and GEOFENCE_ALERT items
+    with original eventTimestampMs preserved.
+4.2 OfflineSyncManager NetworkCallback listens for BOTH onAvailable and NET_CAPABILITY_VALIDATED
+    (onCapabilitiesChanged), refreshes expiring/expired Firebase Auth ID token before flushing,
+    respects pref_sync_wifi_only, and schedules bounded exponential retry (scheduleDeferredSync)
+    whenever atomicSuccess == false so mobile-data handshakes never stall.
+
+--------------------------------------------------------------------------------
+PHASE 5: CLOSED-LOOP LIFECYCLE SYNC (EDIT / PAUSE / ARCHIVE / RESTORE / UNASSIGN)
+--------------------------------------------------------------------------------
+5.1 TrackingService.setupGroupGeofenceLifecycleListener observes relationships/{active_group}/geofences
+    in real time on the Child device.
+5.2 Whenever Parent archives, pauses (isZoneActive=false), edits radius/coordinates/schedule, or unassigns:
+    - Child updates local SQLite SafeZoneTable.
+    - GeofenceHelper.syncRegisteredGeofences(activeZones) diffs against tracked registered IDs,
+      unregisters removed/paused/unassigned hardware geofences via removeGeofence(), and re-registers
+      active/updated ones cleanly (Start -> End -> Start closed loop).
+
+--------------------------------------------------------------------------------
+PHASE 6: PARENT INBOX DELIVERY & LIVE MAP ON-DEMAND REFRESH
+--------------------------------------------------------------------------------
+6.1 Parent receives transition via FCMService (when backgrounded/killed) OR TrackingService
+    parentGeofenceAlertListener (when foregrounded), both sharing collision-free dormancy key
+    FCM_ZONE_STATE_{targetKey}_{zoneIdKey}.
+6.2 GeofenceNotificationViewModel merges Stream 1 + Stream 2 (including co-guardian creator trees)
+    and renders human-readable IN / DWELLING / OUT history in GeofenceNotificationActivity.
+6.3 On Live Map avatar tap, TacticalActionDispatcher displays Last Sync metadata and an online
+    Refresh button (refreshTargetOnlineSnapshot) to pull fresh RTDB coordinates/address on demand.
+================================================================================

@@ -577,11 +577,11 @@ public class HealthActivity extends BaseActivityJava {
                         final String code = firstBlocked.getCode();
                         btnActionableFix.setOnClickListener(v -> {
                             try {
-                                if ("OS_DATA_SAVER".equals(code)) {
+                                if (com.jdroidx.jfindme.engine.security.SimTransportValidator.CODE_DATA_SAVER_RESTRICTED.equals(code)) {
                                     Intent intent = new Intent(android.provider.Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS);
                                     intent.setData(android.net.Uri.parse("package:" + getPackageName()));
                                     startActivity(intent);
-                                } else if ("OS_DOZE_BATTERY".equals(code)) {
+                                } else if (com.jdroidx.jfindme.engine.security.SimTransportValidator.CODE_DOZE_BATTERY_RESTRICTED.equals(code)) {
                                     Intent intent = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
                                     intent.setData(android.net.Uri.parse("package:" + getPackageName()));
                                     startActivity(intent);

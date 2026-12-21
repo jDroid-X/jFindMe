@@ -123,7 +123,10 @@ object HeatmapEngine {
      */
     fun disableCrowdDensityScanner() {
         activeTileOverlay?.remove()
+        activeTileOverlay = null
         nativeHeatmapProvider = null
+        lastAppliedRadiusPx = -1
+        lastAppliedOpacityPct = -1
         SystemLogger.d(TAG, "Heatmap Module Deactivated.")
     }
 }

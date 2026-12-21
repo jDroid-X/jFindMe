@@ -77,8 +77,26 @@ object ForensicTimeUtils {
     fun safeLong(v: Any?): Long? {
         if (v == null) return null
         return when (v) {
-            is Number -> v.toLong()
-            is String -> v.toLongOrNull() ?: parseForensicTimestampToMillis(v)
+            is Number -> {
+                val num = v.toLong()
+                // 16-digit forensic timestamp numeric value (yyyyMMddHHmmssSS) -> convert to epoch ms
+                if (num in 1_000_000_000_000_000L..9_999_999_999_999_999L) {
+                    val parsed = parseForensicTimestampToMillis(num.toString())
+                    if (parsed > 0L) parsed else num
+                } else {
+                    num
+                }
+            }
+            is String -> {
+                val s = v.trim()
+                if (s.isEmpty()) return null
+                // Check 16-digit forensic string FIRST so toLongOrNull() does not treat it as year 644,087 AD
+                if (s.length == 16 && s.all { it.isDigit() }) {
+                    val parsed = parseForensicTimestampToMillis(s)
+                    if (parsed > 0L) return parsed
+                }
+                s.toLongOrNull() ?: parseForensicTimestampToMillis(s).takeIf { it > 0L }
+            }
             else -> null
         }
     }

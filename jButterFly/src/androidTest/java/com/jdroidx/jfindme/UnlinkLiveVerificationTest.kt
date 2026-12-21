@@ -87,6 +87,10 @@ class UnlinkLiveVerificationTest {
 
     @Test
     fun test03_ExecuteStandardUnlinkAndVerifyScopingContainment() {
+        org.junit.Assume.assumeFalse(
+            "Skipping unlink test when running directly on target device ($selfDevId)",
+            selfDevId.equals(targetPeerId, ignoreCase = true)
+        )
         // Execute Standard Unlink targeting targetPeerId (2T929153)
         SecurityDialogManager.performStandardUnlink(context, targetPeerId, "REDMI N7", activeGroup)
 

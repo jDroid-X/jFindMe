@@ -66,6 +66,7 @@ object InboxMessageTable {
     }
 
     fun insert(db: SQLiteDatabase, msg: InboxMessage): Long {
+        createTable(db)
         val cv = ContentValues().apply {
             put(COL_SENDER_UID, msg.senderUid)
             put(COL_SENDER_NAME, msg.senderName)

@@ -65,16 +65,26 @@ object TelemetryFailoverRouter {
             ?: DeviceIdentityHelper.getOrGenerateAgentId(appContext)
         val now = System.currentTimeMillis()
 
-        // 🔒 ARCHITECTURAL PRIVACY GATE: If Ghost Mode (FROZEN) or Offline-Only Cloud Sync ACL is disabled, suppress network dispatch
-        val privacyTier = PrivacyEngine.getPrivacyTier(appContext)
-        val cloudSyncAllowed = com.jdroidx.jfindme.data.model.ProfileAclDossier.loadFromLocal(appContext).cloudSyncEnabled
-        if (privacyTier == PrivacyEngine.PrivacyTier.FROZEN || !cloudSyncAllowed) {
-            SystemLogger.d(TAG, "PRIVACY_ACL_GATE: Telemetry broadcast suppressed at Router Gateway for $agentId (tier=$privacyTier, cloudSync=$cloudSyncAllowed)")
+        // 🔒 ARCHITECTURAL PRIVACY & ELIGIBILITY GATE (Unified SSOT via TrackingEligibilityGuard: checks cloudSyncEnabled, Ghost FROZEN, decommission, master pause, auth)
+        val eligibility = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(appContext)
+        if (!eligibility.canDispatchCloud) {
+            SystemLogger.d(
+                TAG,
+                "PRIVACY_ACL_GATE: Telemetry broadcast suppressed at Router Gateway for $agentId " +
+                    "(decom=${eligibility.isDecommissioned}, paused=${eligibility.isMasterPaused}, " +
+                    "ghost=${eligibility.isGhostMode}, cloudSync=${eligibility.isCloudSyncAllowed}, auth=${eligibility.isAuthenticated})"
+            )
             return DispatchResult(
-                success = true,
+                success = false,
                 activeRoute = SimTransportValidator.FailoverRoute.TIER_3_SQLITE_BURST,
-                routeLabel = if (!cloudSyncAllowed) "ACL_LOCAL_ONLY_MODE" else "GHOST_MODE_SUPPRESSED",
-                detailMessage = "Privacy ACL / Ghost Mode active. Cloud and SMS broadcast suppressed."
+                routeLabel = when {
+                    eligibility.isDecommissioned -> "DECOMMISSIONED_SUPPRESSED"
+                    eligibility.isMasterPaused -> "MASTER_PAUSED_SUPPRESSED"
+                    eligibility.isGhostMode -> "GHOST_MODE_SUPPRESSED"
+                    !eligibility.isCloudSyncAllowed -> "ACL_LOCAL_ONLY_MODE"
+                    else -> "AUTH_PENDING_QUEUED"
+                },
+                detailMessage = "Eligibility gate suppressed cloud dispatch."
             )
         }
 
@@ -86,23 +96,26 @@ object TelemetryFailoverRouter {
 
         // =====================================================================
         // LEVEL N1: Direct Primary Cloud Socket (99% Hot Path - Ultra Fast)
-        // Guarded by NET_CAPABILITY_VALIDATED & 2G/3G bandwidth awareness.
+        // Attempts N1 whenever NET_CAPABILITY_INTERNET is present (2G/3G/4G/5G/WiFi)
+        // so transient missing NET_CAPABILITY_VALIDATED on mobile data never stalls uploads.
+        // Firebase's 5s ACK timeout handles truly dead/captive links safely.
         // =====================================================================
-        if (isNetworkOnline && isNetworkValidated) {
+        if (isNetworkOnline) {
             val cellData = CellTowerSentinel.extractServingCellInfo(appContext)
             val isCellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
             val isSlowLink = isCellular && (cellData.networkType == "GSM_2G" || (caps?.linkUpstreamBandwidthKbps ?: 1000) < 150)
             val route = if (isCellular) SimTransportValidator.FailoverRoute.TIER_1_CELLULAR_DATA else SimTransportValidator.FailoverRoute.TIER_2_WIFI_IP
             val routeTag = if (isSlowLink) "N1_CELLULAR_2G_DEGRADED" else if (isCellular) "N1_CELLULAR_FAST" else "N1_WIFI_FAST"
 
-            executeDirectCloudPush(appContext, location, agentId, now, routeTag, cellData, route, skipGeocode = isSlowLink)
-            try { DatabaseHelper.getInstance(appContext).updateDeviceActiveRoute(agentId, routeTag) } catch (_: Exception) {}
+            val dispatched = executeDirectCloudPush(appContext, location, agentId, now, routeTag, cellData, route, skipGeocode = isSlowLink)
+            val effectiveLabel = if (dispatched) routeTag else "${routeTag}_THROTTLED_OR_QUEUED"
+            try { DatabaseHelper.getInstance(appContext).updateDeviceActiveRoute(agentId, effectiveLabel) } catch (_: Exception) {}
 
             return DispatchResult(
-                success = true,
-                activeRoute = route,
-                routeLabel = routeTag,
-                detailMessage = if (isSlowLink) "Slow 2G/low-bandwidth link: Geocoder skipped, 5s ACK timer armed." else "Direct cloud socket write executed with closed-loop ACK."
+                success = dispatched,
+                activeRoute = if (dispatched) route else SimTransportValidator.FailoverRoute.TIER_3_SQLITE_BURST,
+                routeLabel = effectiveLabel,
+                detailMessage = if (!dispatched) "Coordinates throttled or queued offline by OfflineSyncManager." else if (isSlowLink) "Slow 2G/low-bandwidth link: Geocoder skipped, 5s ACK timer armed." else "Direct cloud socket write executed with closed-loop ACK."
             )
         }
 
@@ -114,13 +127,14 @@ object TelemetryFailoverRouter {
         SystemLogger.w(TAG, "Level N1 failed. Cascading to N2 (Diagnosed: ${report.overallStatus})")
 
         if (report.isWifiActive && !report.canShareViaSim) {
-            executeDirectCloudPush(appContext, location, agentId, now, "N2_WIFI_HANDOVER", cellData, SimTransportValidator.FailoverRoute.TIER_2_WIFI_IP)
-            try { DatabaseHelper.getInstance(appContext).updateDeviceActiveRoute(agentId, "N2_WIFI_HANDOVER") } catch (_: Exception) {}
+            val dispatched = executeDirectCloudPush(appContext, location, agentId, now, "N2_WIFI_HANDOVER", cellData, SimTransportValidator.FailoverRoute.TIER_2_WIFI_IP)
+            val effectiveLabel = if (dispatched) "N2_WIFI_HANDOVER" else "N2_WIFI_THROTTLED_OR_QUEUED"
+            try { DatabaseHelper.getInstance(appContext).updateDeviceActiveRoute(agentId, effectiveLabel) } catch (_: Exception) {}
             return DispatchResult(
-                success = true,
-                activeRoute = SimTransportValidator.FailoverRoute.TIER_2_WIFI_IP,
-                routeLabel = "N2_WIFI_HANDOVER",
-                detailMessage = "Cellular blocked; routed via Wi-Fi handover."
+                success = dispatched,
+                activeRoute = if (dispatched) SimTransportValidator.FailoverRoute.TIER_2_WIFI_IP else SimTransportValidator.FailoverRoute.TIER_3_SQLITE_BURST,
+                routeLabel = effectiveLabel,
+                detailMessage = if (dispatched) "Cellular blocked; routed via Wi-Fi handover." else "Wi-Fi handover throttled or queued offline."
             )
         }
 
@@ -179,19 +193,24 @@ object TelemetryFailoverRouter {
         cellData: CellTowerSentinel.ServingCellData,
         route: SimTransportValidator.FailoverRoute,
         skipGeocode: Boolean = false
-    ) {
-        try {
-            // Push via LocationRepository (updates local cache and Firebase RTDB; skips blocking Geocoder on slow 2G)
-            val repo = LocationRepository(context)
-            repo.updateMyLocation(location, skipGeocode = skipGeocode)
+    ): Boolean {
+        return try {
+            // Push via singleton LocationRepository (prevents per-ping SingleThreadExecutor/coroutine leak)
+            val repo = com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context)
+            val dispatchedToCloud = repo.updateMyLocationWithStatus(location, skipGeocode = skipGeocode)
 
-            val payload = mapOf(
+            val payload = mutableMapOf<String, Any>(
                 "last_heartbeat" to timestamp,
-                "active_route" to routeTag,
+                "active_route" to (if (dispatchedToCloud) routeTag else "${routeTag}_THROTTLED_OR_QUEUED"),
                 "cellular_mcc_mnc" to "${cellData.mcc}-${cellData.mnc}",
                 "cellular_lac_cid" to "${cellData.lac}-${cellData.cid}",
                 "cellular_signal_dbm" to cellData.signalDbm
             )
+            // Restore ONLINE presence if a previous brief handoff fired onDisconnect while device is actively pushing
+            if (dispatchedToCloud) {
+                payload["status"] = FirebaseComm.STATUS_ONLINE
+                try { FirebaseComm.getLiveRef(agentId).child("is_online").setValue(true) } catch (_: Exception) {}
+            }
 
             // 🔄 CLOSE THE FEEDBACK LOOP: Verify cloud write with ACK Completion Listener + 5000ms Timeout
             TelemetryClosedLoopSentinel.dispatchWithClosedLoopFeedback(
@@ -201,18 +220,27 @@ object TelemetryFailoverRouter {
                 route = route,
                 payload = payload,
                 onAckReceived = { rttMs ->
-                    SystemLogger.d(TAG, "CLOSED_LOOP_ACK: Latency=${rttMs}ms verified via $routeTag")
+                    // Conflict C-3 Resolution: Stamp PREF_LAST_ONLINE_PING_EPOCH ONLY upon confirmed cloud ACK
+                    if (dispatchedToCloud) {
+                        context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                            .edit()
+                            .putLong(com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.PREF_LAST_ONLINE_PING_EPOCH, System.currentTimeMillis())
+                            .apply()
+                    }
+                    SystemLogger.d(TAG, "CLOSED_LOOP_ACK: Latency=${rttMs}ms verified via $routeTag (coordsDispatched=$dispatchedToCloud)")
                 },
                 onAckFailed = { error ->
-                    SystemLogger.w(TAG, "CLOSED_LOOP_ACK_FAILED: $error. Buffering directly to offline vault without Geocoder re-push.")
-                    OfflineSyncManager.getInstance(context).syncLocation(location, dispatchCloud = false)
+                    // triggerEmergencyFailover already buffers offline without Geocoder re-push (no double-write)
+                    SystemLogger.w(TAG, "CLOSED_LOOP_ACK_FAILED: $error.")
                 }
             )
 
             FirebaseComm.lookupIndicesRef.child("active_monitors").child(agentId).setValue(timestamp)
+            dispatchedToCloud
         } catch (e: Exception) {
             SystemLogger.e(TAG, "Direct cloud push error: ${e.message}. Falling back to SQLite queue.")
             queueOfflineLocation(context, location)
+            false
         }
     }
 

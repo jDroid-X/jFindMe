@@ -87,6 +87,7 @@ public class AvatarCropActivity extends BaseActivityJava {
 
     private class CropView extends View {
         private Paint maskPaint, borderPaint, bmpPaint;
+        private Bitmap cachedMaskBitmap;
         private float circleRadius, circleCX, circleCY;
         private boolean isInit = false;
         
@@ -123,16 +124,21 @@ public class AvatarCropActivity extends BaseActivityJava {
             canvas.drawColor(Color.DKGRAY);
             if (rawPhoto != null) canvas.drawBitmap(rawPhoto, matrix, bmpPaint);
             
-            // Mask Overdraw Protocol
-            Bitmap maskBitmap = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
-            Canvas maskCanvas = new Canvas(maskBitmap);
-            maskCanvas.drawColor(Color.parseColor("#99000000"));
-            
-            Paint eraser = new Paint(Paint.ANTI_ALIAS_FLAG);
-            eraser.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
-            maskCanvas.drawCircle(circleCX, circleCY, circleRadius, eraser);
-            
-            canvas.drawBitmap(maskBitmap, 0, 0, null);
+            // Mask Overdraw Protocol (cached offscreen bitmap to avoid per-frame ARGB_8888 allocation)
+            int w = getWidth();
+            int h = getHeight();
+            if (cachedMaskBitmap == null || cachedMaskBitmap.getWidth() != w || cachedMaskBitmap.getHeight() != h) {
+                if (cachedMaskBitmap != null && !cachedMaskBitmap.isRecycled()) {
+                    cachedMaskBitmap.recycle();
+                }
+                cachedMaskBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                Canvas maskCanvas = new Canvas(cachedMaskBitmap);
+                maskCanvas.drawColor(Color.parseColor("#99000000"));
+                Paint eraser = new Paint(Paint.ANTI_ALIAS_FLAG);
+                eraser.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+                maskCanvas.drawCircle(circleCX, circleCY, circleRadius, eraser);
+            }
+            canvas.drawBitmap(cachedMaskBitmap, 0, 0, null);
             canvas.drawCircle(circleCX, circleCY, circleRadius, borderPaint);
         }
         

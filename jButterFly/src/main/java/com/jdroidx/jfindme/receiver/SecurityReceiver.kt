@@ -27,8 +27,10 @@ class SecurityReceiver : BroadcastReceiver() {
         SystemLogger.i(TAG, "Security Event Received: $action")
 
         when (action) {
-            Intent.ACTION_BOOT_COMPLETED -> {
-                SystemLogger.w(TAG, "DEVICE_REBOOTED_ALERT: Restarting Tracking Service & Re-registering Geofences")
+            Intent.ACTION_BOOT_COMPLETED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            "com.htc.intent.action.QUICKBOOT_POWERON" -> {
+                SystemLogger.w(TAG, "DEVICE_REBOOTED_ALERT ($action): Restarting Tracking Service & Re-registering Geofences")
                 startTrackingService(context)
                 restoreHardwareGeofences(context)
                 com.jdroidx.jfindme.utils.SystemUpdateScheduler.scheduleMaintenanceWindow(context)
@@ -86,7 +88,8 @@ class SecurityReceiver : BroadcastReceiver() {
                 val isGpsEnabled = lm?.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ?: false
                 if (!isGpsEnabled) {
                     val agentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
-                    val batteryPct = com.jdroidx.jfindme.utils.RegistryManager.getInt(context, "device_battery_pct", -1)
+                    val batteryPct = com.jdroidx.jfindme.utils.RegistryManager.getInt(context, "last_known_battery",
+                        com.jdroidx.jfindme.utils.RegistryManager.getInt(context, "device_battery_pct", -1))
                     val isChild = com.jdroidx.jfindme.utils.RegistryManager.getString(context, "role_family", "").uppercase().contains("CHILD") ||
                                   com.jdroidx.jfindme.utils.RegistryManager.getString(context, "role_family", "").uppercase().contains("WARD")
 
@@ -121,10 +124,37 @@ class SecurityReceiver : BroadcastReceiver() {
                     "MEDIUM"
                 )
             }
+            Intent.ACTION_POWER_CONNECTED,
+            Intent.ACTION_POWER_DISCONNECTED,
+            Intent.ACTION_BATTERY_OKAY -> {
+                SystemLogger.i(TAG, "POWER_HEALTH_WAKEUP ($action): Checking tracking resurrection & clearing eco throttle if charging.")
+                if (action == Intent.ACTION_POWER_CONNECTED || action == Intent.ACTION_BATTERY_OKAY) {
+                    context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(com.jdroidx.jfindme.engine.sync.BatteryDrainWorker.PREF_ECO_AUTO_THROTTLE, false)
+                        .apply()
+                }
+                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "POWER_EVENT")
+                if (com.jdroidx.jfindme.utils.RegistryManager.isLiveTrackingGranted(context) &&
+                    !WatchdogAlarmReceiver.isTrackingServiceRunning(context)) {
+                    startTrackingService(context)
+                }
+            }
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED -> {
+                SystemLogger.i(TAG, "CLOCK_SHIFT_WAKEUP ($action): Re-arming StealthAlarm & JobScheduler sentinels.")
+                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context)
+                com.jdroidx.jfindme.service.TrackingRestartJobService.schedulePeriodic(context)
+            }
         }
     }
 
     private fun startTrackingService(context: Context) {
+        val eligibility = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(context)
+        if (!eligibility.canRunService) {
+            SystemLogger.w(TAG, "Skipping TrackingService start (decom=${eligibility.isDecommissioned}, paused=${eligibility.isMasterPaused}).")
+            return
+        }
         try {
             val serviceIntent = Intent(context, TrackingService::class.java)
             com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.startForegroundServiceCompat(context, serviceIntent)
@@ -146,7 +176,10 @@ class SecurityReceiver : BroadcastReceiver() {
                     val lat = zone["lat"] as? Double ?: continue
                     val lng = zone["lng"] as? Double ?: continue
                     val radius = zone["radius"] as? Double ?: 100.0
-                    helper.addGeofence(zoneId, lat, lng, radius.toFloat())
+                    val identity = com.google.firebase.auth.FirebaseAuth.getInstance().uid
+                        ?: com.jdroidx.jfindme.utils.RegistryManager.getAgentId(context)
+                    val reqId = com.jdroidx.jfindme.engine.location.GeofenceHelper.buildHardwareRequestId(zoneId, identity)
+                    helper.addGeofence(reqId, lat, lng, radius.toFloat(), 0, false)
                     count++
                 }
             }

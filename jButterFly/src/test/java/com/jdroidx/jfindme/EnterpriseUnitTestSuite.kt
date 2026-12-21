@@ -241,7 +241,12 @@ class EnterpriseUnitTestSuite {
         val cert = KeyStoreManager.getCertificateDetails()
         assertNotNull("Certificate details must not be null", cert)
         assertTrue("Serial number must not be empty", cert.serialNumber.isNotEmpty())
-        assertTrue("Valid until must be in future", cert.validUntil > System.currentTimeMillis())
+        if (cert.serialNumber == "UNAVAILABLE") {
+            assertFalse("Unprovisioned fallback must not claim hardware-backed", cert.isHardwareBacked)
+            assertEquals("Unprovisioned fallback must have 0 validUntil", 0L, cert.validUntil)
+        } else {
+            assertTrue("Valid until must be in future", cert.validUntil > System.currentTimeMillis())
+        }
     }
 
     @Test

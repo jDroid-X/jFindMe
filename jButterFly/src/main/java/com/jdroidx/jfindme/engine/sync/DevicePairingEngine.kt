@@ -94,6 +94,11 @@ object DevicePairingEngine {
      * Authenticates the token against Firebase and binds the device via reference under relationships/{groupId}/members.
      */
     fun joinGroupViaToken(inviteToken: String, onJoinStatus: (Boolean) -> Unit) {
+        val cleanToken = inviteToken.trim().uppercase()
+        if (!cleanToken.matches(Regex("^[A-Z0-9]{6,8}$")) || com.google.firebase.auth.FirebaseAuth.getInstance().currentUser == null) {
+            onJoinStatus(false)
+            return
+        }
         val finalChildId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(com.jdroidx.jfindme.JFindMeApplication.getContext())
 
         fun bindMemberToGroup(groupId: String) {
@@ -117,14 +122,20 @@ object DevicePairingEngine {
                 .addOnFailureListener { onJoinStatus(false) }
         }
 
-        relationshipsEndpoint.orderByChild("invite_code").equalTo(inviteToken).get()
+        relationshipsEndpoint.orderByChild("invite_code").equalTo(cleanToken).get()
             .addOnSuccessListener { snapshot ->
                 if (snapshot.exists() && snapshot.children.iterator().hasNext()) {
-                    val groupId = snapshot.children.iterator().next().key ?: return@addOnSuccessListener
+                    val groupSnap = snapshot.children.iterator().next()
+                    val expiresAt = groupSnap.child("expires_at").getValue(Long::class.java) ?: 0L
+                    if (expiresAt > 0L && System.currentTimeMillis() > expiresAt) {
+                        onJoinStatus(false)
+                        return@addOnSuccessListener
+                    }
+                    val groupId = groupSnap.key ?: return@addOnSuccessListener
                     bindMemberToGroup(groupId)
                 } else {
                     // Legacy fallback for pre-migration groups/ invite codes
-                    groupsEndpoint.orderByChild("invite_code").equalTo(inviteToken).get()
+                    groupsEndpoint.orderByChild("invite_code").equalTo(cleanToken).get()
                         .addOnSuccessListener { legSnap ->
                             if (legSnap.exists() && legSnap.children.iterator().hasNext()) {
                                 val groupId = legSnap.children.iterator().next().key ?: return@addOnSuccessListener
@@ -140,8 +151,9 @@ object DevicePairingEngine {
     }
 
     private fun generateSecureToken(): String {
+        val rng = java.security.SecureRandom()
         val allowedChars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        return (1..6).map { allowedChars.random() }.joinToString("")
+        return (1..6).map { allowedChars[rng.nextInt(allowedChars.length)] }.joinToString("")
     }
 
     private fun constructQrGraphic(payloadText: String): Bitmap? {

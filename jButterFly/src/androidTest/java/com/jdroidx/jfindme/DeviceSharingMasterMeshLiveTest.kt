@@ -57,6 +57,7 @@ class DeviceSharingMasterMeshLiveTest {
 
         val currentUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
         println("🔍 DIAGNOSTIC: FirebaseAuth currentUser = ${currentUser?.uid}, email = ${currentUser?.email}")
+        org.junit.Assume.assumeNotNull("FirebaseAuth must be signed in on test device for live RTDB mesh test", currentUser)
     }
 
     private fun executeConnectAndVerify(cycleNumber: Int) {

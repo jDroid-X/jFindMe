@@ -62,7 +62,6 @@ import com.jdroidx.jfindme.engine.alert.AlertManager;
 import com.jdroidx.jfindme.ui.base.BaseActivityJava;
 import com.jdroidx.jfindme.ui.base.ThemeManager;
 import com.jdroidx.jfindme.ui.base.UiArchitect;
-import com.jdroidx.jfindme.ui.group.GroupActivity;
 import com.jdroidx.jfindme.ui.management.GeofenceActivity;
 import com.jdroidx.jfindme.ui.management.HealthActivity;
 import com.jdroidx.jfindme.ui.management.HistoryActivity;
@@ -296,8 +295,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
     @Override
     protected void onPause() {
         super.onPause();
-        // 🔋 Screen Inactive / Hidden: Immediately transition to ultra-low-power HEARTBEAT mode
-        com.jdroidx.jfindme.engine.EngineRegistry.INSTANCE.heartbeat(com.jdroidx.jfindme.engine.EngineRegistry.ENGINE_LOCATION);
+        // 🔋 Screen Inactive / Hidden: Transition MAP_RENDER only; global ENGINE_LOCATION is driven by JFindMeApplication lifecycle SSOT
         com.jdroidx.jfindme.engine.EngineRegistry.INSTANCE.heartbeat(com.jdroidx.jfindme.engine.EngineRegistry.ENGINE_MAP_RENDER);
         if (binding != null && binding.logo != null && binding.logo.isAnimating()) {
             binding.logo.pauseAnimation();
@@ -343,7 +341,9 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         unregisterButterflyBadgeReceiver();
         // 🔋 Clean up foreground-only real-time peer sync listeners when Map is backgrounded
         com.jdroidx.jfindme.engine.map.ButterflyPointEngine.stopAllActivePointPeerSyncs();
-        com.jdroidx.jfindme.engine.EngineRegistry.INSTANCE.heartbeat(com.jdroidx.jfindme.engine.EngineRegistry.ENGINE_LOCATION);
+        if (!com.jdroidx.jfindme.JFindMeApplication.isAppInForeground()) {
+            com.jdroidx.jfindme.engine.EngineRegistry.INSTANCE.heartbeat(com.jdroidx.jfindme.engine.EngineRegistry.ENGINE_LOCATION);
+        }
     }
 
     @Override
@@ -354,7 +354,9 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             com.jdroidx.jfindme.engine.map.ButterflyPointEngine.clearButterflyOverlay();
             com.jdroidx.jfindme.engine.map.ButterflyPointEngine.stopAllActivePointPeerSyncs();
         }
-        com.jdroidx.jfindme.engine.EngineRegistry.INSTANCE.heartbeat(com.jdroidx.jfindme.engine.EngineRegistry.ENGINE_LOCATION);
+        if (!com.jdroidx.jfindme.JFindMeApplication.isAppInForeground()) {
+            com.jdroidx.jfindme.engine.EngineRegistry.INSTANCE.heartbeat(com.jdroidx.jfindme.engine.EngineRegistry.ENGINE_LOCATION);
+        }
         if (closedLoopAvatarCallback != null) {
             com.jdroidx.jfindme.engine.sync.AvatarSyncEngine.unregisterClosedLoopCallback(closedLoopAvatarCallback);
         }

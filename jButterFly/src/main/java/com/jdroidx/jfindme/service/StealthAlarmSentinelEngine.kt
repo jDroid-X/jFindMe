@@ -40,7 +40,7 @@ import kotlinx.coroutines.launch
  * - TAG = "StealthAlarmSentinel"
  * - STEALTH_ALARM_REQ_CODE = 8801
  * - WAKELOCK_TAG = "jFindMe:StealthAlarmSentinelWakeLock"
- * - WAKELOCK_TIMEOUT_MS = 120_000L
+ * - WAKELOCK_TIMEOUT_MS = 28_000L (covers 10s fresh + 3s cache + network I/O + 2x5s command catch-up)
  *
  * [Dependencies]
  * - android.app.AlarmManager
@@ -59,7 +59,7 @@ object StealthAlarmSentinelEngine {
     private const val TAG = "StealthAlarmSentinel"
     private const val STEALTH_ALARM_REQ_CODE = 8801
     private const val WAKELOCK_TAG = "jFindMe:StealthAlarmSentinelWakeLock"
-    private const val WAKELOCK_TIMEOUT_MS = 15_000L // 15s safety cutoff to prevent phantom battery drain
+    private const val WAKELOCK_TIMEOUT_MS = 28_000L // Safety cutoff aligned with worst-case acquisition + RTDB catch-up budget
     const val PREF_LAST_ONLINE_PING_EPOCH = "pref_last_online_ping_epoch"
 
     /**
@@ -71,13 +71,21 @@ object StealthAlarmSentinelEngine {
     fun triggerCatchUpIfOverdue(context: Context, source: String) {
         val appContext = context.applicationContext ?: context
         val prefs = appContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-        if (prefs.getBoolean("is_decommissioned_by_admin", false) ||
-            prefs.getBoolean("pref_service_halted", false) ||
+        val eligibility = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(appContext)
+        if (!eligibility.canExecutePing ||
             !RegistryManager.isWakeupCatchupEnabled(appContext)) {
             return
         }
-        val intervalMins = RegistryManager.getStealthIntervalMins(appContext)
-            .takeIf { it > 0 } ?: BackgroundJobManager.DEFAULT_STEALTH_DORMANT_MINS
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val isPowerSave = pm?.isPowerSaveMode ?: false
+        val isChildMode = RegistryManager.isChildWardMode(appContext)
+        // Keep catch-up threshold aligned with scheduleNextStealthPulse() (15m Child/PowerSave vs configured default).
+        val intervalMins = if (isChildMode || isPowerSave) {
+            RegistryManager.getStealthChildPowerSaveMins(appContext)
+        } else {
+            RegistryManager.getStealthIntervalMins(appContext)
+                .takeIf { it > 0 } ?: BackgroundJobManager.DEFAULT_STEALTH_DORMANT_MINS
+        }
         val intervalMs = intervalMins * 60_000L
         val lastPingEpoch = prefs.getLong(PREF_LAST_ONLINE_PING_EPOCH, 0L)
         val now = System.currentTimeMillis()
@@ -95,11 +103,11 @@ object StealthAlarmSentinelEngine {
     @JvmStatic
     fun scheduleNextStealthPulse(context: Context, customIntervalMins: Long = 0L) {
         val appContext = context.applicationContext ?: context
-        // 🛡️ DECOMMISSION GATE: If device was decommissioned by admin, cancel alarms and abort
+        // 🛡️ UNIFIED ELIGIBILITY GATE: Cancel alarms when decommissioned or master-paused
         try {
-            val regPrefs = appContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-            if (regPrefs.getBoolean("is_decommissioned_by_admin", false)) {
-                SystemLogger.w(TAG, "Device marked as DECOMMISSIONED by Admin. Cancelling stealth alarms.")
+            val eligibility = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(appContext)
+            if (!eligibility.canRunService) {
+                SystemLogger.w(TAG, "Cancelling stealth alarms (decom=${eligibility.isDecommissioned}, paused=${eligibility.isMasterPaused}).")
                 cancelStealthAlarms(appContext)
                 return
             }
@@ -177,21 +185,28 @@ object StealthAlarmSentinelEngine {
     @JvmStatic
     fun executeStealthPulseWithWakeLock(context: Context, onComplete: () -> Unit) {
         val appContext = context.applicationContext ?: context
-        // 🛡️ DECOMMISSION GATE: If device was decommissioned by admin, suppress wake lock and pulse
-        try {
-            val regPrefs = appContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-            if (regPrefs.getBoolean("is_decommissioned_by_admin", false)) {
-                SystemLogger.w(TAG, "Device marked as DECOMMISSIONED by Admin. Skipping stealth pulse.")
-                cancelStealthAlarms(appContext)
+        val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val completeOnce = {
+            if (completed.compareAndSet(false, true)) {
                 onComplete()
+            }
+        }
+        // 🛡️ UNIFIED ELIGIBILITY GATE: Suppress wake lock and pulse when decommissioned, master-paused, or Ghost Mode
+        try {
+            val eligibility = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(appContext)
+            if (!eligibility.canExecutePing) {
+                SystemLogger.w(TAG, "Skipping stealth pulse (decom=${eligibility.isDecommissioned}, paused=${eligibility.isMasterPaused}, ghost=${eligibility.isGhostMode}).")
+                if (!eligibility.canRunService) cancelStealthAlarms(appContext)
+                completeOnce()
                 return
             }
         } catch (_: Exception) { }
 
+        val wakeLockTimeoutMs = RegistryManager.getStealthWakeLockTimeoutMs(appContext)
         val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKELOCK_TAG)?.apply {
             setReferenceCounted(false)
-            acquire(WAKELOCK_TIMEOUT_MS)
+            acquire(wakeLockTimeoutMs)
         }
 
         SystemLogger.i(TAG, "WakeLock acquired. Executing autonomous cellular/telemetry pulse...")
@@ -241,12 +256,10 @@ object StealthAlarmSentinelEngine {
                     )
                     val result = TelemetryFailoverRouter.dispatchLocationWithFailover(appContext, userLoc)
                     SystemLogger.i(TAG, "Stealth Telemetry Dispatched (${acq.sourceTier}): [${result.routeLabel}] - ${result.detailMessage}")
-                    prefs.edit().putLong(PREF_LAST_ONLINE_PING_EPOCH, System.currentTimeMillis()).apply()
                 } else {
                     com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.dispatchCellularOnlyHeartbeat(
                         appContext, agentId, cellData, "TIER_3_CELLULAR_TOWER"
                     )
-                    prefs.edit().putLong(PREF_LAST_ONLINE_PING_EPOCH, System.currentTimeMillis()).apply()
                 }
 
                 repo.logSecurityEvent("STEALTH_PULSE_SUCCESS", "Alarm pulse executed successfully. Route: ${cellData.operator}", "INFO")
@@ -272,7 +285,7 @@ object StealthAlarmSentinelEngine {
                 }
                 // Schedule next exact alarm
                 scheduleNextStealthPulse(appContext)
-                onComplete()
+                completeOnce()
             }
         }
     }

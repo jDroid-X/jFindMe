@@ -28,8 +28,8 @@ object FirebasePairingManager {
     private val relationshipsEndpoint = FirebaseComm.relationshipsRef // Tier 3: P2P Links
     private val pairingRequestsEndpoint = FirebaseComm.pairingRef // Handshake bridge
 
-    // The Active Host Listener Reference (Kept in memory for garbage collection during Activity pause)
-    private var activeHostListener: ValueEventListener? = null
+    // The Active Host Listeners keyed by inviteCode
+    private val activeHostListeners = java.util.concurrent.ConcurrentHashMap<String, ValueEventListener>()
     var activePairingCode: String? = null
     @Volatile
     private var approvingInviteCode: String? = null
@@ -88,8 +88,23 @@ object FirebasePairingManager {
     }
 
     @JvmStatic
+    fun buildNodePassword(context: android.content.Context, hardwareId: String): String {
+        val vaultKey = "node_auth_secret_${hardwareId.lowercase()}"
+        val vaultPrefs = com.jdroidx.jfindme.utils.SecureVault.getEncryptedPrefs(context)
+        val existing = vaultPrefs.getString(vaultKey, null)
+        if (!existing.isNullOrBlank()) return existing
+        val bytes = ByteArray(24)
+        java.security.SecureRandom().nextBytes(bytes)
+        val generated = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP) + "!"
+        vaultPrefs.edit().putString(vaultKey, generated).apply()
+        return generated
+    }
+
+    @Deprecated("Use buildNodePassword(context, hardwareId) for CSPRNG vault-backed credentials")
+    @JvmStatic
     fun buildNodePassword(hardwareId: String): String {
-        return "PassCode${hardwareId.lowercase()}!"
+        val ctx = com.jdroidx.jfindme.JFindMeApplication.getContext()
+        return if (ctx != null) buildNodePassword(ctx, hardwareId) else ""
     }
 
     // [Variables] auth, localHardwareId, email, pass, onReady | [Constants] None | [Dependencies] FirebaseAuth, DeviceIdentityHelper, SystemLogger | [Integration Points] startHostPairingSession, requestJoinGroup, SplashActivity
@@ -102,7 +117,7 @@ object FirebasePairingManager {
         }
         val localHardwareId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
         val email = buildNodeEmail(context, localHardwareId)
-        val pass = buildNodePassword(localHardwareId)
+        val pass = buildNodePassword(context, localHardwareId)
         auth.signInWithEmailAndPassword(email, pass)
             .addOnSuccessListener { onReady(true) }
             .addOnFailureListener {
@@ -153,7 +168,7 @@ object FirebasePairingManager {
                 val qr = constructQrGraphic(inviteCode)
                 onCodeGenerated(qr, inviteCode)
 
-                activeHostListener = object : ValueEventListener {
+                val hostListener = object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
                         val status  = snapshot.child("status").getValue(String::class.java)
                         val childId = snapshot.child("childDeviceId").getValue(String::class.java)
@@ -182,7 +197,10 @@ object FirebasePairingManager {
                         SystemLogger.e(TAG, "Host listener collapsed", error.toException())
                     }
                 }
-                pairingRequestsEndpoint.child(inviteCode).addValueEventListener(activeHostListener!!)
+                activeHostListeners.put(inviteCode, hostListener)?.let { old ->
+                    pairingRequestsEndpoint.child(inviteCode).removeEventListener(old)
+                }
+                pairingRequestsEndpoint.child(inviteCode).addValueEventListener(hostListener)
             }.addOnFailureListener {
                 onCodeGenerated(null, "")
             }
@@ -631,14 +649,13 @@ object FirebasePairingManager {
     }
 
     private fun clearSession(code: String) {
-        if (activeHostListener != null) {
-            pairingRequestsEndpoint.child(code).removeEventListener(activeHostListener!!)
-            activeHostListener = null
+        activeHostListeners.remove(code)?.let { listener ->
+            pairingRequestsEndpoint.child(code).removeEventListener(listener)
         }
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             pairingRequestsEndpoint.child(code).removeValue()
         }, 3500)
-        activePairingCode = null
+        if (activePairingCode == code) activePairingCode = null
     }
 
     fun getDeviceId(context: android.content.Context): String {
@@ -647,7 +664,8 @@ object FirebasePairingManager {
 
     private fun generateSecureToken(): String {
         val allowedChars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        return (1..6).map { allowedChars.random() }.joinToString("")
+        val rng = java.security.SecureRandom()
+        return (1..6).map { allowedChars[rng.nextInt(allowedChars.length)] }.joinToString("")
     }
 
     private fun constructQrGraphic(payloadText: String): Bitmap? {

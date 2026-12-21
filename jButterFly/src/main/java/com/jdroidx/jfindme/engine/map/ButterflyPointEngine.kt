@@ -1316,7 +1316,8 @@ object ButterflyPointEngine {
                     val previousSos = myEntry?.isSosActive ?: false
                     val sosChanged = isSos != previousSos
                     val timeSinceLastUpdateMs = now - (myEntry?.lastUpdated ?: 0L)
-                    val isStationaryHeartbeatDue = timeSinceLastUpdateMs >= 900000L // 15 min heartbeat
+                    val heartbeatMs = com.jdroidx.jfindme.utils.RegistryManager.getPresencePulseIntervalMs(context).coerceAtLeast(60_000L)
+                    val isStationaryHeartbeatDue = timeSinceLastUpdateMs >= heartbeatMs
 
                     val shouldPersistTelemetry = isMoving || statusChanged || sosChanged || isStationaryHeartbeatDue || (myEntry == null)
 

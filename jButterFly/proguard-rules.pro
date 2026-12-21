@@ -1,19 +1,19 @@
 # Enterprise Proguard Matrix for jFindMe
-# 🚀 High-Fidelity Protection against R8/Proguard Class Stripping & Obfuscation
--dontobfuscate
+# 🚀 R8 Obfuscation & Shrinking Enabled; Preserve Android Entrypoints & Serialization Models
+-repackageclasses 'o'
 
-# Preserve Core Package Logic & Android Components
+# Keep only Android Components, Reflection Models, and Explicit @Keep Entrypoints (allow R8 to obfuscate internal logic)
 -keep public class * extends android.app.Activity
 -keep public class * extends android.app.Application
 -keep public class * extends android.app.Service
 -keep public class * extends android.content.BroadcastReceiver
 -keep public class * extends android.content.ContentProvider
--keep class com.jdroidx.jfindme.** { *; }
--keep interface com.jdroidx.jfindme.** { *; }
--keep enum com.jdroidx.jfindme.** { *; }
--keep class com.jdroidx.jfindme.ui.** { *; }
--keep class com.jdroidx.jfindme.ui.base.** { *; }
--keep class com.jdroidx.jfindme.ui.auth.** { *; }
+-keep public class * extends android.app.job.JobService
+-keep public class * extends androidx.work.ListenableWorker
+-keepclassmembers class * {
+    @androidx.annotation.Keep *;
+    @android.webkit.JavascriptInterface <methods>;
+}
 
 # Firebase Integrity Handshake
 -keep class com.google.firebase.** { *; }

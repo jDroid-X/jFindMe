@@ -123,6 +123,16 @@ object RegistryManager {
     const val KEY_GEOFENCE_LOCAL_NOTIF_ENABLED = "pref_geofence_local_notif_enabled"
     const val KEY_GEOFENCE_FCM_RELAY_ENABLED   = "pref_geofence_fcm_relay_enabled"
     const val KEY_GEOFENCE_SNAP_CENTER_ENABLED = "pref_geofence_snap_center_enabled"
+    const val KEY_GEOFENCE_RESPONSIVENESS_MS   = "pref_geofence_responsiveness_ms"
+    const val KEY_GEOFENCE_DWELL_EDGE_MARGIN_M = "pref_geofence_dwell_edge_margin_m"
+    const val KEY_GEOFENCE_CATCHUP_WINDOW_MS   = "pref_geofence_catchup_window_ms"
+    const val KEY_GEOFENCE_MAX_ACCURACY_METERS = "pref_geofence_max_accuracy_meters"
+    // ⚙️ Background Acquisition & Avatar Sync Caps (Dynamic SSOT)
+    const val KEY_ACQ_COALESCE_WINDOW_MS       = "pref_acq_coalesce_window_ms"
+    const val KEY_STEALTH_WAKELOCK_TIMEOUT_MS  = "pref_stealth_wakelock_timeout_ms"
+    const val KEY_AVATAR_THUMB_SIZE_PX         = "pref_avatar_thumb_size_px"
+    const val KEY_AVATAR_TARGET_B64_BYTES      = "pref_avatar_target_b64_bytes"
+    const val KEY_AVATAR_MAX_B64_BYTES         = "pref_avatar_max_b64_bytes"
     const val KEY_SAFE_ZONE_DWELL_RELAXATION   = "pref_safe_zone_dwell_relaxation"
     // 📡 Radar & Remote Locate Sentinel Keys
     const val KEY_RADAR_PROXIMITY_RADIUS_METERS = "pref_radar_proximity_radius_meters"
@@ -351,6 +361,15 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
     const val MIN_GEOFENCE_JITTER_DEBOUNCE_MS     = 5000L  // 5 seconds (Min)
     const val MID_GEOFENCE_JITTER_DEBOUNCE_MS     = 15000L // 15 seconds (Mid)
     const val MAX_GEOFENCE_JITTER_DEBOUNCE_MS     = 60000L // 60 seconds (Max)
+    const val DEFAULT_GEOFENCE_RESPONSIVENESS_MS  = 60000L // 60 seconds hardware batching
+    const val DEFAULT_GEOFENCE_DWELL_EDGE_MARGIN_M = 150.0 // 150m polygon dwell margin
+    const val DEFAULT_GEOFENCE_CATCHUP_WINDOW_MS  = 60000L // 60s parent alert catch-up window
+    const val DEFAULT_GEOFENCE_MAX_ACCURACY_METERS = 50.0f // 50m GPS accuracy gate for geofence alerts
+    const val DEFAULT_ACQ_COALESCE_WINDOW_MS      = 5000L  // 5s background GPS coalesce window
+    const val DEFAULT_STEALTH_WAKELOCK_TIMEOUT_MS = 28000L // 28s stealth wake lock cutoff
+    const val DEFAULT_AVATAR_THUMB_SIZE_PX        = 120    // 120x120 thumbnail px
+    const val DEFAULT_AVATAR_TARGET_B64_BYTES     = 7500   // Target Base64 JPEG payload
+    const val DEFAULT_AVATAR_MAX_B64_BYTES        = 9500   // Max Base64 JPEG payload (<50k RTDB cap)
 
     // Extended Telemetry Defaults
     const val DEFAULT_MIN_DISPLACEMENT_METERS = 25.0f // 🔋 Stationary battery defense: 25m threshold
@@ -594,6 +613,13 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
     @JvmStatic fun getMaxGeofenceRadius(context: Context): Float =
         getFloat(context, KEY_MAX_GEOFENCE_RADIUS, DEFAULT_MAX_GEOFENCE_RADIUS)
 
+    @JvmStatic fun getGeofenceMaxAccuracyMeters(context: Context): Float =
+        getFloat(context, KEY_GEOFENCE_MAX_ACCURACY_METERS, DEFAULT_GEOFENCE_MAX_ACCURACY_METERS).coerceIn(10f, 500f)
+
+    @JvmStatic fun setGeofenceMaxAccuracyMeters(context: Context, meters: Float) {
+        putFloat(context, KEY_GEOFENCE_MAX_ACCURACY_METERS, meters.coerceIn(10f, 500f))
+    }
+
     @JvmStatic fun getHistoryReplaySpeed(context: Context): Int =
         getInt(context, KEY_HISTORY_REPLAY_SPEED, DEFAULT_HISTORY_REPLAY_SPEED)
 
@@ -741,6 +767,67 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
 
     @JvmStatic fun setGeofenceSnapCenterEnabled(context: Context, enabled: Boolean) {
         putBoolean(context, KEY_GEOFENCE_SNAP_CENTER_ENABLED, enabled)
+    }
+
+    @JvmStatic fun getGeofenceResponsivenessMs(context: Context): Long =
+        getLong(context, KEY_GEOFENCE_RESPONSIVENESS_MS, DEFAULT_GEOFENCE_RESPONSIVENESS_MS)
+
+    @JvmStatic fun setGeofenceResponsivenessMs(context: Context, ms: Long) {
+        putLong(context, KEY_GEOFENCE_RESPONSIVENESS_MS, ms.coerceIn(5000L, 300000L))
+    }
+
+    @JvmStatic fun getGeofenceDwellEdgeMarginMeters(context: Context): Double =
+        getFloat(context, KEY_GEOFENCE_DWELL_EDGE_MARGIN_M, DEFAULT_GEOFENCE_DWELL_EDGE_MARGIN_M.toFloat()).toDouble()
+
+    @JvmStatic fun setGeofenceDwellEdgeMarginMeters(context: Context, meters: Float) {
+        putFloat(context, KEY_GEOFENCE_DWELL_EDGE_MARGIN_M, meters.coerceIn(25f, 1000f))
+    }
+
+    @JvmStatic fun getGeofenceCatchupWindowMs(context: Context): Long =
+        getLong(context, KEY_GEOFENCE_CATCHUP_WINDOW_MS, DEFAULT_GEOFENCE_CATCHUP_WINDOW_MS)
+
+    @JvmStatic fun setGeofenceCatchupWindowMs(context: Context, ms: Long) {
+        putLong(context, KEY_GEOFENCE_CATCHUP_WINDOW_MS, ms.coerceIn(0L, 600000L))
+    }
+
+    // ⚙️ Background Acquisition & Stealth WakeLock Tuning
+    @JvmStatic fun getAcqCoalesceWindowMs(context: Context): Long =
+        getLong(context, KEY_ACQ_COALESCE_WINDOW_MS, DEFAULT_ACQ_COALESCE_WINDOW_MS)
+
+    @JvmStatic fun setAcqCoalesceWindowMs(context: Context, ms: Long) {
+        putLong(context, KEY_ACQ_COALESCE_WINDOW_MS, ms.coerceIn(1000L, 60000L))
+    }
+
+    @JvmStatic fun getStealthWakeLockTimeoutMs(context: Context): Long =
+        getLong(context, KEY_STEALTH_WAKELOCK_TIMEOUT_MS, DEFAULT_STEALTH_WAKELOCK_TIMEOUT_MS)
+
+    @JvmStatic fun setStealthWakeLockTimeoutMs(context: Context, ms: Long) {
+        putLong(context, KEY_STEALTH_WAKELOCK_TIMEOUT_MS, ms.coerceIn(10000L, 60000L))
+    }
+
+    // 🖼️ Avatar Sync Compression Bounds (Coerced strictly below RTDB 50,000-byte rule)
+    @JvmStatic fun getAvatarThumbSizePx(context: Context): Int =
+        getInt(context, KEY_AVATAR_THUMB_SIZE_PX, DEFAULT_AVATAR_THUMB_SIZE_PX).coerceIn(64, 256)
+
+    @JvmStatic fun setAvatarThumbSizePx(context: Context, px: Int) {
+        putInt(context, KEY_AVATAR_THUMB_SIZE_PX, px.coerceIn(64, 256))
+    }
+
+    @JvmStatic fun getAvatarTargetB64Bytes(context: Context): Int {
+        val maxB = getAvatarMaxB64Bytes(context)
+        return getInt(context, KEY_AVATAR_TARGET_B64_BYTES, DEFAULT_AVATAR_TARGET_B64_BYTES).coerceIn(2000, maxB)
+    }
+
+    @JvmStatic fun setAvatarTargetB64Bytes(context: Context, bytes: Int) {
+        val maxB = getAvatarMaxB64Bytes(context)
+        putInt(context, KEY_AVATAR_TARGET_B64_BYTES, bytes.coerceIn(2000, maxB))
+    }
+
+    @JvmStatic fun getAvatarMaxB64Bytes(context: Context): Int =
+        getInt(context, KEY_AVATAR_MAX_B64_BYTES, DEFAULT_AVATAR_MAX_B64_BYTES).coerceIn(3000, 49000)
+
+    @JvmStatic fun setAvatarMaxB64Bytes(context: Context, bytes: Int) {
+        putInt(context, KEY_AVATAR_MAX_B64_BYTES, bytes.coerceIn(3000, 49000))
     }
 
     // 📍 Adaptive GPS & Displacement
@@ -1333,10 +1420,12 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
         SystemLogger.i("RegistryManager", "Session saved for agentId: $agentId")
     }
 
+    @JvmStatic
     fun registerOnChangeListener(context: Context, listener: SharedPreferences.OnSharedPreferenceChangeListener) {
         get(context).registerOnSharedPreferenceChangeListener(listener)
     }
 
+    @JvmStatic
     fun unregisterOnChangeListener(context: Context, listener: SharedPreferences.OnSharedPreferenceChangeListener) {
         get(context).unregisterOnSharedPreferenceChangeListener(listener)
     }
@@ -2395,5 +2484,31 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
 
     @JvmStatic fun setHeatmapOpacityPct(context: Context, pct: Int) {
         putInt(context, KEY_HEATMAP_OPACITY_PCT, pct.coerceIn(20, 100))
+    }
+
+    // Screen Saver Mode (Per-Window Minimum-Brightness Dimmer SSOT)
+    const val KEY_SCREEN_SAVER_ENABLED = "pref_screen_saver_enabled"
+    const val KEY_SCREEN_SAVER_TIMEOUT_SEC = "pref_screen_saver_timeout_sec"
+    const val KEY_SCREEN_SAVER_BRIGHTNESS_PCT = "pref_screen_saver_brightness_pct"
+
+    @JvmStatic fun isScreenSaverEnabled(context: Context?): Boolean =
+        if (context == null) false else getBoolean(context, KEY_SCREEN_SAVER_ENABLED, false)
+
+    @JvmStatic fun setScreenSaverEnabled(context: Context, enabled: Boolean) {
+        putBoolean(context, KEY_SCREEN_SAVER_ENABLED, enabled)
+    }
+
+    @JvmStatic fun getScreenSaverTimeoutSec(context: Context?): Int =
+        if (context == null) 60 else getInt(context, KEY_SCREEN_SAVER_TIMEOUT_SEC, 60).coerceIn(15, 600)
+
+    @JvmStatic fun setScreenSaverTimeoutSec(context: Context, sec: Int) {
+        putInt(context, KEY_SCREEN_SAVER_TIMEOUT_SEC, sec.coerceIn(15, 600))
+    }
+
+    @JvmStatic fun getScreenSaverBrightnessPct(context: Context?): Int =
+        if (context == null) 5 else getInt(context, KEY_SCREEN_SAVER_BRIGHTNESS_PCT, 5).coerceIn(1, 50)
+
+    @JvmStatic fun setScreenSaverBrightnessPct(context: Context, pct: Int) {
+        putInt(context, KEY_SCREEN_SAVER_BRIGHTNESS_PCT, pct.coerceIn(1, 50))
     }
 }

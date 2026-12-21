@@ -158,7 +158,7 @@ object ValidationEngine {
     fun validateGeofenceRadius(radiusMeters: Int): ValidationResult {
         return when {
             radiusMeters < 50 -> ValidationResult.error("Radius must be at least 50 meters.")
-            radiusMeters > 50000 -> ValidationResult.error("Radius cannot exceed 50 km (50,000 meters).")
+            radiusMeters > 5000 -> ValidationResult.error("Radius cannot exceed 5 km (5,000 meters).")
             else -> ValidationResult.OK
         }
     }
@@ -184,7 +184,7 @@ object ValidationEngine {
         val trimmed = code?.trim()?.uppercase() ?: ""
         return when {
             trimmed.isEmpty() -> ValidationResult.error("Pairing code is required.")
-            trimmed.length != 8 -> ValidationResult.error("Pairing code must be exactly 8 characters.")
+            trimmed.length != 6 && trimmed.length != 8 -> ValidationResult.error("Pairing code must be 6 (Cloud) or 8 (P2P) characters.")
             !trimmed.matches(Regex("^[A-Z0-9]+\$")) ->
                 ValidationResult.error("Pairing code must contain only letters and numbers.")
             else -> ValidationResult.OK

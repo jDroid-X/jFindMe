@@ -67,7 +67,7 @@ class WatchDogAuditActivity : BaseActivityJava() {
         header.addView(title)
 
         val subtitle = TextView(this).apply {
-            text = "V57 14-Table Normalized Relational Verifier"
+            text = "Enterprise 37-Table Normalized Relational Verifier"
             setTextColor(gradientOverlayText)
             alpha = 0.8f
             UiArchitect.applyText(this@WatchDogAuditActivity, this, "TEXT_SUB")
@@ -138,7 +138,6 @@ class WatchDogAuditActivity : BaseActivityJava() {
             lp.setMargins(q, scale(20), q, scale(10))
             layoutParams = lp
             UiArchitect.applyCard(this@WatchDogAuditActivity, this, "CARD_STANDARD")
-            setBackground(getSolidDrawable(Color.argb(30, 0, 0, 0), 20f))
         }
 
         val icon = ImageView(this).apply {
@@ -165,7 +164,7 @@ class WatchDogAuditActivity : BaseActivityJava() {
 
         val healthSub = TextView(this).apply {
             text = "Total Tables Active: ${stats.size} | Forensic Sync: OK"
-            setTextColor(Color.DKGRAY)
+            setTextColor(secondaryTextColor)
             UiArchitect.applyText(this@WatchDogAuditActivity, this, "TEXT_CAPTION")
         }
         textStack.addView(healthSub)
@@ -199,7 +198,7 @@ class WatchDogAuditActivity : BaseActivityJava() {
 
         val reportTv = TextView(this).apply {
             text = engineReport
-            setTextColor(Color.BLACK)
+            setTextColor(textColor)
             typeface = Typeface.MONOSPACE
             UiArchitect.applyText(this@WatchDogAuditActivity, this, "TEXT_BODY")
         }
@@ -255,7 +254,7 @@ class WatchDogAuditActivity : BaseActivityJava() {
 
         val nameTv = TextView(this).apply {
             text = stat.name.uppercase()
-            setTextColor(Color.BLACK)
+            setTextColor(textColor)
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             UiArchitect.applyText(this@WatchDogAuditActivity, this, "TEXT_BODY")

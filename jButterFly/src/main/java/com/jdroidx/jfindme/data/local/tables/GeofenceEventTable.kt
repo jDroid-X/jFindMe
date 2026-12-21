@@ -46,19 +46,45 @@ object GeofenceEventTable {
     val CREATE_INDEX_ZONE_TS = "CREATE INDEX IF NOT EXISTS idx_geofence_event_zone_ts ON $TABLE_NAME ($COL_ZONE_ID, $COL_TIMESTAMP DESC)"
     val CREATE_INDEX_IDENTITY_TS = "CREATE INDEX IF NOT EXISTS idx_geofence_event_identity_ts ON $TABLE_NAME ($COL_IDENTITY_ID, $COL_TIMESTAMP DESC)"
 
-    fun logEvent(db: SQLiteDatabase, identityId: Long, zoneId: String, type: String) {
-        val now = com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp()
+    fun isDuplicateRecentEvent(
+        db: SQLiteDatabase,
+        identityId: Long,
+        zoneId: String,
+        type: String,
+        dedupWindowMs: Long
+    ): Boolean {
+        val cutoff = System.currentTimeMillis() - dedupWindowMs.coerceAtLeast(1000L)
+        db.rawQuery(
+            "SELECT $COL_EVENT_TYPE, $COL_TIMESTAMP FROM $TABLE_NAME WHERE $COL_IDENTITY_ID = ? AND $COL_ZONE_ID = ? ORDER BY $COL_TIMESTAMP DESC LIMIT 1",
+            arrayOf(identityId.toString(), zoneId)
+        ).use { c ->
+            if (c.moveToFirst()) {
+                val lastType = c.getString(0) ?: ""
+                val lastTs = c.getLong(1)
+                if (lastType.equals(type, ignoreCase = true) && lastTs >= cutoff) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    @JvmOverloads
+    fun logEvent(db: SQLiteDatabase, identityId: Long, zoneId: String, type: String, eventTimestampMs: Long = 0L) {
+        val effectiveTs = if (eventTimestampMs > 0L) eventTimestampMs else System.currentTimeMillis()
+        val createdOn = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(effectiveTs))
         val v = ContentValues().apply {
             put(COL_IDENTITY_ID, identityId)
             put(COL_ZONE_ID, zoneId)
             put(COL_EVENT_TYPE, type)
-            put(COL_TIMESTAMP, System.currentTimeMillis())
-            put(COL_CREATED_ON, now)
+            put(COL_TIMESTAMP, effectiveTs)
+            put(COL_CREATED_ON, createdOn)
         }
         db.insert(TABLE_NAME, null, v)
     }
 
-    fun save(db: SQLiteDatabase, identityId: Long, zoneId: String, type: String) {
-        logEvent(db, identityId, zoneId, type)
+    @JvmOverloads
+    fun save(db: SQLiteDatabase, identityId: Long, zoneId: String, type: String, eventTimestampMs: Long = 0L) {
+        logEvent(db, identityId, zoneId, type, eventTimestampMs)
     }
 }

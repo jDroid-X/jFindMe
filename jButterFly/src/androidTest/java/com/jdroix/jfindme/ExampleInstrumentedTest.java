@@ -21,6 +21,6 @@ public class ExampleInstrumentedTest {
     public void useAppContext() {
         // Context of the app under test.
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        assertEquals("com.jdroix.jfindme", appContext.getPackageName());
+        assertEquals("com.jdroidx.jfindme", appContext.getPackageName());
     }
 }

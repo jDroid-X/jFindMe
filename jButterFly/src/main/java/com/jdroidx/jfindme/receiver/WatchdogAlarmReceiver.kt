@@ -19,6 +19,8 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
         private const val TAG = "WatchdogAlarmReceiver"
         const val ACTION_WATCHDOG_HEARTBEAT = "com.jdroidx.jfindme.action.WATCHDOG_HEARTBEAT"
 
+        private const val SERVICE_STALE_MS = 15L * 60L * 1000L
+
         @JvmStatic
         fun isTrackingServiceRunning(context: Context): Boolean {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
@@ -31,28 +33,53 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
             }
             return false
         }
+
+        /**
+         * Combines OS service presence check with in-process liveness heartbeat (#13).
+         * Returns false if the service is dead OR if its loop/callbacks have been silent > 15m.
+         */
+        @JvmStatic
+        fun isTrackingServiceHealthy(context: Context): Boolean {
+            if (!isTrackingServiceRunning(context)) return false
+            val lastTick = TrackingService.lastServiceTickEpoch
+            // Never assume a service that has not ticked yet is healthy; allow fallback pulses to run.
+            if (lastTick <= 0L) return false
+            return (System.currentTimeMillis() - lastTick) < SERVICE_STALE_MS
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent?) {
         SystemLogger.i(TAG, "Watchdog heartbeat check triggered.")
         
-        // 🛡️ DECOMMISSION GATE: If device was decommissioned by admin, suppress resurrection
+        // 🛡️ UNIFIED ELIGIBILITY GATE: Suppress resurrection when decommissioned or master-paused
         try {
-            val regPrefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-            if (regPrefs.getBoolean("is_decommissioned_by_admin", false)) {
-                SystemLogger.w(TAG, "Device is marked as DECOMMISSIONED by Admin. Watchdog skipping resurrection.")
+            val eligibility = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(context)
+            if (!eligibility.canRunService) {
+                SystemLogger.w(TAG, "Watchdog skipping resurrection (decom=${eligibility.isDecommissioned}, paused=${eligibility.isMasterPaused}).")
                 return
             }
         } catch (_: Exception) { }
 
         val isRunning = isTrackingServiceRunning(context)
         if (!isRunning) {
-            SystemLogger.w(TAG, "TrackingService was found DEAD. Checking stealth catch-up & reviving service...")
-            // 🛡️ PRIME OBJECTIVE: Deconflicted catch-up pulse respects configured cadence (default 60m)
-            try {
-                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "WATCHDOG")
-            } catch (stealthEx: Exception) {
-                SystemLogger.e(TAG, "Watchdog stealth pulse fallback error: ${stealthEx.message}")
+            val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+            val lastAckEpoch = prefs.getLong(com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.PREF_LAST_ONLINE_PING_EPOCH, 0L)
+            val ackStaleMs = if (lastAckEpoch <= 0L) Long.MAX_VALUE else (System.currentTimeMillis() - lastAckEpoch)
+            val isAckStale15m = ackStaleMs >= SERVICE_STALE_MS
+            if (isAckStale15m) {
+                SystemLogger.w(TAG, "TrackingService DEAD & last online ACK stale (${if (lastAckEpoch <= 0L) "never" else "${ackStaleMs / 60_000L}m"}). Forcing immediate stealth pulse.")
+                try {
+                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.executeStealthPulseWithWakeLock(context) {}
+                } catch (stealthEx: Exception) {
+                    SystemLogger.e(TAG, "Watchdog immediate stealth pulse error: ${stealthEx.message}")
+                }
+            } else {
+                SystemLogger.w(TAG, "TrackingService DEAD but ACK fresh (${ackStaleMs / 60_000L}m < 15m). Checking stealth catch-up & reviving service...")
+                try {
+                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "WATCHDOG")
+                } catch (stealthEx: Exception) {
+                    SystemLogger.e(TAG, "Watchdog stealth pulse fallback error: ${stealthEx.message}")
+                }
             }
 
             val serviceIntent = Intent(context, TrackingService::class.java).apply {
@@ -69,6 +96,13 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
                     com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.executeStealthPulseWithWakeLock(context) {}
                 } catch (_: Exception) {}
                 com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context, 15L)
+            }
+        } else if (!isTrackingServiceHealthy(context)) {
+            SystemLogger.w(TAG, "TrackingService is running but stale (lastTick=${TrackingService.lastServiceTickEpoch}). Firing catch-up stealth pulse.")
+            try {
+                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "WATCHDOG_STALE")
+            } catch (stealthEx: Exception) {
+                SystemLogger.e(TAG, "Watchdog stale pulse fallback error: ${stealthEx.message}")
             }
         } else {
             SystemLogger.i(TAG, "TrackingService is healthy and active.")

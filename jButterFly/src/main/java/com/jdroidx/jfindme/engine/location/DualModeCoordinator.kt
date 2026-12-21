@@ -82,6 +82,115 @@ object DualModeCoordinator {
         return !isAppInForeground
     }
 
+    data class LocationPolicy(
+        val mode: TelemetryMode,
+        val priority: Int,
+        val intervalMs: Long,
+        val reason: String
+    )
+
+    /**
+     * Single Canonical State Resolver (Option B: Hybrid Balanced SSOT).
+     * Eliminates competing interval/priority overwrites between lifecycleListener,
+     * setLowPowerMode(), motionListener, and OS Battery Saver.
+     */
+    @JvmStatic
+    fun resolveLocationPolicy(
+        isAppInForeground: Boolean,
+        isScreenOn: Boolean,
+        isSosActive: Boolean,
+        isBurstActive: Boolean,
+        nearGeofencePerimeter: Boolean,
+        isMoving: Boolean,
+        isVehicleHighFreq: Boolean,
+        batteryPct: Int,
+        isCharging: Boolean,
+        isPowerSaveThrottled: Boolean,
+        userIntervalMs: Long,
+        stillIntervalMs: Long,
+        walkingIntervalMs: Long,
+        vehicleIntervalMs: Long
+    ): LocationPolicy {
+        return when {
+            isSosActive -> LocationPolicy(
+                mode = TelemetryMode.DUAL_PARALLEL_SURGE,
+                priority = com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY,
+                intervalMs = 5_000L,
+                reason = "SOS_SURGE"
+            )
+            isBurstActive -> LocationPolicy(
+                mode = TelemetryMode.DUAL_PARALLEL_SURGE,
+                priority = com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY,
+                intervalMs = 5_000L,
+                reason = "ON_DEMAND_BURST"
+            )
+            batteryPct in 1..9 && !isCharging -> LocationPolicy(
+                mode = TelemetryMode.BACKGROUND_SIM_FALLBACK,
+                priority = com.google.android.gms.location.Priority.PRIORITY_LOW_POWER,
+                intervalMs = maxOf(stillIntervalMs, 300_000L),
+                reason = "CRITICAL_BATTERY_LT10"
+            )
+            nearGeofencePerimeter -> LocationPolicy(
+                mode = if (isAppInForeground) TelemetryMode.FOREGROUND_HIGH_GPS else TelemetryMode.BACKGROUND_SIM_FALLBACK,
+                priority = if (isPowerSaveThrottled && !isAppInForeground) {
+                    com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY
+                } else {
+                    com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY
+                },
+                intervalMs = minOf(userIntervalMs, 30_000L),
+                reason = "NEAR_GEOFENCE_PERIMETER"
+            )
+            isPowerSaveThrottled -> LocationPolicy(
+                mode = TelemetryMode.BACKGROUND_SIM_FALLBACK,
+                priority = com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                intervalMs = maxOf(userIntervalMs, if (isAppInForeground) 60_000L else stillIntervalMs),
+                reason = "OS_BATTERY_SAVER_THROTTLE"
+            )
+            isAppInForeground -> {
+                if (isVehicleHighFreq) {
+                    LocationPolicy(
+                        mode = TelemetryMode.FOREGROUND_HIGH_GPS,
+                        priority = com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY,
+                        intervalMs = vehicleIntervalMs,
+                        reason = "FG_VEHICLE_HIGH_FREQ"
+                    )
+                } else if (isMoving) {
+                    LocationPolicy(
+                        mode = TelemetryMode.FOREGROUND_HIGH_GPS,
+                        priority = com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                        intervalMs = minOf(userIntervalMs, walkingIntervalMs),
+                        reason = "FG_MOVING_BALANCED"
+                    )
+                } else {
+                    LocationPolicy(
+                        mode = TelemetryMode.FOREGROUND_BALANCED_GPS,
+                        priority = com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                        intervalMs = maxOf(30_000L, userIntervalMs),
+                        reason = "FG_STATIONARY_BALANCED"
+                    )
+                }
+            }
+            isScreenOn && isMoving -> LocationPolicy(
+                mode = TelemetryMode.BACKGROUND_SIM_FALLBACK,
+                priority = com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                intervalMs = if (isVehicleHighFreq) vehicleIntervalMs else walkingIntervalMs,
+                reason = "BG_SCREEN_ON_MOVING"
+            )
+            isMoving -> LocationPolicy(
+                mode = TelemetryMode.BACKGROUND_SIM_FALLBACK,
+                priority = com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                intervalMs = maxOf(walkingIntervalMs, 60_000L),
+                reason = "BG_SCREEN_OFF_MOVING"
+            )
+            else -> LocationPolicy(
+                mode = TelemetryMode.BACKGROUND_SIM_FALLBACK,
+                priority = com.google.android.gms.location.Priority.PRIORITY_LOW_POWER,
+                intervalMs = maxOf(stillIntervalMs, 60_000L),
+                reason = "BG_STATIONARY_LOW_POWER"
+            )
+        }
+    }
+
     /**
      * Resolves valid coordinates for SIM tower updates so they never broadcast (0.0, 0.0).
      * If live GPS is absent, uses the last verified non-zero anchor.

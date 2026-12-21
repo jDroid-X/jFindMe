@@ -37,7 +37,7 @@ class GeofenceNotificationViewModel(application: Application) : AndroidViewModel
     val notifications: LiveData<List<GeofenceNotification>> = _notifications
     
     private var cloudListener: ValueEventListener? = null
-    private var geofencingTreeListener: ValueEventListener? = null
+    private val geofencingTreeListeners = mutableMapOf<String, ValueEventListener>()
 
     init {
         fetchNotifications()
@@ -50,13 +50,16 @@ class GeofenceNotificationViewModel(application: Application) : AndroidViewModel
         if (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser == null) return
         // 🛰️ MISSION ARCHITECTURE: Listen to Group Cloud Matrix for Node Transitions
         val prefs = getApplication<Application>().getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-        val groupId = prefs.getString("active_group", null) ?: return
-        
-        if (groupId.startsWith("LOCAL_SANDBOX")) return
-        val cleanGroupId = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(groupId)
+        val groupId = prefs.getString("active_group", null)
+        val cleanGroupId = if (!groupId.isNullOrBlank() && !groupId.startsWith("LOCAL_SANDBOX")) {
+            com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(groupId)
+        } else {
+            ""
+        }
 
-        // Stream 1: Relationship Notifications Node
-        val ref = com.jdroidx.jfindme.data.remote.FirebaseComm.relationshipsRef.child(cleanGroupId).child("notifications")
+        // Stream 1: Relationship Notifications Node (only if active_group is configured)
+        if (cleanGroupId.isNotEmpty()) {
+            val ref = com.jdroidx.jfindme.data.remote.FirebaseComm.relationshipsRef.child(cleanGroupId).child("notifications")
         cloudListener = ref.addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 viewModelScope.launch {
@@ -67,12 +70,13 @@ class GeofenceNotificationViewModel(application: Application) : AndroidViewModel
                             processedNodeKeys.add(nodeKey)
                             val avatar = node.child("avatar_name").getValue(String::class.java) ?: "Unknown"
                             val zone = node.child("zone_name").getValue(String::class.java) ?: "Unknown"
+                            val zoneId = node.child("zone_id").getValue(String::class.java) ?: zone
                             val status = node.child("status").getValue(String::class.java) ?: "OUT"
-                            val time = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(node.child("timestamp")) ?: System.currentTimeMillis()
+                            val time = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(node.child("timestamp")) ?: 0L
                             val uid = node.child("uid").getValue(String::class.java) ?: "REMOTE_NODE"
                             
-                            // 💾 ANALYTIC ARCHIVAL: Deduplicated safe archival to local SQLite
-                            db.saveGeofenceLog(uid, avatar, zone, zone, status, 0.0, 0.0)
+                            // 💾 ANALYTIC ARCHIVAL: Deduplicated safe archival to local SQLite with original timestamp
+                            db.saveGeofenceLog(uid, avatar, zoneId, zone, status, 0.0, 0.0, time)
                             hasNewLogs = true
                         }
                     }
@@ -81,19 +85,33 @@ class GeofenceNotificationViewModel(application: Application) : AndroidViewModel
             }
             override fun onCancelled(error: DatabaseError) {}
         })
+        }
 
-        // Stream 2: Dedicated /Geofencing/{creatorDeviceCode}/safe_zones/ tree
-        val hostCode = prefs.getString("agent_id", null)
+        // Stream 2: Dedicated /Geofencing/{creatorDeviceCode}/safe_zones/ tree (self + co-guardian creator nodes)
+        val selfHostCode = prefs.getString("agent_id", null)
             ?: db.resolveAgentIdLocally(com.google.firebase.auth.FirebaseAuth.getInstance().uid ?: "")
             ?: cleanGroupId
-        val cleanHostCode = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(hostCode)
+        val hostCodes = linkedSetOf<String>()
+        if (selfHostCode.isNotBlank()) hostCodes.add(com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(selfHostCode))
+        db.getAllSafeZoneCreatorAgentIds().forEach { creatorId ->
+            val cleanCreator = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(creatorId)
+            if (cleanCreator.isNotBlank()) hostCodes.add(cleanCreator)
+        }
+        hostCodes.forEach { cleanHostCode ->
+            attachGeofencingTreeListener(cleanHostCode)
+        }
+    }
+
+    private fun attachGeofencingTreeListener(cleanHostCode: String) {
+        if (cleanHostCode.isBlank() || geofencingTreeListeners.containsKey(cleanHostCode)) return
         val geofencingRef = com.jdroidx.jfindme.data.remote.FirebaseComm.getGeofencingSafeZonesRef(cleanHostCode)
-        geofencingTreeListener = geofencingRef.addValueEventListener(object : ValueEventListener {
+        val listener = geofencingRef.addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 viewModelScope.launch {
                     var hasNewLogs = false
                     for (zoneSnap in snapshot.children) {
-                        val zoneName = zoneSnap.child("zone_name").getValue(String::class.java) ?: zoneSnap.key ?: "Zone"
+                        val zoneKey = zoneSnap.key ?: ""
+                        val zoneName = zoneSnap.child("zone_name").getValue(String::class.java) ?: zoneKey.ifEmpty { "Zone" }
                         val devicesSnap = zoneSnap.child("connected_devices")
                         for (devSnap in devicesSnap.children) {
                             val devUid = devSnap.key ?: "REMOTE"
@@ -105,9 +123,15 @@ class GeofenceNotificationViewModel(application: Application) : AndroidViewModel
                                     if (evtKey.isNotEmpty() && !processedNodeKeys.contains(evtKey)) {
                                         processedNodeKeys.add(evtKey)
                                         val transition = evtSnap.child("transition").getValue(String::class.java) ?: "EVENT"
-                                        val status = if (transition.contains("ENTER") || transition.equals("IN", ignoreCase = true)) "ENTERED" else "EXITED"
+                                        val status = when {
+                                            transition.contains("ENTER", ignoreCase = true) || transition.equals("IN", ignoreCase = true) -> "ENTERED"
+                                            transition.contains("DWELL", ignoreCase = true) -> "DWELLING"
+                                            else -> "EXITED"
+                                        }
                                         val rawZone = evtSnap.child("zone_name").getValue(String::class.java) ?: zoneName
-                                        db.saveGeofenceLog(devUid, devName, rawZone, rawZone, status, 0.0, 0.0)
+                                        val resolvedZoneId = evtSnap.child("zone_id").getValue(String::class.java) ?: zoneKey.ifEmpty { rawZone }
+                                        val evtTs = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(evtSnap.child("timestamp")) ?: 0L
+                                        db.saveGeofenceLog(devUid, devName, resolvedZoneId, rawZone, status, 0.0, 0.0, evtTs)
                                         hasNewLogs = true
                                     }
                                 }
@@ -119,6 +143,7 @@ class GeofenceNotificationViewModel(application: Application) : AndroidViewModel
             }
             override fun onCancelled(error: DatabaseError) {}
         })
+        geofencingTreeListeners[cleanHostCode] = listener
     }
 
     fun fetchNotifications(targetAvatar: String? = null, zoneId: String? = null) {
@@ -152,18 +177,17 @@ class GeofenceNotificationViewModel(application: Application) : AndroidViewModel
     override fun onCleared() {
         super.onCleared()
         val prefs = getApplication<Application>().getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-        val groupId = prefs.getString("active_group", null) ?: return
-        val cleanGroupId = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(groupId)
-        val hostCode = prefs.getString("agent_id", null)
-            ?: db.resolveAgentIdLocally(com.google.firebase.auth.FirebaseAuth.getInstance().uid ?: "")
-            ?: cleanGroupId
-        val cleanHostCode = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(hostCode)
-        cloudListener?.let {
-            com.jdroidx.jfindme.data.remote.FirebaseComm.relationshipsRef.child(cleanGroupId).child("notifications").removeEventListener(it)
+        val groupId = prefs.getString("active_group", null)
+        if (!groupId.isNullOrBlank()) {
+            val cleanGroupId = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(groupId)
+            cloudListener?.let {
+                com.jdroidx.jfindme.data.remote.FirebaseComm.relationshipsRef.child(cleanGroupId).child("notifications").removeEventListener(it)
+            }
         }
-        geofencingTreeListener?.let {
-            com.jdroidx.jfindme.data.remote.FirebaseComm.getGeofencingSafeZonesRef(cleanHostCode).removeEventListener(it)
+        geofencingTreeListeners.forEach { (cleanHostCode, listener) ->
+            com.jdroidx.jfindme.data.remote.FirebaseComm.getGeofencingSafeZonesRef(cleanHostCode).removeEventListener(listener)
         }
+        geofencingTreeListeners.clear()
     }
 
     fun dismissAlert(notificationId: String) {

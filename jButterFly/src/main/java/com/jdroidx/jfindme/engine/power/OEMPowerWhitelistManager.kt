@@ -109,6 +109,8 @@ object OEMPowerWhitelistManager {
         // clear the one-time prompt latch so we can automatically recover it.
         if (wasBgGranted && (!hasBgLoc || !isIgnored || !isAutoRevokeOk)) {
             prefs.edit().putBoolean(PREF_PROMPTED, false).apply()
+            // Also bypass the 7-day dismiss cooldown when OS actually revoked a previously granted shield
+            prefs.edit().remove(PREF_DISMISSED_EPOCH).apply()
         } else if (prefs.getBoolean(PREF_PROMPTED, false)) {
             return
         }
@@ -187,14 +189,18 @@ object OEMPowerWhitelistManager {
                     .apply()
                 launchOemAutostartSettings(activity)
             }
-            .setNeutralButton("ENABLE WHITELIST") { d, _ ->
+            .setNeutralButton("KEEP PERMISSIONS ON") { d, _ ->
                 d.dismiss()
                 activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
                     .edit()
                     .putBoolean(PREF_PROMPTED, true)
                     .putLong(PREF_DISMISSED_EPOCH, System.currentTimeMillis())
                     .apply()
-                launchStandardBatterySettings(activity)
+                if (!isAutoRevokeWhitelisted(activity)) {
+                    openAutoRevokeSettings(activity)
+                } else {
+                    launchStandardBatterySettings(activity)
+                }
             }
             .setNegativeButton("MAYBE LATER") { d, _ ->
                 d.dismiss()
@@ -234,15 +240,15 @@ object OEMPowerWhitelistManager {
         val b = getNormalizedBrand()
         return when {
             m.contains("xiaomi") || b.contains("redmi") || b.contains("poco") ->
-                "1. Turn ON 'Autostart' for jFindMe in Security.\n2. Set Battery Saver to 'No restrictions'."
+                "1. Turn ON 'Autostart' for jFindMe in Security.\n2. Set Battery Saver to 'No restrictions'.\n3. Turn OFF 'Pause app activity if unused' & Lock app in Recents."
             m.contains("realme") || m.contains("oppo") || m.contains("oneplus") ->
-                "1. Turn ON 'Auto-launch' for jFindMe.\n2. Set Battery to 'Allow background activity'."
+                "1. Turn ON 'Allow auto-launch' for jFindMe.\n2. Set Battery usage to 'Allow background activity'.\n3. Turn OFF 'Pause app activity if unused' & Lock app in Recents."
             m.contains("vivo") || b.contains("iqoo") ->
-                "1. Turn ON 'High background power' for jFindMe.\n2. Add jFindMe to Autostart list."
+                "1. Turn ON 'High background power' for jFindMe.\n2. Add jFindMe to Autostart list.\n3. Turn OFF 'Pause app activity if unused' & Lock app in Recents."
             m.contains("samsung") ->
-                "1. Add jFindMe to 'Never sleeping apps'.\n2. Set Battery usage to 'Unrestricted'."
+                "1. Add jFindMe to 'Never sleeping apps'.\n2. Set Battery usage to 'Unrestricted'.\n3. Turn OFF 'Pause app activity if unused'."
             m.contains("huawei") || b.contains("honor") ->
-                "1. Set App Launch to 'Manage manually' (Enable Auto-launch & Run in background)."
+                "1. Set App Launch to 'Manage manually' (Enable Auto-launch & Run in background).\n2. Turn OFF 'Pause app activity if unused'."
             m.contains("asus") ->
                 "1. Open Mobile Manager -> Turn ON Auto-Start for jFindMe."
             m.contains("transsion") || b.contains("infinix") || b.contains("tecno") || b.contains("itel") ->

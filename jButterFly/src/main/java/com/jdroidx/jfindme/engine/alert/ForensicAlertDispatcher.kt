@@ -93,12 +93,12 @@ object ForensicAlertDispatcher {
             // 3. Local Vibration & Notification if high severity and permitted by policy
             val policy = NotificationPolicyController.getInstance(context)
             val isAllowed = when (alertType) {
-                "GPS_SERVICES_DISABLED" -> policy.isGpsOffAlertAllowed()
+                "GPS_SERVICES_DISABLED", TYPE_GPS_DISABLED, "alert_gps_off" -> policy.isGpsOffAlertAllowed()
                 "PERMISSION_REVOKED" -> policy.isPermsRevokedAlertAllowed()
                 "NETWORK_DISCONNECT" -> policy.isNetworkDropAlertAllowed()
-                "DEVICE_POWER_OFF" -> policy.isDevicePowerAlertAllowed()
+                "DEVICE_POWER_OFF", TYPE_DEVICE_SHUTDOWN -> policy.isDevicePowerAlertAllowed()
                 "ROOT_DETECTED", "MOCK_GPS_DETECTED" -> policy.isRootAlertAllowed()
-                "SIM_SWAP_DETECTED", "AIRPLANE_MODE_TAMPER" -> policy.isSimAirplaneTamperAllowed()
+                "SIM_SWAP_DETECTED", "AIRPLANE_MODE_TAMPER", TYPE_AIRPLANE_MODE -> policy.isSimAirplaneTamperAllowed()
                 "GHOST_MODE_EXPIRED" -> policy.isGhostModeAlertAllowed()
                 "SYNC_QUOTA_EXCEEDED" -> policy.isSyncQuotaAlertAllowed()
                 else -> !policy.isAllNotificationsOff()

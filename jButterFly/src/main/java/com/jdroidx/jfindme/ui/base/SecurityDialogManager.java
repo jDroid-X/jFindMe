@@ -138,7 +138,7 @@ public final class SecurityDialogManager {
                 // 1. Standard Unlink (Primary + Subsets)
                 performStandardUnlink(activity, targetUid, targetName, currentGroupId);
                 if (subsetsToUnlink != null && !subsetsToUnlink.isEmpty()) {
-                    performSubsetCascadeUnlink(activity, subsetsToUnlink, currentGroupId);
+                    performSubsetCascadeUnlink(activity, subsetsToUnlink, currentGroupId, targetUid);
                 }
                 if (listener != null)
                     listener.onActionSuccess("STANDARD_UNLINK", targetUid);
@@ -147,7 +147,7 @@ public final class SecurityDialogManager {
                 showMasterPurgeAuthDialog(activity, targetUid, targetName, () -> {
                     performMasterPurge(activity, targetUid, targetName, currentGroupId);
                     if (subsetsToUnlink != null && !subsetsToUnlink.isEmpty()) {
-                        performSubsetCascadeUnlink(activity, subsetsToUnlink, currentGroupId);
+                        performSubsetCascadeUnlink(activity, subsetsToUnlink, currentGroupId, targetUid);
                     }
                     if (listener != null)
                         listener.onActionSuccess("MASTER_PURGE", targetUid);
@@ -162,32 +162,53 @@ public final class SecurityDialogManager {
      * points, wards)
      * atomically to guarantee no orphaned edges remain in SQLite or Firebase RTDB.
      */
+    @Deprecated
     public static void performSubsetCascadeUnlink(
             Context context,
             List<com.jdroidx.jfindme.data.local.DatabaseHelper.DeviceSubsetDependency> subsets,
             String currentGroupId) {
+        performSubsetCascadeUnlink(context, subsets, currentGroupId, null);
+    }
+
+    public static void performSubsetCascadeUnlink(
+            Context context,
+            List<com.jdroidx.jfindme.data.local.DatabaseHelper.DeviceSubsetDependency> subsets,
+            String currentGroupId,
+            String targetUid) {
         if (context == null || subsets == null || subsets.isEmpty())
             return;
         DeviceRepository db = DeviceRepository.getInstance(context);
+        boolean hasTarget = targetUid != null && !targetUid.trim().isEmpty();
         for (com.jdroidx.jfindme.data.local.DatabaseHelper.DeviceSubsetDependency dep : subsets) {
             try {
                 String depId = dep.getId();
                 String depType = dep.getType();
-                SystemLogger.i(TAG, "Cascading subset unlink: type=" + depType + ", id=" + depId);
+                SystemLogger.i(TAG, "Cascading subset unlink: type=" + depType + ", id=" + depId + ", target=" + targetUid);
 
                 if ("PAIRING".equals(depType) || "WARD".equals(depType)) {
                     // 🚀 Cascading subset unlink via SSOT Master Unlink
                     db.executeUnlinkMaster(context, depId, currentGroupId, null);
                 } else if ("SAFE_ZONE".equals(depType)) {
-                    db.getDbHelper().getWritableDatabase().delete(
-                            com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.TABLE_NAME,
-                            com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_ZONE_ID + " = ?",
-                            new String[] { depId });
+                    if (hasTarget) {
+                        db.getDbHelper().getWritableDatabase().delete(
+                                com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.TABLE_NAME,
+                                com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_ZONE_ID + " = ? AND "
+                                        + com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_IDENTITY_ID + " = ?",
+                                new String[] { depId, targetUid });
+                    } else {
+                        SystemLogger.w(TAG, "Skipping SAFE_ZONE cascade delete without targetUid to avoid cross-user wipe.");
+                    }
                 } else if ("BUTTERFLY_POINT".equals(depType)) {
-                    db.getDbHelper().getWritableDatabase().delete(
-                            com.jdroidx.jfindme.data.local.tables.ButterflyPointDeviceMapTable.TABLE_NAME,
-                            com.jdroidx.jfindme.data.local.tables.ButterflyPointDeviceMapTable.COL_POINT_ID + " = ?",
-                            new String[] { depId });
+                    if (hasTarget) {
+                        db.getDbHelper().getWritableDatabase().delete(
+                                com.jdroidx.jfindme.data.local.tables.ButterflyPointDeviceMapTable.TABLE_NAME,
+                                com.jdroidx.jfindme.data.local.tables.ButterflyPointDeviceMapTable.COL_POINT_ID + " = ? AND ("
+                                        + com.jdroidx.jfindme.data.local.tables.ButterflyPointDeviceMapTable.COL_DEVICE_ID + " = ? OR "
+                                        + com.jdroidx.jfindme.data.local.tables.ButterflyPointDeviceMapTable.COL_IDENTITY_ID + " = ?)",
+                                new String[] { depId, targetUid, targetUid });
+                    } else {
+                        SystemLogger.w(TAG, "Skipping BUTTERFLY_POINT cascade delete without targetUid to avoid cross-user wipe.");
+                    }
                 }
             } catch (Exception e) {
                 SystemLogger.w(TAG, "Subset cascade item error for " + dep.getId() + ": " + e.getMessage());

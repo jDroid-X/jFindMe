@@ -19,25 +19,24 @@ class LocationWatchdogWorker(context: Context, params: WorkerParameters) : Corou
     override suspend fun doWork(): Result {
         SystemLogger.i(TAG, "Watchdog executing background location sync & service resurrection check.")
 
-        // 🛡️ DECOMMISSION GATE: If device was decommissioned by admin, suppress resurrection
-        try {
-            val regPrefs = applicationContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-            if (regPrefs.getBoolean("is_decommissioned_by_admin", false)) {
-                SystemLogger.w(TAG, "Device is marked as DECOMMISSIONED by Admin. Watchdog worker aborting.")
-                return Result.success()
-            }
-        } catch (_: Exception) { }
+        // 🛡️ UNIFIED ELIGIBILITY GATE: Respect decommission, master-pause, Ghost Mode, and cloud ACL
+        val eligibility = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(applicationContext)
+        if (!eligibility.canRunService) {
+            SystemLogger.w(TAG, "Watchdog worker aborting (decom=${eligibility.isDecommissioned}, paused=${eligibility.isMasterPaused}).")
+            return Result.success()
+        }
 
-        // 1. Resurrect TrackingService if not running
+        // 1. Resurrect TrackingService if not running via PlatformCompatibilityGateway (Android 12+ AlarmClock fallback)
         try {
             val serviceIntent = android.content.Intent(applicationContext, com.jdroidx.jfindme.service.TrackingService::class.java)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                applicationContext.startForegroundService(serviceIntent)
-            } else {
-                applicationContext.startService(serviceIntent)
-            }
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.startForegroundServiceCompat(applicationContext, serviceIntent)
         } catch (e: Exception) {
             SystemLogger.e(TAG, "Watchdog service resurrection error", e)
+        }
+
+        if (!eligibility.canDispatchCloud) {
+            SystemLogger.i(TAG, "Watchdog skipping cloud heartbeat (ghost=${eligibility.isGhostMode}, cloudSync=${eligibility.isCloudSyncAllowed}, auth=${eligibility.isAuthenticated}).")
+            return Result.success()
         }
 
         // [Variables] user, localAgentId, finalId, timestamp, cts, locTask, loc, repository, prefs, rawBaseId, dynamicIdx, photoSeq, customAvatarTag, resolvedAvatarId, deviceId, userLoc | [Constants] TAG | [Dependencies] FirebaseAuth, FirebaseComm, DeviceIdentityHelper, LocationServices, LocationRepository, GeohashHelper | [Integration Points] Background location sync, Firebase RTDB, SQLite
@@ -51,18 +50,8 @@ class LocationWatchdogWorker(context: Context, params: WorkerParameters) : Corou
 
         return try {
             val timestamp = System.currentTimeMillis()
-            com.jdroidx.jfindme.data.remote.FirebaseComm.getTelemetryRef(finalId).child("last_heartbeat").setValue(timestamp)
-            com.jdroidx.jfindme.data.remote.FirebaseComm.lookupIndicesRef.child("active_monitors").child(finalId).setValue(timestamp)
-
-            // Asynchronously resolve cloud mapping as secondary fallback
-            if (user != null) {
-                com.jdroidx.jfindme.data.remote.FirebaseComm.resolveHardwareIdentity(user.uid) { resolvedAgentId ->
-                    if (!resolvedAgentId.isNullOrBlank() && resolvedAgentId != finalId) {
-                        com.jdroidx.jfindme.data.remote.FirebaseComm.getTelemetryRef(resolvedAgentId).child("last_heartbeat").setValue(timestamp)
-                        com.jdroidx.jfindme.data.remote.FirebaseComm.lookupIndicesRef.child("active_monitors").child(resolvedAgentId).setValue(timestamp)
-                    }
-                }
-            }
+            // ACK-gated SSOT: Do NOT write last_heartbeat/active_monitors prematurely before
+            // location acquisition or cloud ACK succeeds (TelemetryFailoverRouter stamps on ACK).
 
             // 2. Unified Location Acquisition + TelemetryFailoverRouter Dispatch
             try {

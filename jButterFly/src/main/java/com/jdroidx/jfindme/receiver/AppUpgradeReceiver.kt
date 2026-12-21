@@ -65,9 +65,8 @@ class AppUpgradeReceiver : BroadcastReceiver() {
                         0L,
                         RegistryManager.DEFAULT_PACKAGE_SIZE
                     )
-                    // Close feedback loop on pending_push node
-                    com.google.firebase.database.FirebaseDatabase.getInstance().getReference("Version_Update")
-                        .child(agentId).child("pending_push")
+                    // Close feedback loop on canonical pending_push node (SSOT matching TrackingService & DownloadCompletedReceiver)
+                    FirebaseComm.getDeviceRef(agentId).child("Version_Update").child("pending_push")
                         .updateChildren(
                             mapOf<String, Any>(
                                 "status" to "COMPLETED",

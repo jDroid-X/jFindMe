@@ -151,7 +151,7 @@ public class HelpSupportActivity extends BaseActivityJava {
                     new Thread(() -> {
                         com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(HelpSupportActivity.this).saveSysLog("I", "SUPPORT_TICKET", desc);
                     }).start();
-                    com.jdroidx.jfindme.ui.base.UiArchitect.showActionableValidationDialog(this, "Ticket Submitted", "Diagnostic ticket archived successfully! Ticket Reference ID: #" + System.currentTimeMillis() % 100000, "CONFIRMED", "CLOSE", null, null);
+                    com.jdroidx.jfindme.ui.base.UiArchitect.showActionableValidationDialog(this, "Diagnostic Saved Locally", "Diagnostic entry saved to local System Log (Local Ref: #" + System.currentTimeMillis() % 100000 + "). Use Email Support above for cloud assistance.", "CONFIRMED", "CLOSE", null, null);
                 }
             });
         }));

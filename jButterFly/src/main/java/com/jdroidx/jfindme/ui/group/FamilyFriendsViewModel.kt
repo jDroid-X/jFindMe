@@ -372,13 +372,7 @@ class FamilyFriendsViewModel : ViewModel() {
     // Helper to safely extract Long from DataSnapshot (handles String, Number, or ISO/formatted timestamps)
     private fun safeLong(snap: DataSnapshot?): Long? {
         val v = snap?.value ?: return null
-        return when (v) {
-            is Number -> v.toLong()
-            is String -> v.toLongOrNull() ?: try {
-                com.jdroidx.jfindme.data.model.UserLocation(timestamp = v).getLongTimestamp()
-            } catch (_: Exception) { null }
-            else -> null
-        }
+        return com.jdroidx.jfindme.utils.ForensicTimeUtils.safeLong(v)
     }
 
     // Helper to safely extract Int from DataSnapshot (handles String or Number)

@@ -32,19 +32,22 @@ class StealthAlarmReceiver : BroadcastReceiver() {
 
         when (intent.action) {
             ACTION_STEALTH_PULSE -> {
-                // 🔋 ZERO-REDUNDANCY BATTERY GUARD: If TrackingService is active, suppress redundant stealth pulse
-                if (WatchdogAlarmReceiver.isTrackingServiceRunning(context)) {
-                    SystemLogger.d(TAG, "Suppressed redundant StealthAlarm pulse (TrackingService foreground active).")
+                // 🔋 ZERO-REDUNDANCY BATTERY GUARD: Suppress ONLY when TrackingService is alive AND healthy (not frozen >15m).
+                if (WatchdogAlarmReceiver.isTrackingServiceHealthy(context)) {
+                    SystemLogger.d(TAG, "Suppressed redundant StealthAlarm pulse (TrackingService healthy & active).")
                     StealthAlarmSentinelEngine.scheduleNextStealthPulse(context)
                     return
                 }
                 SystemLogger.i(TAG, "⏰ ACTION_STEALTH_PULSE received! Initiating stealth telemetry cycle.")
                 val pendingResult = goAsync()
+                val finished = java.util.concurrent.atomic.AtomicBoolean(false)
                 StealthAlarmSentinelEngine.executeStealthPulseWithWakeLock(context) {
-                    try {
-                        pendingResult.finish()
-                    } catch (e: Exception) {
-                        SystemLogger.w(TAG, "Error finishing async broadcast: ${e.message}")
+                    if (finished.compareAndSet(false, true)) {
+                        try {
+                            pendingResult.finish()
+                        } catch (e: Exception) {
+                            SystemLogger.w(TAG, "Error finishing async broadcast: ${e.message}")
+                        }
                     }
                 }
             }

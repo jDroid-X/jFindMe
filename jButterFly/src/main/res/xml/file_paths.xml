@@ -4,7 +4,6 @@
     <cache-path name="apk_cache" path="." />
     <external-cache-path name="external_cache" path="." />
     <external-files-path name="external_files" path="." />
-    <external-path name="external_storage" path="." />
+    <external-path name="external_downloads" path="Download/" />
     <files-path name="internal_files" path="." />
-    <root-path name="root_dir" path="." />
 </paths>

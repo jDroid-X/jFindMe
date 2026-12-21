@@ -44,7 +44,7 @@ class HistoryViewModel(application: android.app.Application) : BaseViewModel(app
 
     fun init(context: Context) {
         if (repository == null) {
-            repository = LocationRepository(context)
+            repository = com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(context)
         }
     }
 

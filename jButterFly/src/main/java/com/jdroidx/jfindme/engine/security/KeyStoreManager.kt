@@ -59,12 +59,12 @@ object KeyStoreManager {
         return CertificateDetails(
             alias = alias,
             isHardwareBacked = false,
-            algorithm = "RSA/2048",
-            serialNumber = "EMU_SILICON_KEY_001",
-            subjectDN = "CN=jDroid-X Silicon Identity, O=jFindMe Enterprise",
-            issuerDN = "CN=jFindMe Root CA",
-            validFrom = System.currentTimeMillis() - 86400000L,
-            validUntil = System.currentTimeMillis() + 31536000000L
+            algorithm = "NONE",
+            serialNumber = "UNAVAILABLE",
+            subjectDN = "CN=Unprovisioned",
+            issuerDN = "CN=Unprovisioned",
+            validFrom = 0L,
+            validUntil = 0L
         )
     }
 }

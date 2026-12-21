@@ -479,7 +479,8 @@ public class NotifActivity extends BaseActivityJava {
         if (myUid == null || myUid.isEmpty()) {
             myUid = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(NotifActivity.this);
         }
-        helper.addGeofence(cleanZoneId + (myUid != null ? "___" + myUid : ""), lat, lng, (float) rad, dwellMinutes);
+        String reqIdClean = com.jdroidx.jfindme.engine.location.GeofenceHelper.buildHardwareRequestId(cleanZoneId, myUid);
+        helper.addGeofence(reqIdClean, lat, lng, (float) rad, dwellMinutes, false);
 
         if (myUid != null) {
             final String currentIdentity = myUid;

@@ -845,8 +845,10 @@ class DeviceRepository private constructor(private val context: Context) {
 
     // [Variables] Geofence & SafeZone Facade Methods | [Constants] None | [Dependencies] DatabaseHelper | [Integration Points] GeofenceViewModel, GeofenceNotificationViewModel
     @JvmOverloads
-    fun saveGeofenceLog(uid: String, avatar: String, zoneId: String, zoneName: String, status: String, lat: Double = 0.0, lng: Double = 0.0) =
-        db.saveGeofenceLog(uid, avatar, zoneId, zoneName, status, lat, lng)
+    fun saveGeofenceLog(uid: String, avatar: String, zoneId: String, zoneName: String, status: String, lat: Double = 0.0, lng: Double = 0.0, eventTimestampMs: Long = 0L) =
+        db.saveGeofenceLog(uid, avatar, zoneId, zoneName, status, lat, lng, eventTimestampMs)
+
+    fun getAllSafeZoneCreatorAgentIds(): List<String> = db.getAllSafeZoneCreatorAgentIds()
 
     @JvmOverloads
     fun getGeofenceLogs(targetAvatar: String? = null, zoneId: String? = null): List<Map<String, Any>> =

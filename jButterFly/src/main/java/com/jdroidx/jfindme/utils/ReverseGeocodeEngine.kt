@@ -151,18 +151,23 @@ object ReverseGeocodeEngine {
             db: DatabaseHelper,
             callback: GeocodeCallback
         ) {
-            geocoder.getFromLocation(lat, lng, 1) { addresses ->
-                val resolved = formatAddress(addresses)
-                if (resolved.isNotBlank()) {
-                    ramCache.put(gridKey, resolved)
-                    try {
-                        ReverseGeocodeCacheTable.putAddress(db.writableDatabase, lat, lng, resolved)
-                    } catch (_: Exception) {}
-                    mainHandler.post { callback.onAddressResolved(resolved) }
-                } else {
+            geocoder.getFromLocation(lat, lng, 1, object : Geocoder.GeocodeListener {
+                override fun onGeocode(addresses: MutableList<android.location.Address>) {
+                    val resolved = formatAddress(addresses)
+                    if (resolved.isNotBlank()) {
+                        ramCache.put(gridKey, resolved)
+                        try {
+                            ReverseGeocodeCacheTable.putAddress(db.writableDatabase, lat, lng, resolved)
+                        } catch (_: Exception) {}
+                        mainHandler.post { callback.onAddressResolved(resolved) }
+                    } else {
+                        mainHandler.post { callback.onAddressResolved(fallbackCoordString(lat, lng)) }
+                    }
+                }
+                override fun onError(errorMessage: String?) {
                     mainHandler.post { callback.onAddressResolved(fallbackCoordString(lat, lng)) }
                 }
-            }
+            })
         }
 
         fun getFromLocationName(

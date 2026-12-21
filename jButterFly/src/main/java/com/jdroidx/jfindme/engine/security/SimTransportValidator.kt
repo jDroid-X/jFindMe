@@ -48,6 +48,10 @@ import com.jdroidx.jfindme.utils.SystemLogger
 object SimTransportValidator {
 
     private const val TAG = "SimTransportValidator"
+    const val CODE_DATA_SAVER_RESTRICTED = "DATA_SAVER_RESTRICTED"
+    const val CODE_DOZE_BATTERY_RESTRICTED = "DOZE_BATTERY_RESTRICTED"
+    const val CODE_FINE_LOCATION_MISSING = "FINE_LOCATION_PERMISSION_MISSING"
+    const val CODE_MOBILE_DATA_OFF = "MOBILE_DATA_OFF"
 
     enum class Severity {
         CRITICAL, // Telemetry completely halted on this channel
@@ -235,19 +239,23 @@ object SimTransportValidator {
         )
 
         // -------------------------------------------------------------
-        // Condition 7: Fine Location Permission
+        // Condition 7: Fine Location Permission (downgrade to WARNING if Coarse is granted)
         // -------------------------------------------------------------
         val hasFineLoc = ContextCompat.checkSelfPermission(
             appContext,
             Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarseLoc = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
         conditions.add(
             BlockingCondition(
-                code = "FINE_LOCATION_PERMISSION_MISSING",
-                title = "Precise Location Permission Denied",
+                code = CODE_FINE_LOCATION_MISSING,
+                title = if (hasCoarseLoc) "Approximate Location Only (Fine GPS Missing)" else "Precise Location Permission Denied",
                 isBlocked = !hasFineLoc,
-                severity = Severity.CRITICAL,
-                technicalReason = "ACCESS_FINE_LOCATION not granted. GPS & Cell tower hardware queries blocked by OS.",
+                severity = if (hasCoarseLoc) Severity.WARNING else Severity.CRITICAL,
+                technicalReason = if (hasCoarseLoc) "Only ACCESS_COARSE_LOCATION granted. Cell/Wi-Fi tracking works; GPS precision disabled." else "ACCESS_FINE_LOCATION not granted. GPS & Cell tower hardware queries blocked by OS.",
                 remediation = "Grant Precise Location permission to jFindMe.",
                 suggestedFailover = FailoverRoute.TIER_3_SQLITE_BURST
             )
@@ -402,7 +410,9 @@ object SimTransportValidator {
         val criticalBlocks = conditions.filter { it.isBlocked && it.severity == Severity.CRITICAL }
         val warningBlocks = conditions.filter { it.isBlocked && it.severity == Severity.WARNING }
 
-        val canShareViaSim = isCellularActive && hasInternet && !isAirplaneMode && !isSimAbsentOrLocked && !isDataSaverBlocking
+        // Conflict C-6 Resolution: canShareViaSim checks basic cellular reachability including mobile data switch;
+        // NET_CAPABILITY_VALIDATED is checked separately for fast-path N1 vs N2 verification (never triggers paid SMS alone).
+        val canShareViaSim = isCellularActive && hasInternet && isMobileDataEnabled && !isAirplaneMode && !isSimAbsentOrLocked && !isDataSaverBlocking
 
         val recommendedRoute = when {
             canShareViaSim -> FailoverRoute.TIER_1_CELLULAR_DATA

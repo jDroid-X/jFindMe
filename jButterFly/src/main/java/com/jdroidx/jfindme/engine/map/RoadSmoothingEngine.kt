@@ -113,11 +113,17 @@ object RoadSmoothingEngine {
         }
 
         val timeStepSec = if (state.lastTimestamp > 0L) {
-            max(0.5, (timestamp - state.lastTimestamp) / 1000.0)
+            if (timestamp < state.lastTimestamp) {
+                0.5
+            } else {
+                max(0.5, (timestamp - state.lastTimestamp) / 1000.0)
+            }
         } else {
             1.0
         }
-        state.lastTimestamp = timestamp
+        if (timestamp >= state.lastTimestamp) {
+            state.lastTimestamp = timestamp
+        }
 
         // Dynamic parameters from RegistryManager
         val qNoise = if (context != null) RegistryManager.getKalmanProcessNoise(context).toDouble() else RegistryManager.DEFAULT_KALMAN_PROCESS_NOISE.toDouble()
@@ -194,7 +200,8 @@ object RoadSmoothingEngine {
             // Apply EMA Low-Pass Filter to eliminate jitter
             state.smoothedHeading = smoothHeadingEMA(state.smoothedHeading, candidateHeading, headingEmaFactor)
         } else if (rawBearing > 0.1f && isMoving) {
-            state.smoothedHeading = smoothHeadingEMA(state.smoothedHeading, rawBearing, headingEmaFactor)
+            state.smoothedHeading = if (state.smoothedHeading == 0f) rawBearing
+                else smoothHeadingEMA(state.smoothedHeading, rawBearing, headingEmaFactor)
         }
 
         state.lastSmoothedLatLng = filteredLatLng

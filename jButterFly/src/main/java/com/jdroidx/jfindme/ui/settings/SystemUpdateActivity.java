@@ -597,7 +597,7 @@ public class SystemUpdateActivity extends BaseActivityJava {
         if (tvDeviceGroupContext == null) return;
         String id = viewModel.getAgentId().getValue();
         String grp = viewModel.getActiveGroup().getValue();
-        String cleanId = (id != null && !id.isEmpty()) ? id : "NODE_STANDALONE";
+        String cleanId = (id != null && !id.isEmpty()) ? id : com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
         String cleanGrp = (grp != null && !grp.isEmpty()) ? grp : "GLOBAL_FLEET";
         tvDeviceGroupContext.setText("👥 FLEET NODE: " + cleanId + " • GROUP: " + cleanGrp);
     }

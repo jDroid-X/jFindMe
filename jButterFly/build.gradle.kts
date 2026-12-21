@@ -142,10 +142,9 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 
-    // 🚀 QA Fix: Force the Compiler to ignore missing string translations / layout warnings during Release APK Generation!
     lint {
-        checkReleaseBuilds = false
-        abortOnError = false
+        checkReleaseBuilds = true
+        abortOnError = true
     }
 }
 
@@ -208,14 +207,10 @@ val verifyEnterpriseContracts by tasks.registering {
         )
         val pythonExec = candidatePythonPaths.firstOrNull { File(it).exists() }
         if (pythonExec != null) {
-            try {
-                project.exec {
-                    workingDir = rootProject.projectDir
-                    commandLine(pythonExec, "scripts/audit_permissions_and_contracts.py")
-                    isIgnoreExitValue = false
-                }
-            } catch (e: Exception) {
-                logger.warn("Enterprise contract audit notice: ${e.message}")
+            project.exec {
+                workingDir = rootProject.projectDir
+                commandLine(pythonExec, "scripts/audit_permissions_and_contracts.py")
+                isIgnoreExitValue = false
             }
         } else {
             logger.info("Python binary not found; skipping contract audit in IDE.")

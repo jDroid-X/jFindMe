@@ -61,6 +61,7 @@ public class JFindMeApplication extends Application {
                 runningActivityCount++;
                 if (runningActivityCount == 1) {
                     SystemLogger.i("AppLifecycle", "App transitioned to FOREGROUND (Active Activities: " + runningActivityCount + ")");
+                    com.jdroidx.jfindme.engine.EngineRegistry.INSTANCE.onAppForegrounded();
                     notifyLifecycleListeners(true);
                 }
             }
@@ -70,6 +71,7 @@ public class JFindMeApplication extends Application {
                 runningActivityCount = Math.max(0, runningActivityCount - 1);
                 if (runningActivityCount == 0) {
                     SystemLogger.i("AppLifecycle", "App transitioned to BACKGROUND (All Activities Stopped)");
+                    com.jdroidx.jfindme.engine.EngineRegistry.INSTANCE.onAppBackgrounded();
                     notifyLifecycleListeners(false);
                 }
             }
@@ -126,7 +128,7 @@ public class JFindMeApplication extends Application {
             long rtdbCacheBytes = com.jdroidx.jfindme.utils.RegistryManager.getRtdbCacheSizeMb(this) * 1024L * 1024L;
             fb.setPersistenceEnabled(true);
             fb.setPersistenceCacheSizeBytes(rtdbCacheBytes);
-            fb.purgeOutstandingWrites();
+            // Removed fb.purgeOutstandingWrites() so offline SOS/location/pairing writes survive cold boot
         } catch (Exception e) {}
         
         // 🚀 Step 3: Global System Logger Initialization
@@ -194,12 +196,8 @@ public class JFindMeApplication extends Application {
                     if (hasLoc && (com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser() != null ||
                         com.jdroidx.jfindme.utils.RegistryManager.isAutoLoginEnabled(JFindMeApplication.this))) {
                         android.content.Intent serviceIntent = new android.content.Intent(JFindMeApplication.this, com.jdroidx.jfindme.service.TrackingService.class);
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                            startForegroundService(serviceIntent);
-                        } else {
-                            startService(serviceIntent);
-                        }
-                        SystemLogger.i("AppLifecycle", "TrackingService auto-started in foreground on app boot.");
+                        com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.startForegroundServiceCompat(JFindMeApplication.this, serviceIntent);
+                        SystemLogger.i("AppLifecycle", "TrackingService boot start routed via PlatformCompatibilityGateway.");
                     }
                 } catch (Exception e) {
                     SystemLogger.w("AppLifecycle", "TrackingService auto-start notice: " + e.getMessage());

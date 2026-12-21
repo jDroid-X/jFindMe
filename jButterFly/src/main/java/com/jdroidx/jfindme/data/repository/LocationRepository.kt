@@ -33,7 +33,7 @@ import com.google.android.gms.tasks.Tasks
  * LocationRepository manages real-time location data flow, offline synchronization,
  * and historical route fetching for the Replay Engine.
  */
-class LocationRepository(internal val context: Context) {
+class LocationRepository private constructor(internal val context: Context) {
 
     private val offlineSyncManager = OfflineSyncManager.getInstance(context)
     private val _userLocations = MutableLiveData<List<UserLocation>>()
@@ -43,7 +43,7 @@ class LocationRepository(internal val context: Context) {
     private val userLocationListeners = HashMap<String, ValueEventListener>()
     private val profileListeners = HashMap<String, ValueEventListener>()
     private val telemetryListeners = HashMap<String, ValueEventListener>()
-    private val latestLocations = HashMap<String, UserLocation>()
+    private val latestLocations = java.util.concurrent.ConcurrentHashMap<String, UserLocation>()
     private val telemetryExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val avatarHashCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val postHandler = Handler(Looper.getMainLooper())
@@ -1410,14 +1410,21 @@ class LocationRepository(internal val context: Context) {
 
     @JvmOverloads
     fun updateMyLocation(userLocation: UserLocation, skipGeocode: Boolean = false) {
+        updateMyLocationWithStatus(userLocation, skipGeocode)
+    }
+
+    /**
+     * Same as updateMyLocation, returning true ONLY if coordinates were actually dispatched to cloud.
+     */
+    @JvmOverloads
+    fun updateMyLocationWithStatus(userLocation: UserLocation, skipGeocode: Boolean = false): Boolean {
         if (skipGeocode) {
             val fallbackAddr = cachedHumanAddress ?: String.format(
                 Locale.US, "%.5f° %s, %.5f° %s",
                 kotlin.math.abs(userLocation.latitude), if (userLocation.latitude >= 0) "N" else "S",
                 kotlin.math.abs(userLocation.longitude), if (userLocation.longitude >= 0) "E" else "W"
             )
-            finalizeLocationPush(userLocation, fallbackAddr)
-            return
+            return finalizeLocationPush(userLocation, fallbackAddr)
         }
         val currentTime = System.currentTimeMillis()
         val currentLocation = android.location.Location("").apply {
@@ -1429,8 +1436,7 @@ class LocationRepository(internal val context: Context) {
         val distanceMoved = lastGeocodedLocation?.distanceTo(currentLocation) ?: Float.MAX_VALUE
 
         if (timeElapsed < 60000 && distanceMoved < 50f) {
-            finalizeLocationPush(userLocation, cachedHumanAddress)
-            return
+            return finalizeLocationPush(userLocation, cachedHumanAddress)
         }
 
         lastGeocodeTime = currentTime
@@ -1443,7 +1449,7 @@ class LocationRepository(internal val context: Context) {
             kotlin.math.abs(userLocation.latitude), if (userLocation.latitude >= 0) "N" else "S",
             kotlin.math.abs(userLocation.longitude), if (userLocation.longitude >= 0) "E" else "W"
         )
-        finalizeLocationPush(userLocation, immediateAddr)
+        val dispatched = finalizeLocationPush(userLocation, immediateAddr)
 
         val geocoder = Geocoder(context, Locale.getDefault())
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
@@ -1457,18 +1463,20 @@ class LocationRepository(internal val context: Context) {
                 SystemLogger.d("LocationRepository", "Background Geocoding skipped/timed out: ${e.message}")
             }
         }
+        return dispatched
     }
 
     // [Variables] enrichedLocation, rId | [Constants] None | [Dependencies] offlineSyncManager, processIncomingLocation | [Integration Points] Immediate Host Marker Loopback
-    private fun finalizeLocationPush(userLocation: UserLocation, finalAddress: String?) {
+    private fun finalizeLocationPush(userLocation: UserLocation, finalAddress: String?): Boolean {
         val enrichedLocation = userLocation.copy(address = finalAddress)
         // 🔋 Spark Quota & Cellular Radio Sentinel: Single authoritative cloud upload with spatial dead-reckoning & heartbeat throttle
-        offlineSyncManager.syncLocation(enrichedLocation, true)
+        val dispatched = offlineSyncManager.syncLocationWithStatus(enrichedLocation, true)
         // 🚀 CRITICAL FIX: Loopback Self GNSS fix immediately into local in-memory repository (Zero radio cost)
         val rId = enrichedLocation.getResolvedUserId()
         if (rId.isNotEmpty()) {
             processIncomingLocation(rId, enrichedLocation)
         }
+        return dispatched
     }
 
     fun updateUserLocation(userLocation: UserLocation) {

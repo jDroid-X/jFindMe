@@ -224,21 +224,32 @@ object PlatformCompatibilityGateway {
                 val serviceType = if (defaultType != 0) {
                     defaultType
                 } else if (hasLocPerm) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
                 } else {
                     // Safe fallback for Standby mode when location permission is not yet held
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
                 }
                 service.startForeground(notificationId, notification, serviceType)
+                try {
+                    service.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean("fgs_location_type_degraded", (serviceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) == 0 && hasLocPerm)
+                        .apply()
+                } catch (_: Exception) {}
             } else {
                 service.startForeground(notificationId, notification)
             }
         } catch (e: Exception) {
-            SystemLogger.e(TAG, "startForegroundCompat failure: ${e.message}", e)
+            SystemLogger.e(TAG, "startForegroundCompat failure (API ${Build.VERSION.SDK_INT}): ${e.message}", e)
             try {
                 if (isUpsideDownCakeOrHigher) {
                     try {
                         service.startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                        service.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                            .edit()
+                            .putBoolean("fgs_location_type_degraded", true)
+                            .apply()
+                        SystemLogger.w(TAG, "Android 14+ FGS degraded to DATA_SYNC only (LOCATION privilege denied by OS).")
                     } catch (_: Exception) {
                         service.startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST)
                     }
@@ -278,29 +289,24 @@ object PlatformCompatibilityGateway {
     ) {
         val canExact = context?.let { canScheduleExactAlarmsCompat(it) } ?: true
         try {
-            if (canExact) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && (isSamsung || isXiaomi)) {
-                    // ⏰ AlarmClockInfo punches through Samsung Sleeping Apps & Xiaomi MIUI Doze
-                    val clockInfo = AlarmManager.AlarmClockInfo(triggerAtMillis, operation)
-                    alarmManager.setAlarmClock(clockInfo, operation)
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarmManager.setExactAndAllowWhileIdle(alarmType, triggerAtMillis, operation)
-                } else {
-                    alarmManager.setExact(alarmType, triggerAtMillis, operation)
-                }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                // High-priority AlarmClock fallback when SCHEDULE_EXACT_ALARM is not granted
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                // Universal AlarmClock exemption: punches through Doze, App Standby, and OEM background
+                // freezers (MIUI/HyperOS, ColorOS/RealmeUI, OxygenOS, OneUI, FuntouchOS, MagicOS, etc.)
+                // and grants temporary background FGS-start exemption on Android 12–16+.
                 val clockInfo = AlarmManager.AlarmClockInfo(triggerAtMillis, operation)
                 alarmManager.setAlarmClock(clockInfo, operation)
+            } else if (canExact && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setExactAndAllowWhileIdle(alarmType, triggerAtMillis, operation)
+            } else if (canExact) {
+                alarmManager.setExact(alarmType, triggerAtMillis, operation)
             } else {
                 alarmManager.set(alarmType, triggerAtMillis, operation)
             }
         } catch (secEx: Exception) {
-            SystemLogger.w(TAG, "Exact alarm permission denied. Falling back to AlarmClock / standard: ${secEx.message}")
+            SystemLogger.w(TAG, "AlarmClock scheduling denied. Falling back to exact/standard alarm: ${secEx.message}")
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    val clockInfo = AlarmManager.AlarmClockInfo(triggerAtMillis, operation)
-                    alarmManager.setAlarmClock(clockInfo, operation)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setExactAndAllowWhileIdle(alarmType, triggerAtMillis, operation)
                 } else {
                     alarmManager.set(alarmType, triggerAtMillis, operation)
                 }

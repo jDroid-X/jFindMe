@@ -125,13 +125,7 @@ object FirebaseComm {
     fun safeLong(v: Any?): Long? {
         if (v == null) return null
         val rawVal = if (v is com.google.firebase.database.DataSnapshot) v.value else v
-        return when (rawVal) {
-            is Number -> rawVal.toLong()
-            is String -> rawVal.toLongOrNull() ?: try {
-                com.jdroidx.jfindme.data.model.UserLocation(timestamp = rawVal).getLongTimestamp()
-            } catch (_: Exception) { null }
-            else -> null
-        }
+        return com.jdroidx.jfindme.utils.ForensicTimeUtils.safeLong(rawVal)
     }
 
     /**
@@ -280,6 +274,10 @@ object FirebaseComm {
             accessMap["ignoring_battery_optimizations"] = dossier.isBatteryOptimizationIgnored
             accessMap["schedule_exact_alarm"] = dossier.canScheduleExactAlarms
             accessMap["oem_autostart_whitelisted"] = mgr.isOsGateGranted(context, mgr.GATE_OEM_AUTOSTART)
+            accessMap["auto_revoke_whitelisted"] = com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.isAutoRevokeWhitelisted(context)
+            accessMap["fgs_location_type_degraded"] = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
+                .getBoolean("fgs_location_type_degraded", false)
+            accessMap["app_api_level"] = android.os.Build.VERSION.SDK_INT
             accessMap["wake_lock"] = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.WAKE_LOCK) == android.content.pm.PackageManager.PERMISSION_GRANTED
             accessMap["receive_boot_completed"] = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECEIVE_BOOT_COMPLETED) == android.content.pm.PackageManager.PERMISSION_GRANTED
             accessMap["network_state"] = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_NETWORK_STATE) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -780,7 +778,13 @@ object FirebaseComm {
             return
         }
         val startTime = System.currentTimeMillis()
-        val diagRef = devicesRef.child("system_audit").child("latency")
+        val appCtx = com.jdroidx.jfindme.JFindMeApplication.getContext()
+        val selfAgentId = if (appCtx != null) com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(appCtx) else ""
+        val diagRef = if (isAgentIdValid(selfAgentId)) {
+            getDeviceRef(selfAgentId).child("telemetry").child("latency")
+        } else {
+            devicesRef.child("system_audit").child("latency")
+        }
         
         val pingData = mapOf(
             "timestamp" to startTime,
@@ -1859,7 +1863,9 @@ object FirebaseComm {
         // [Variables] cleanId: String | [Constants] None | [Dependencies] sanitizeAgentId | [Integration Points] RTDB poke
         val cleanId = sanitizeAgentId(agentId)
         if (!isAuthenticated() || !isAgentIdValid(cleanId)) return
-        devicesRef.child(cleanId).child("poke").setValue(System.currentTimeMillis())
+        devicesRef.child(cleanId).child("commands").child("poke").setValue(
+            mapOf("command" to "POKE_LOCATION_UPDATE", "timestamp" to System.currentTimeMillis())
+        )
     }
 
     @JvmStatic

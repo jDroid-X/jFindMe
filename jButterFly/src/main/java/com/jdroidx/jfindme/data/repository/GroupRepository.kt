@@ -68,12 +68,17 @@ class GroupRepository private constructor(private val context: Context) {
                 val values = android.content.ContentValues().apply {
                     put(GroupMemberTable.COL_ROLE, newRole)
                 }
-                writableDb.update(
-                    GroupMemberTable.TABLE_NAME,
-                    values,
-                    "${GroupMemberTable.COL_IDENTITY_ID} = ? OR ${GroupMemberTable.COL_AGENT_ID} = ?",
+                val whereClause = if (groupId.isNotBlank()) {
+                    "(${GroupMemberTable.COL_IDENTITY_ID} = ? OR ${GroupMemberTable.COL_AGENT_ID} = ?) AND ${GroupMemberTable.COL_GROUP_ID} = ?"
+                } else {
+                    "${GroupMemberTable.COL_IDENTITY_ID} = ? OR ${GroupMemberTable.COL_AGENT_ID} = ?"
+                }
+                val whereArgs = if (groupId.isNotBlank()) {
+                    arrayOf(memberAgentId, memberAgentId, groupId)
+                } else {
                     arrayOf(memberAgentId, memberAgentId)
-                )
+                }
+                writableDb.update(GroupMemberTable.TABLE_NAME, values, whereClause, whereArgs)
 
                 // 2. Broadcast refresh signal via Firebase
                 if (groupId.isNotBlank()) {

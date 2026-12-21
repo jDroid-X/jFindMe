@@ -206,7 +206,7 @@ public class OrgActivity extends BaseActivityJava {
                     "Exit Professional Hub?", 
                     "Would you like to save your organization details before exiting?", 
                     "SAVE & EXIT", "DISCARD", 
-                    () -> { handleOrgSave(); finish(); }, 
+                    () -> { if (handleOrgSave()) finish(); }, 
                     () -> finish());
             }
         });
@@ -233,14 +233,14 @@ public class OrgActivity extends BaseActivityJava {
         }
     }
 
-    private void handleOrgSave() {
+    private boolean handleOrgSave() {
         String safeUid = FirebaseAuth.getInstance().getUid();
         if (safeUid == null || safeUid.isEmpty()) {
             safeUid = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(this);
         }
         if (safeUid == null) {
             UiArchitect.showSlideNotificationBanner(this, "Identity Unresolved", "Hardware identity anchor not found.", true, 3000, null, null);
-            return;
+            return false;
         }
 
         String orgName = fieldMap.containsKey("org_name") && fieldMap.get("org_name") != null ? fieldMap.get("org_name").getText().toString().trim() : "";
@@ -248,7 +248,7 @@ public class OrgActivity extends BaseActivityJava {
             UiArchitect.showActionableValidationDialog(this, "Organization Name Required", 
                 "Please enter an Organization or Company name to bind your enterprise profile.", 
                 "OK", "DISMISS", null, null);
-            return;
+            return false;
         }
 
         ContentValues v = new ContentValues();
@@ -291,8 +291,10 @@ public class OrgActivity extends BaseActivityJava {
             Toast.makeText(this, "Organization Timeline Secured Locally & Cloud.", Toast.LENGTH_SHORT).show();
             SystemLogger.INSTANCE.i("OrgActivity", "Corporate Matrix Hardened for ID: " + safeUid);
             finish();
+            return true;
         } catch (Exception e) {
             Toast.makeText(this, "Forensic Transaction Error.", Toast.LENGTH_LONG).show();
+            return false;
         }
     }
 

@@ -67,16 +67,23 @@ object AcousticBeaconEngine {
             originalVolume = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
             val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
 
-            // Force max volume on Alarm Stream if DND bypass enabled
+            // Force max volume on Alarm Stream if DND bypass enabled (guarded against DND SecurityException)
             if (RegistryManager.isSirenDndBypassEnabled(context)) {
-                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVolume, 0)
+                try {
+                    audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVolume, 0)
+                } catch (secEx: SecurityException) {
+                    SystemLogger.w(TAG, "DND prevents alarm stream volume override; playing at current stream volume: ${secEx.message}")
+                }
             }
 
             // Get default alarm sound or fallback to ringtone
-            var alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            if (alarmUri == null) {
-                alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            }
+            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                ?: run {
+                    SystemLogger.e(TAG, "No alarm/ringtone URI available for siren.")
+                    return
+                }
 
             mediaPlayer?.release()
             mediaPlayer = MediaPlayer().apply {

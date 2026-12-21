@@ -135,7 +135,7 @@ public class PrivacyActivity extends BaseActivityJava {
         
         idPanel.addView(createActivePrefsToggle("Two-Factor Authentication", "2fa_enabled", false, com.jdroidx.jfindme.R.drawable.ic_privacy_lock));
         idPanel.addView(createActivePrefsToggle("Strict Tracking Constraints", "strict_track", true, com.jdroidx.jfindme.R.drawable.ic_safe_zone));
-        idPanel.addView(createActivePrefsToggle("Location History Tracking", "allow_dependents", true, com.jdroidx.jfindme.R.drawable.ic_location_history));
+        idPanel.addView(createActivePrefsToggle("Allow Dependent Controls", "allow_dependents", true, com.jdroidx.jfindme.R.drawable.ic_location_history));
         idPanel.addView(createActivePrefsToggle("Persistent Ghost Mode", "ghost_mode", false, com.jdroidx.jfindme.R.drawable.ic_ghost_mode));
         
         LinearLayout.LayoutParams layerLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -168,17 +168,19 @@ public class PrivacyActivity extends BaseActivityJava {
                     mockLocation = mockSetting != null && !"0".equals(mockSetting);
                 } catch (Exception ignored) {}
 
+                boolean trackingRunning = com.jdroidx.jfindme.receiver.WatchdogAlarmReceiver.isTrackingServiceRunning(PrivacyActivity.this);
+
                 StringBuilder sb = new StringBuilder();
                 sb.append("• Root / Kernel Subversion: ").append(isRooted ? "⚠️ FATAL (ROOTED)" : "✅ SECURE").append("\n\n");
                 sb.append("• Developer Options / ADB: ").append(devMode ? "⚠️ ENABLED" : "✅ LOCKED").append("\n\n");
-                sb.append("• Mock GPS / Spoofing: ").append(mockLocation ? "⚠️ DETECTED" : "✅ CLEAN").append("\n\n");
+                sb.append("• Mock GPS (Legacy Setting): ").append(mockLocation ? "⚠️ DETECTED" : "ℹ️ NOT FLAGGED (API 23+ per-fix)").append("\n\n");
                 sb.append("• Airplane Mode Radio: ").append(isAirplane ? "⚠️ ACTIVE (OFFLINE)" : "✅ ONLINE").append("\n\n");
-                sb.append("• Database Encryption: ✅ AES-256 ACTIVE\n\n");
-                sb.append("• WatchDog Heartbeat: ✅ SYNCHRONIZED");
+                sb.append("• Tracking Sentinel Service: ").append(trackingRunning ? "✅ RUNNING" : "⚠️ STANDBY / STOPPED");
 
                 final String report = sb.toString();
-                final boolean hasWarning = isRooted || devMode || mockLocation || isAirplane;
+                final boolean hasWarning = isRooted || devMode || mockLocation || isAirplane || !trackingRunning;
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     diagnosticReport.setText(report);
                     diagnosticReport.setTextColor(hasWarning ? Color.parseColor("#FFA000") : Color.parseColor("#4CAF50"));
                     UiArchitect.showSlideNotificationBanner(

@@ -218,10 +218,11 @@ public class GeofenceNotificationActivity extends com.jdroidx.jfindme.ui.base.Ba
         List<GeofenceNotification> filteredList = new ArrayList<>();
         for (GeofenceNotification n : list) {
             boolean isEntry = n.getStatus().equalsIgnoreCase("IN") || n.getStatus().equalsIgnoreCase("ENTERED");
+            boolean isDwell = n.getStatus().equalsIgnoreCase("DWELL") || n.getStatus().equalsIgnoreCase("DWELLING");
             boolean isExit = n.getStatus().equalsIgnoreCase("OUT") || n.getStatus().equalsIgnoreCase("EXITED");
 
-            if (activeFilter == 1 && !isEntry) continue; // 🟢 'IN' Filter: Show both IN and ENTERED
-            if (activeFilter == 2 && !isExit) continue;  // 🔴 'OUT' Filter: Show both OUT and EXITED
+            if (activeFilter == 1 && !isEntry && !isDwell) continue; // 🟢 'IN' Filter: Show IN, ENTERED, and DWELLING
+            if (activeFilter == 2 && !isExit) continue;             // 🔴 'OUT' Filter: Show both OUT and EXITED
             
             filteredList.add(n);
         }
@@ -303,6 +304,9 @@ public class GeofenceNotificationActivity extends com.jdroidx.jfindme.ui.base.Ba
         if (n.getStatus().equalsIgnoreCase("IN") || n.getStatus().equalsIgnoreCase("ENTERED")) {
             action = " ARRIVED AT ";
             statusColor = Color.parseColor("#4CAF50"); // Tactical Green
+        } else if (n.getStatus().equalsIgnoreCase("DWELL") || n.getStatus().equalsIgnoreCase("DWELLING")) {
+            action = " DWELLING IN ";
+            statusColor = Color.parseColor("#FF9800"); // Amber
         } else if (n.getStatus().equalsIgnoreCase("OUT") || n.getStatus().equalsIgnoreCase("EXITED")) {
             action = " LEFT ";
             statusColor = Color.parseColor("#F44336"); // Alert Red
@@ -376,14 +380,15 @@ public class GeofenceNotificationActivity extends com.jdroidx.jfindme.ui.base.Ba
         statusBadge.setGravity(Gravity.CENTER);
         statusBadge.setPadding(p, p/2, p, p/2);
         boolean isEntry = n.getStatus().equalsIgnoreCase("IN") || n.getStatus().equalsIgnoreCase("ENTERED");
-        int bgCol = isEntry ? Color.parseColor("#1B5E20") : Color.parseColor("#B71C1C");
+        boolean isDwell = n.getStatus().equalsIgnoreCase("DWELL") || n.getStatus().equalsIgnoreCase("DWELLING");
+        int bgCol = isEntry ? Color.parseColor("#1B5E20") : (isDwell ? Color.parseColor("#E65100") : Color.parseColor("#B71C1C"));
         android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
         gd.setColor(bgCol);
         gd.setCornerRadius(scale(16));
         statusBadge.setBackground(gd);
 
         TextView tvStatus = new TextView(this);
-        tvStatus.setText("STATUS: " + (isEntry ? "ARRIVED (ENTERED)" : "DEPARTED (EXITED)"));
+        tvStatus.setText("STATUS: " + (isEntry ? "ARRIVED (ENTERED)" : (isDwell ? "DWELLING (INSIDE)" : "DEPARTED (EXITED)")));
         tvStatus.setTextColor(Color.WHITE);
         tvStatus.setTypeface(null, Typeface.BOLD);
         statusBadge.addView(tvStatus);
@@ -401,6 +406,12 @@ public class GeofenceNotificationActivity extends com.jdroidx.jfindme.ui.base.Ba
         builder.setPositiveButton("VIEW ON MAP", (dialog, which) -> {
             Intent mapIntent = new Intent(this, com.jdroidx.jfindme.ui.map.MapActivity.class);
             mapIntent.putExtra("target_zone_name", n.getZoneName());
+            if (n.getAgentId() != null && !n.getAgentId().isEmpty()) {
+                mapIntent.putExtra("TARGET_UID", n.getAgentId());
+            }
+            if (n.getAvatarName() != null && !n.getAvatarName().isEmpty()) {
+                mapIntent.putExtra("TARGET_NAME", n.getAvatarName());
+            }
             startActivity(mapIntent);
         });
         builder.setNegativeButton("DISMISS", null);

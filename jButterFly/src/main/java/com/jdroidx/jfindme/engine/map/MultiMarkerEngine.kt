@@ -60,7 +60,7 @@ object MultiMarkerEngine {
     private val userRoleCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val iconCache = java.util.concurrent.ConcurrentHashMap<String, BitmapDescriptor>()
     private val lastRenderedMeta = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private var activeGridMap: GoogleMap? = null
+    private var activeGridMap: java.lang.ref.WeakReference<GoogleMap>? = null
 
     // 🚀 POKÉMON GO TWO-PASS ASYNC POOL: Decodes & synthesizes callout bitmaps across 3 parallel worker threads
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -119,9 +119,9 @@ object MultiMarkerEngine {
         suppressDeviceIds: Set<String> = emptySet(),
         focusedDeviceId: String? = null
     ) {
-        if (activeGridMap != mapCore) {
+        if (activeGridMap?.get() != mapCore) {
             resetEngineState()
-            activeGridMap = mapCore
+            activeGridMap = java.lang.ref.WeakReference(mapCore)
         }
 
         val myUid = FirebaseAuth.getInstance().currentUser?.uid ?: ""
@@ -765,7 +765,7 @@ object MultiMarkerEngine {
                             synchronized(prewarmLock) {
                                 prewarmNotifyRunnable = null
                             }
-                            if (activeGridMap == null || prewarmedCalloutBitmaps.isEmpty()) return@Runnable
+                            if (activeGridMap?.get() == null || prewarmedCalloutBitmaps.isEmpty()) return@Runnable
                             val readyKeys = prewarmedCalloutBitmaps.keys.toList()
                             for (devId in readyKeys) {
                                 val triple = prewarmedCalloutBitmaps.remove(devId) ?: continue
@@ -825,7 +825,7 @@ object MultiMarkerEngine {
         context: Context,
         candidate: SpatialCandidate
     ) {
-        val map = activeGridMap ?: return
+        val map = activeGridMap?.get() ?: return
         val myUid = FirebaseAuth.getInstance().currentUser?.uid ?: ""
         val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
         val selfAgentId = prefs.getString("agent_id", "") ?: ""

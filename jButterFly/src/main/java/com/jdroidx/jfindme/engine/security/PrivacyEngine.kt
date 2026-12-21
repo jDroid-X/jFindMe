@@ -88,7 +88,10 @@ object PrivacyEngine {
         SystemLogger.i(TAG, "Privacy Override Activated. Shifting Live Sync to: ${newMode.name}")
         
         // 🔐 Lock the Backend System Immediately
-        val userID = FirebaseAuth.getInstance().currentUser?.uid ?: "U123"
+        val userID = FirebaseAuth.getInstance().currentUser?.uid ?: run {
+            SystemLogger.w(TAG, "Skipping cloud visibility sync: unauthenticated session.")
+            return
+        }
         val securityPayload = mutableMapOf<String, Any?>()
         
         when (newMode) {
@@ -209,17 +212,20 @@ object PrivacyEngine {
         val strictScope = com.jdroidx.jfindme.utils.RegistryManager.isStrictRosterScopeEnabled(context)
         val groupRoster = db.getOfflineRoster(activeGroup)
         val roster = if (groupRoster.isNotEmpty() || strictScope) groupRoster else db.getOfflineRoster(null)
-        val match = roster.firstOrNull { row ->
-            val rowU1 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["uid_1"]?.toString())
-            val rowU2 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["uid_2"]?.toString())
-            val rowConn = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["connected_id"]?.toString())
-            rowU1 == cleanPeerId || rowU2 == cleanPeerId || rowConn == cleanPeerId
-        } ?: (if (!strictScope) db.getOfflineRoster(null).firstOrNull { row ->
-            val rowU1 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["uid_1"]?.toString())
-            val rowU2 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["uid_2"]?.toString())
-            val rowConn = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["connected_id"]?.toString())
-            rowU1 == cleanPeerId || rowU2 == cleanPeerId || rowConn == cleanPeerId
-        } else null) ?: return false
+        val findPeerInRoster: (List<Map<String, Any>>) -> Map<String, Any>? = { rows ->
+            rows.firstOrNull { row ->
+                val rowU1 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["uid_1"]?.toString())
+                val rowU2 = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["uid_2"]?.toString())
+                val rowConn = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(row["connected_id"]?.toString())
+                rowU1 == cleanPeerId || rowU2 == cleanPeerId || rowConn == cleanPeerId
+            }
+        }
+        val match = findPeerInRoster(roster) ?: run {
+            val isDirectlyConnected = !strictScope || (selfId.isNotBlank() && db.getConnectedDeviceIds(selfId).any {
+                com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(it) == cleanPeerId
+            })
+            if (isDirectlyConnected) findPeerInRoster(db.getOfflineRoster(null)) else null
+        } ?: return false
 
         val status = match["status"]?.toString() ?: ""
         if (status.equals("DELETED", true) || status.equals("UNLINKED", true) || status.equals("ARCHIVED_GHOST", true)) return false

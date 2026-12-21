@@ -212,8 +212,10 @@ public class EmergencyAlertHelper {
                     }
                 }
 
-                // Global circle fan-out
-                FirebaseComm.broadcastEmergencySos(activity, sirenDuration);
+                // Only broadcast global SOS if user selected targets or local device (respect checkboxes & sirenFamilyOnly)
+                if (dispatchedCount > 0 || cbLocalDevice.isChecked()) {
+                    FirebaseComm.broadcastEmergencySos(activity, sirenDuration);
+                }
 
                 boolean ringLocal = cbLocalDevice.isChecked();
                 if (ringLocal) {

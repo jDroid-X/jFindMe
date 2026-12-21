@@ -815,7 +815,15 @@ public class UiArchitect {
      * [Dependencies] BaseActivityJava, OptionGroup, OptionItem, OptionSelectedCallback
      * [Integration Points] TacticalActionDispatcher, MapActivity, BaseActivityJava
      */
+    public interface RefreshHeaderListener {
+        void onRefreshRequested(TextView metadataView, ImageView refreshButton);
+    }
+
     public static void showGroupedOptionsDialog(BaseActivityJava activity, String title, OptionGroup[] groups, OptionSelectedCallback callback) {
+        showGroupedOptionsDialog(activity, title, null, null, groups, callback);
+    }
+
+    public static void showGroupedOptionsDialog(BaseActivityJava activity, String title, String metadataSubtitle, RefreshHeaderListener refreshListener, OptionGroup[] groups, OptionSelectedCallback callback) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed() || groups == null) return;
 
         android.widget.ScrollView scrollView = new android.widget.ScrollView(activity);
@@ -826,16 +834,64 @@ public class UiArchitect {
         listContainer.setPadding(pad, pad / 2, pad, pad);
         scrollView.addView(listContainer);
 
-        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(activity)
-            .setTitle(title != null ? title : "Select Action")
-            .setView(scrollView)
-            .setNegativeButton("CANCEL", null)
-            .create();
-
         int textColor = activity.getTextColor();
         int subTextColor = activity.getSecondaryTextColor();
         int cardColor = activity.getCardColor();
         int primaryAccent = activity.getGradientStart();
+
+        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(activity)
+            .setView(scrollView)
+            .setNegativeButton("CANCEL", null);
+
+        if (metadataSubtitle != null || refreshListener != null) {
+            LinearLayout customHeader = new LinearLayout(activity);
+            customHeader.setOrientation(LinearLayout.HORIZONTAL);
+            customHeader.setGravity(Gravity.CENTER_VERTICAL);
+            customHeader.setPadding(pad, pad, pad, pad / 2);
+
+            LinearLayout titleCol = new LinearLayout(activity);
+            titleCol.setOrientation(LinearLayout.VERTICAL);
+            titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+
+            TextView tvDialogTitle = new TextView(activity);
+            tvDialogTitle.setText(title != null ? title : "Select Action");
+            tvDialogTitle.setTextColor(textColor);
+            tvDialogTitle.setTextSize(getResponsiveTextSize(activity, "TEXT_TITLE"));
+            tvDialogTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            titleCol.addView(tvDialogTitle);
+
+            final TextView tvMetadata = new TextView(activity);
+            tvMetadata.setText(metadataSubtitle != null ? metadataSubtitle : "");
+            tvMetadata.setTextColor(subTextColor);
+            tvMetadata.setTextSize(getResponsiveTextSize(activity, "TEXT_SUB"));
+            tvMetadata.setPadding(0, activity.scale(3), 0, 0);
+            titleCol.addView(tvMetadata);
+            customHeader.addView(titleCol);
+
+            if (refreshListener != null) {
+                final ImageView btnRefresh = new ImageView(activity);
+                btnRefresh.setImageResource(android.R.drawable.ic_popup_sync);
+                btnRefresh.setColorFilter(primaryAccent);
+                btnRefresh.setContentDescription("Refresh latest online data");
+                int iconBox = activity.scale(36);
+                int iconPad = activity.scale(6);
+                btnRefresh.setPadding(iconPad, iconPad, iconPad, iconPad);
+                GradientDrawable btnBg = new GradientDrawable();
+                btnBg.setShape(GradientDrawable.OVAL);
+                btnBg.setColor((primaryAccent & 0x00FFFFFF) | 0x1A000000);
+                btnRefresh.setBackground(btnBg);
+                LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(iconBox, iconBox);
+                btnLp.leftMargin = activity.scale(10);
+                btnRefresh.setLayoutParams(btnLp);
+                btnRefresh.setOnClickListener(v -> refreshListener.onRefreshRequested(tvMetadata, btnRefresh));
+                customHeader.addView(btnRefresh);
+            }
+            builder.setCustomTitle(customHeader);
+        } else {
+            builder.setTitle(title != null ? title : "Select Action");
+        }
+
+        android.app.AlertDialog dialog = builder.create();
 
         int globalIndex = 0;
         for (int g = 0; g < groups.length; g++) {

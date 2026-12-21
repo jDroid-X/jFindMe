@@ -51,6 +51,13 @@ class SIMTrackingService : Service() {
         }
         
         startForensicHeartbeat()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onTimeout(startId: Int) {
+        SystemLogger.w(TAG, "SIMTrackingService onTimeout(startId=$startId); stopping cleanly.")
+        stopSelf()
     }
 
     private fun startForensicHeartbeat() {

@@ -243,8 +243,10 @@ public class AcousticSirenActivity extends AppCompatActivity {
             countDownTimer.cancel();
             countDownTimer = null;
         }
-        AcousticBeaconEngine.stopSiren(this);
-        AcousticBeaconEngine.stopVibration(this);
+        if (!isChangingConfigurations()) {
+            AcousticBeaconEngine.stopSiren(this);
+            AcousticBeaconEngine.stopVibration(this);
+        }
         super.onDestroy();
     }
 }

@@ -34,7 +34,7 @@ object ProfilePermissionsManager {
     const val RC_BACKGROUND_LOC = 1004
     const val RC_SINGLE_GATE = 1201
     private const val PREF_REGISTRY = "system_registry"
-    private const val PREF_SOFT_DISABLE_PREFIX = "perm_gate_soft_disabled_"
+    const val PREF_SOFT_DISABLE_PREFIX = "perm_gate_soft_disabled_"
     private const val PREF_OPTIONAL_FEATURE_PREFIX = "perm_opt_enabled_"
     const val PREF_CUSTOM_PROFILE_OVERRIDE = "pref_custom_permission_override"
 
@@ -468,9 +468,9 @@ object ProfilePermissionsManager {
             GATE_BACKGROUND_LOCATION -> isBackgroundLocationGranted(context)
             GATE_BATTERY_DOZE -> isBatteryOptimizationIgnored(context)
             GATE_EXACT_ALARM -> isExactAlarmGranted(context)
-            GATE_OEM_AUTOSTART -> isBatteryOptimizationIgnored(context) ||
-                prefs.getBoolean(OEMPowerWhitelistManager.PREF_PROMPTED, false) ||
-                !OEMPowerWhitelistManager.isAggressiveOem()
+            GATE_OEM_AUTOSTART -> isBatteryOptimizationIgnored(context) &&
+                OEMPowerWhitelistManager.isAutoRevokeWhitelisted(context) &&
+                (prefs.getBoolean(OEMPowerWhitelistManager.PREF_PROMPTED, false) || !OEMPowerWhitelistManager.isAggressiveOem())
             GATE_ACTIVITY_RECOGNITION -> Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || ContextCompat.checkSelfPermission(context, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
             GATE_CAMERA -> ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
             GATE_MEDIA_STORAGE -> getRuntimePermissionsForGate(GATE_MEDIA_STORAGE).any {
@@ -920,6 +920,7 @@ object ProfilePermissionsManager {
 
         editor.putBoolean(PREF_CUSTOM_PROFILE_OVERRIDE, false)
         editor.putBoolean("pref_service_halted", false)
+        editor.putBoolean(com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.KEY_MASTER_PAUSED, false)
         editor.putBoolean(OEMPowerWhitelistManager.PREF_PROMPTED, true)
         editor.apply()
 

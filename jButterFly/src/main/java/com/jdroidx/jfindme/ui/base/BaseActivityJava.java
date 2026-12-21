@@ -50,6 +50,8 @@ public abstract class BaseActivityJava extends AppCompatActivity
     private static final Handler registryHandler = new Handler(Looper.getMainLooper());
     private Runnable pendingRecreateRunnable;
     private Runnable registryCheckRunnable;
+    private Runnable screenSaverDimRunnable;
+    private boolean isScreenSaverDimmed = false;
 
     // [Variables] sLastForegroundPresencePulseEpoch, sPresenceExecutor |
     // [Constants] PRESENCE_PULSE_THROTTLE_MS | [Dependencies] Executors |
@@ -218,6 +220,7 @@ public abstract class BaseActivityJava extends AppCompatActivity
         if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_SUPPRESS_RECREATE, false)) {
             getIntent().removeExtra(EXTRA_SUPPRESS_RECREATE);
             SystemLogger.i("BaseActivityJava", "onResume: Suppressed post-recreation mismatch check.");
+            scheduleScreenSaverDim();
             return;
         }
 
@@ -240,6 +243,7 @@ public abstract class BaseActivityJava extends AppCompatActivity
         registerNetworkMonitor();
         updateNetworkBorderState();
         registerMasterDataSyncReceiver();
+        scheduleScreenSaverDim();
 
         // 💓 Instant Foreground Presence Pulse: Keep active running app ONLINE across
         // fleet mesh (Throttled 20s via Pooled Executor)
@@ -272,6 +276,7 @@ public abstract class BaseActivityJava extends AppCompatActivity
     protected void onPause() {
         super.onPause();
         isInForeground = false;
+        cancelAndRestoreScreenSaverDim();
         unregisterNetworkMonitor();
         unregisterMasterDataSyncReceiver();
     }
@@ -302,11 +307,101 @@ public abstract class BaseActivityJava extends AppCompatActivity
             registryHandler.removeCallbacks(registryCheckRunnable);
             registryCheckRunnable = null;
         }
+        cancelAndRestoreScreenSaverDim();
         super.onDestroy();
+    }
+
+    /**
+     * Subclasses displaying critical alerts/SOS flows may override this to return false.
+     */
+    protected boolean allowScreenSaverDim() {
+        return true;
+    }
+
+    @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        if (isInForeground && allowScreenSaverDim()) {
+            scheduleScreenSaverDim();
+        }
+    }
+
+    private void scheduleScreenSaverDim() {
+        if (screenSaverDimRunnable != null) {
+            registryHandler.removeCallbacks(screenSaverDimRunnable);
+        }
+        if (isScreenSaverDimmed) {
+            applyWindowBrightness(android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
+            isScreenSaverDimmed = false;
+        }
+        if (!allowScreenSaverDim()
+                || com.jdroidx.jfindme.utils.RegistryManager.getBoolean(this, "is_sos_active", false)
+                || !com.jdroidx.jfindme.utils.RegistryManager.isScreenSaverEnabled(this)) {
+            return;
+        }
+        long timeoutMs = com.jdroidx.jfindme.utils.RegistryManager.getScreenSaverTimeoutSec(this) * 1000L;
+        if (screenSaverDimRunnable == null) {
+            screenSaverDimRunnable = () -> {
+                if (!isInForeground || isFinishing() || isDestroyed() || !allowScreenSaverDim()
+                        || com.jdroidx.jfindme.utils.RegistryManager.getBoolean(this, "is_sos_active", false)) {
+                    return;
+                }
+                if (!com.jdroidx.jfindme.utils.RegistryManager.isScreenSaverEnabled(this)) {
+                    return;
+                }
+                if (currentActiveSafeDialog != null && currentActiveSafeDialog.isShowing()) {
+                    long rescheduleMs = com.jdroidx.jfindme.utils.RegistryManager.getScreenSaverTimeoutSec(this) * 1000L;
+                    registryHandler.postDelayed(screenSaverDimRunnable, rescheduleMs);
+                    return;
+                }
+                int pct = com.jdroidx.jfindme.utils.RegistryManager.getScreenSaverBrightnessPct(this);
+                float dimLevel = Math.max(0.01f, Math.min(0.50f, pct / 100.0f));
+                float currentSys = android.provider.Settings.System.getInt(
+                        getContentResolver(),
+                        android.provider.Settings.System.SCREEN_BRIGHTNESS,
+                        128) / 255.0f;
+                if (currentSys <= dimLevel) {
+                    return;
+                }
+                applyWindowBrightness(dimLevel);
+                isScreenSaverDimmed = true;
+            };
+        }
+        registryHandler.postDelayed(screenSaverDimRunnable, timeoutMs);
+    }
+
+    private void cancelAndRestoreScreenSaverDim() {
+        if (screenSaverDimRunnable != null) {
+            registryHandler.removeCallbacks(screenSaverDimRunnable);
+        }
+        if (isScreenSaverDimmed) {
+            applyWindowBrightness(android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
+            isScreenSaverDimmed = false;
+        }
+    }
+
+    private void applyWindowBrightness(float brightness) {
+        try {
+            if (getWindow() == null) {
+                return;
+            }
+            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = brightness;
+            getWindow().setAttributes(lp);
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
     public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String key) {
+        if (com.jdroidx.jfindme.utils.RegistryManager.KEY_SCREEN_SAVER_ENABLED.equals(key)
+                || com.jdroidx.jfindme.utils.RegistryManager.KEY_SCREEN_SAVER_TIMEOUT_SEC.equals(key)
+                || com.jdroidx.jfindme.utils.RegistryManager.KEY_SCREEN_SAVER_BRIGHTNESS_PCT.equals(key)) {
+            if (isInForeground) {
+                registryHandler.post(this::scheduleScreenSaverDim);
+            }
+            return;
+        }
         if ("theme_id".equals(key)
                 || "pref_system_default_theme".equals(key)
                 || "pref_aesthetic_os_shade_sync".equals(key)

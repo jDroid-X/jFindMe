@@ -25,8 +25,12 @@ service cloud.firestore {
 
     // 3. User Session & Authentication Tracking
     match /sessions/{sessionId} {
-      // Users can only manage their specific login sessions
-      allow read, write: if request.auth != null;
+      // Users can only manage their own login sessions
+      allow read, write: if request.auth != null && (
+        resource == null ||
+        resource.data.uid == request.auth.uid ||
+        resource.data.userId == request.auth.uid
+      );
     }
 
     // 4. Geospatial S2 Cells (Used for Radar and Map chunk loading)
@@ -35,6 +39,23 @@ service cloud.firestore {
       allow read: if request.auth != null;
       // Users cannot directly write to cells. Handled by Firebase Cloud Functions.
       allow write: if false; 
+    }
+
+    // 5. FCM Relay Queue (Consumed by dispatchFcmQueue Cloud Function)
+    match /fcm_queue/{docId} {
+      allow create: if request.auth != null;
+      allow read, update, delete: if false;
+    }
+
+    // 6. Geofence Metadata Collections
+    match /safe_zones/{zoneId} {
+      allow read, write: if request.auth != null;
+    }
+    match /assigned_devices/{docId} {
+      allow read, write: if request.auth != null;
+    }
+    match /user_safe_zone_map/{deviceId}/zones/{zoneId} {
+      allow read, write: if request.auth != null;
     }
   }
 }

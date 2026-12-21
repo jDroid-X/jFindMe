@@ -1003,8 +1003,8 @@ public class ProfileActivity extends BaseActivityJava {
                 imgContainer.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, imgFrameHeight));
 
                 ImageView previewImg = new ImageView(this);
-                previewImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                previewImg.setAdjustViewBounds(true);
+                previewImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                com.jdroidx.jfindme.utils.AvatarLoader.applyCircularShape(previewImg);
                 android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeFile(customPhotoFile.getAbsolutePath());
                 previewImg.setImageBitmap(b);
                 android.widget.RelativeLayout.LayoutParams imgParams = new android.widget.RelativeLayout.LayoutParams(
@@ -1332,7 +1332,8 @@ public class ProfileActivity extends BaseActivityJava {
         LinearLayout.LayoutParams bigLp = new LinearLayout.LayoutParams(bigSize, bigSize);
         bigLp.setMargins(0, 0, 0, (int)(12 * dm.density));
         bigImage.setLayoutParams(bigLp);
-        bigImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        bigImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        com.jdroidx.jfindme.utils.AvatarLoader.applyCircularShape(bigImage);
 
         if (imageResOrPath instanceof Integer) {
             bigImage.setImageResource((Integer) imageResOrPath);
@@ -1954,7 +1955,8 @@ public class ProfileActivity extends BaseActivityJava {
                     final android.graphics.Bitmap captured = camImage;
                     
                     // 1. QA Background Structural Hardware Limiter (Prevents MultiMarkerEngine.kt UI Block & Memory Collapse)
-                    java.util.concurrent.Executors.newSingleThreadExecutor().execute(() -> {
+                    java.util.concurrent.ExecutorService camExec = java.util.concurrent.Executors.newSingleThreadExecutor();
+                    camExec.execute(() -> {
                         try {
                             android.graphics.Bitmap scaledBitmap = android.graphics.Bitmap.createScaledBitmap(captured, 350, 350, true);
                             
@@ -1984,6 +1986,8 @@ public class ProfileActivity extends BaseActivityJava {
                             });
                         } catch(Exception e) {
                             SystemLogger.INSTANCE.e(TAG, "File I/O Write Failure in Local Avatar Cache", e);
+                        } finally {
+                            camExec.shutdown();
                         }
                     });
                 }
@@ -2113,7 +2117,7 @@ public class ProfileActivity extends BaseActivityJava {
 
     private void showAvatarAssetsDetailsDialog() {
         int activeId = prefs.getInt("equipped_avatar_id", 0);
-        String name = prefs.getString("user_nickname", "NODE_01");
+        String name = prefs.getString("user_nickname", com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this));
         
         android.widget.LinearLayout detailsRoot = new android.widget.LinearLayout(this);
         detailsRoot.setOrientation(android.widget.LinearLayout.VERTICAL);

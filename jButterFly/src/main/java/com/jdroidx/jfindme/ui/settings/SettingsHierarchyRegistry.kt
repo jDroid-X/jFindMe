@@ -289,7 +289,7 @@ object SettingsHierarchyRegistry {
 
         // Category 06: RAG Telemetry & Proximity Thresholds
         SearchEntry(CATEGORY_RAG_THRESHOLDS, "SUB_RAG_BATTERY_HEARTBEAT", "Battery & Heartbeat Distress Thresholds", "Low battery alert % (10..25%), stale inactive amber, critical offline red", "rag low battery threshold stale inactive amber critical offline red"),
-        SearchEntry(CATEGORY_RAG_THRESHOLDS, "SUB_RAG_SPATIAL_PROXIMITY", "Spatial Proximity, Radar & Floating HUD", "Distant device panel (500m..5km), radar sky blue radius, remote locate timeout", "rag distant device hud panel radar proximity radius remote locate timeout"),
+        SearchEntry(CATEGORY_RAG_THRESHOLDS, "SUB_RAG_SPATIAL_PROXIMITY", "Spatial Proximity, Radar & Floating HUD", "Distant device panel (25m..1000m, default 50m), radar sky blue radius, remote locate timeout", "rag distant device hud panel radar proximity radius remote locate timeout"),
 
         // Category 07: Butterfly Point Rendezvous Hub (11 Rules)
         SearchEntry(CATEGORY_BUTTERFLY_POINT, "SUB_BF_SPATIAL", "Spatial Perimeter & Safeguards (4 Rules)", "Arrival detection (50m..200m), hysteresis deadband, max distance safeguard, tactical quorum", "butterfly spatial arrival radius hysteresis deadband distance safeguard tactical quorum"),

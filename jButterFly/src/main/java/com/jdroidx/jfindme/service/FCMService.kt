@@ -42,18 +42,38 @@ class FCMService : FirebaseMessagingService() {
                 persistAlertNotification(type, avatarName, body, zoneName)
 
                 when (type) {
-                    "GEOFENCE_EXIT", "GEOFENCE_ENTER", "GEOFENCE_ALERT" -> {
-                        // 🛑 FCM DORMANCY CHECK: Mute repeated pushes for the same state
+                    "GEOFENCE_EXIT", "GEOFENCE_ENTER", "GEOFENCE_DWELL", "GEOFENCE_ALERT" -> {
+                        // 🛑 FCM DORMANCY CHECK: Mute repeated pushes for the same state (keyed by target_uid + zone_id when present)
                         val prefs = getSharedPreferences("system_registry", MODE_PRIVATE)
-                        val fcmKey = "FCM_ZONE_STATE_${avatarName}_${zoneName}"
+                        val targetKey = data["target_uid"]?.takeIf { it.isNotBlank() } ?: avatarName
+                        val zoneIdKey = data["zone_id"]?.takeIf { it.isNotBlank() } ?: zoneName
+                        val fcmKey = "FCM_ZONE_STATE_${targetKey}_${zoneIdKey}"
                         val lastFcmState = prefs.getString(fcmKey, null)
-                        val currentFcmState = if (type == "GEOFENCE_ENTER") "ENTERED" else if (type == "GEOFENCE_EXIT") "EXITED" else type
+                        val currentFcmState = when (type) {
+                            "GEOFENCE_ENTER" -> "ENTERED"
+                            "GEOFENCE_DWELL" -> "DWELLING"
+                            "GEOFENCE_EXIT" -> "EXITED"
+                            else -> {
+                                val upperBody = body.uppercase()
+                                when {
+                                    upperBody.contains("ENTER") -> "ENTERED"
+                                    upperBody.contains("DWELL") -> "DWELLING"
+                                    upperBody.contains("EXIT") -> "EXITED"
+                                    else -> type
+                                }
+                            }
+                        }
                         
                         if (lastFcmState != null && lastFcmState.equals(currentFcmState, ignoreCase = true)) {
                             SystemLogger.i(TAG, "FCM_GEOFENCE_DORMANT: Zone '$zoneName' already in state '$currentFcmState'. Muting notification.")
                         } else {
                             prefs.edit().putString(fcmKey, currentFcmState).apply()
-                            AlertManager.showGeofenceNotification(applicationContext, body)
+                            val evtTs = data["timestamp"]?.toLongOrNull() ?: System.currentTimeMillis()
+                            if (zoneName.isNotBlank() && avatarName.isNotBlank()) {
+                                AlertManager.showGeofenceNotification(applicationContext, zoneName, currentFcmState, avatarName, evtTs)
+                            } else {
+                                AlertManager.showGeofenceNotification(applicationContext, body)
+                            }
                         }
                     }
                     "GEOFENCE_ASSIGNMENT" -> {
@@ -113,7 +133,10 @@ class FCMService : FirebaseMessagingService() {
                             )
                         }
 
-                        if (dlUrl.isNotBlank()) {
+                        val parsedUri = android.net.Uri.parse(dlUrl)
+                        val allowedHosts = setOf("github.com", "objects.githubusercontent.com", "firebasestorage.googleapis.com", "jfindme.app")
+                        val isTrustedUrl = dlUrl.isNotBlank() && parsedUri.scheme.equals("https", ignoreCase = true) && (parsedUri.host?.lowercase() in allowedHosts)
+                        if (isTrustedUrl) {
                             if (isDownloadOnly) {
                                 com.jdroidx.jfindme.utils.ApkInstallerHelper.enqueueSystemDownload(
                                     context = applicationContext,
@@ -136,8 +159,34 @@ class FCMService : FirebaseMessagingService() {
                             com.jdroidx.jfindme.utils.SystemUpdateScheduler.triggerImmediateMaintenance(applicationContext)
                         }
                     }
-                    "PING_LOCATION", "POKE_DEVICE", "REQUEST_LOCATION", "REMOTE_WAKEUP" -> {
-                        SystemLogger.w(TAG, "REMOTE_LOCATION_WAKEUP: High-priority background location ping received.")
+                    "PING_LOCATION", "POKE_DEVICE", "REQUEST_LOCATION", "REMOTE_WAKEUP", "SMART_REAL_TIME_BURST", "ON_DEMAND_BURST" -> {
+                        val eligibility = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(applicationContext)
+                        if (!eligibility.canExecutePing) {
+                            SystemLogger.w(TAG, "REMOTE_LOCATION_WAKEUP ($type) suppressed by EligibilityGuard (decom=${eligibility.isDecommissioned}, paused=${eligibility.isMasterPaused}, ghost=${eligibility.isGhostMode}).")
+                            return
+                        }
+                        val burstDur = data["burst_duration_ms"]?.toLongOrNull() ?: 60_000L
+                        val burstInterval = data["burst_interval_ms"]?.toLongOrNull() ?: 5_000L
+                        SystemLogger.w(TAG, "REMOTE_LOCATION_WAKEUP ($type): High-priority burst (${burstInterval}ms for ${burstDur / 1000}s) + immediate fix.")
+                        if (com.jdroidx.jfindme.receiver.WatchdogAlarmReceiver.isTrackingServiceRunning(applicationContext)) {
+                            com.jdroidx.jfindme.engine.location.LocationEngine.requestOnDemandBurst(
+                                applicationContext,
+                                burstDur,
+                                burstInterval
+                            )
+                        } else {
+                            // Persist burst window so TrackingService picks it up on wakeup (fixes #4 dropped broadcast)
+                            getSharedPreferences("system_registry", MODE_PRIVATE).edit()
+                                .putLong("pref_pending_burst_until", System.currentTimeMillis() + burstDur.coerceIn(10_000L, 180_000L))
+                                .putLong("pref_pending_burst_interval_ms", burstInterval.coerceIn(3_000L, 15_000L))
+                                .apply()
+                            try {
+                                val svcIntent = android.content.Intent(applicationContext, TrackingService::class.java).apply {
+                                    action = TrackingService.ACTION_START_TRACKING
+                                }
+                                com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.startForegroundServiceCompat(applicationContext, svcIntent)
+                            } catch (_: Exception) {}
+                        }
                         requestImmediateLocationAndBroadcast()
                     }
                     "UNLINK_REQUEST" -> {
@@ -155,11 +204,15 @@ class FCMService : FirebaseMessagingService() {
                         )
                     }
                     "DEVICE_SYNC", "DEVICE_SHARING_SYNC" -> {
-                        val epochMs = data["epoch_ms"]?.toLongOrNull() ?: 0L
-                        val expiresAt = data["expires_at"]?.toLongOrNull() ?: if (epochMs > 0L) epochMs + 86400000L else Long.MAX_VALUE
+                        val epochMs = data["epoch_ms"]?.toLongOrNull() ?: System.currentTimeMillis()
+                        val expiresAt = data["expires_at"]?.toLongOrNull() ?: (epochMs + 86400000L)
                         val syncSessionId = data["sync_session_id"] ?: ""
                         val selfId = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(applicationContext)
                         val peerId = data["peer_id"] ?: ""
+                        if (!com.jdroidx.jfindme.utils.IdSanitizer.isAgentIdValid(peerId)) {
+                            SystemLogger.w(TAG, "FCM DEVICE_SYNC rejected: invalid peerId='$peerId'")
+                            return
+                        }
                         val peerName = data["peer_name"] ?: peerId
                         val peerRole = data["peer_role"] ?: data["role"] ?: "Member"
                         val myRole = data["my_role"] ?: if (peerRole.contains("Child", ignoreCase = true)) "Parent / Guardian"
@@ -201,8 +254,9 @@ class FCMService : FirebaseMessagingService() {
                                     "PAIRED"
                                 )
                                 val isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(peerRole)
+                                val selfName = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(applicationContext).ifBlank { selfId }
                                 sLocalDb.saveRosterNode(peerId, peerName, peerRole, "ACTIVE", false, isFriend, activeGroupId = groupId)
-                                sLocalDb.saveRosterNode(selfId, "My Device", myRole, "ACTIVE", false, false, activeGroupId = groupId)
+                                sLocalDb.saveRosterNode(selfId, selfName, myRole, "ACTIVE", false, false, activeGroupId = groupId)
                                 sLocalDb.appendValidLinkedAgent(selfId, peerId)
                                 sLocalDb.appendValidLinkedAgent(peerId, selfId)
                                 sLocalDb.updateCitizenRole(peerId, if (isFriend) "None" else peerRole, if (isFriend) peerRole else "None", isFriend, groupId)
@@ -309,6 +363,11 @@ class FCMService : FirebaseMessagingService() {
      */
     @android.annotation.SuppressLint("MissingPermission")
     private fun requestImmediateLocationAndBroadcast() {
+        val eligibility = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(applicationContext)
+        if (!eligibility.canDispatchCloud) {
+            SystemLogger.w(TAG, "Immediate FCM location fetch suppressed by EligibilityGuard (cloudSync=${eligibility.isCloudSyncAllowed}, auth=${eligibility.isAuthenticated}, ghost=${eligibility.isGhostMode}).")
+            return
+        }
         val powerManager = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
         val wakeLock = powerManager.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "jFindMe::FcmLocationWakeLock")
         try {

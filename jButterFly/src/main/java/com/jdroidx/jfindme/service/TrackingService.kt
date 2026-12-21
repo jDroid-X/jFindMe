@@ -39,6 +39,9 @@ class TrackingService : Service() {
     private var batteryReceiver: BroadcastReceiver? = null
     private var cpuWakeLock: android.os.PowerManager.WakeLock? = null
     private var syncListener: ValueEventListener? = null
+    private var parentGeofenceAlertListener: ValueEventListener? = null
+    private val processedParentGeofenceEventIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private var parentGeofenceListenerArmedAtMs: Long = 0L
     private var butterflyRef: DatabaseReference? = null
     private var butterflyAuthRef: DatabaseReference? = null
     private var butterflyChildListener: ChildEventListener? = null
@@ -93,8 +96,9 @@ class TrackingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        lastServiceTickEpoch = System.currentTimeMillis()
         SystemLogger.i(TAG, "Service Created")
-        repository = LocationRepository(this)
+        repository = com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(this)
         createNotificationChannel()
 
         // 🛡️ FORENSIC FIX: Call startForeground IMMEDIATELY on line 1 of onCreate to prevent RemoteServiceException
@@ -108,10 +112,9 @@ class TrackingService : Service() {
 
         // [Variables]: isDecommissioned | [Constants]: "is_decommissioned_by_admin"
         // [Dependencies]: SharedPreferences | [Integration Points]: Remote Decommission & Reboot Resurrection Firewall
-        val isDecommissioned = getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-            .getBoolean("is_decommissioned_by_admin", false)
-        if (isDecommissioned) {
-            SystemLogger.w(TAG, "🛡️ TrackingService blocked in onCreate: Device is marked is_decommissioned_by_admin=true.")
+        val eligibilityOnCreate = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(this)
+        if (!eligibilityOnCreate.canRunService) {
+            SystemLogger.w(TAG, "🛡️ TrackingService blocked in onCreate (decom=${eligibilityOnCreate.isDecommissioned}, paused=${eligibilityOnCreate.isMasterPaused}).")
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
             } catch (_: Exception) {}
@@ -127,7 +130,7 @@ class TrackingService : Service() {
                 longitude = cachedLng
                 speed = 0.0f
             }
-            lastLocationFixEpoch = System.currentTimeMillis()
+            // Keep lastLocationFixEpoch at 0L so cache seeding never impersonates a fresh stationary GPS fix
         }
 
         ensureLocationEngineInitialized()
@@ -135,6 +138,8 @@ class TrackingService : Service() {
         registerScreenStateMonitor()
         registerClosedLoopFeedbackReceiver()
         setupBackgroundSyncListener()
+        setupGroupGeofenceLifecycleListener()
+        setupParentGeofenceAlertListener()
         setupRemoteCommandListener()
         startSilentBatteryValidation()
         requestBatteryOptimizationBypass()
@@ -182,9 +187,11 @@ class TrackingService : Service() {
         val prefs = getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
 
         locationEngine = LocationEngine(this) { location ->
+            lastServiceTickEpoch = System.currentTimeMillis()
             val p = prefs
-            if (RegistryManager.isServiceHalted(applicationContext)) {
-                SystemLogger.w(TAG, "Forensic Isolation Active: Background Telemetry Blocked.")
+            val eligibilityCb = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(applicationContext)
+            if (!eligibilityCb.canExecutePing) {
+                SystemLogger.w(TAG, "Eligibility gate active: Background Telemetry Blocked (decom=${eligibilityCb.isDecommissioned}, paused=${eligibilityCb.isMasterPaused}, ghost=${eligibilityCb.isGhostMode}).")
                 return@LocationEngine
             }
 
@@ -200,7 +207,11 @@ class TrackingService : Service() {
             // 🛡️ SOFTWARE GEOFENCING: Ray-Casting Polygon Perimeter Evaluation (Bound to ProfileAclDossier SSOT)
             val aclDossier = com.jdroidx.jfindme.data.model.ProfileAclDossier.loadFromLocal(applicationContext)
             if (aclDossier.geofenceAlertsEnabled) {
-                evaluateSoftwareGeofences(location.latitude, location.longitude)
+                evaluateSoftwareGeofences(
+                    location.latitude,
+                    location.longitude,
+                    if (location.hasAccuracy()) location.accuracy else null
+                )
             }
 
             // 🛣️ Kalman 2D Spatial Stabilization & Road Azimuth Smoothing (Execute prior to dead-reckoning distance check)
@@ -360,8 +371,14 @@ class TrackingService : Service() {
         locationEngine?.startTracking()
     }
 
-    private fun evaluateSoftwareGeofences(lat: Double, lng: Double) {
+    private fun evaluateSoftwareGeofences(lat: Double, lng: Double, accuracyMeters: Float? = null) {
         try {
+            if (!com.jdroidx.jfindme.engine.location.GeofenceHelper.isLocationValidForGeofence(
+                    applicationContext, lat, lng, accuracyMeters
+                )
+            ) {
+                return
+            }
             val db = DeviceRepository.getInstance(applicationContext)
             val activeZones = db.getActiveSafeZones()
             if (activeZones.isEmpty()) return
@@ -376,39 +393,82 @@ class TrackingService : Service() {
             var anyNearPerimeter = false
 
             for (zone in activeZones) {
-                if (!zone.isPolygon) continue
                 if (!com.jdroidx.jfindme.engine.location.GisSpatialEngine.isSafeZoneInSchedule(zone)) continue
+
+                // Target identity guard: skip zones explicitly assigned only to other devices
+                val targetRaw = zone.assignedName.trim()
+                if (targetRaw.isNotEmpty() &&
+                    !targetRaw.equals("ALL CONNECTED DEVICES", ignoreCase = true) &&
+                    !targetRaw.equals("ALL FAMILY SAFEZONE DEVICES", ignoreCase = true) &&
+                    !targetRaw.equals("ALL PAIRED DEVICES", ignoreCase = true)
+                ) {
+                    val myUid = FirebaseAuth.getInstance().uid ?: ""
+                    val tokens = targetRaw.split(",").map { it.trim() }
+                    val matchesSelf = tokens.any {
+                        it.equals(myAgentId, ignoreCase = true) ||
+                        (myUid.isNotEmpty() && it.equals(myUid, ignoreCase = true)) ||
+                        it.equals(userName, ignoreCase = true)
+                    }
+                    if (!matchesSelf) continue
+                }
 
                 val isInside = com.jdroidx.jfindme.engine.location.GisSpatialEngine.isLocationInsideSafeZone(lat, lng, zone)
                 if (isInside) {
-                    val vertices = com.jdroidx.jfindme.engine.location.PolygonGeofenceHelper.parseVertices(zone.polygonPointsJson)
-                    val edgeDist = com.jdroidx.jfindme.engine.location.PolygonGeofenceHelper.minDistanceToEdgesMeters(lat, lng, vertices)
-                    if (edgeDist > 150.0) {
+                    val edgeDist = if (zone.isPolygon) {
+                        val vertices = com.jdroidx.jfindme.engine.location.PolygonGeofenceHelper.parseVertices(zone.polygonPointsJson)
+                        com.jdroidx.jfindme.engine.location.PolygonGeofenceHelper.minDistanceToEdgesMeters(lat, lng, vertices)
+                    } else {
+                        (zone.radius - com.jdroidx.jfindme.engine.location.GisSpatialEngine.computeHaversineDistance(lat, lng, zone.lat, zone.lng)).coerceAtLeast(0.0)
+                    }
+                    val dwellEdgeMarginM = RegistryManager.getGeofenceDwellEdgeMarginMeters(applicationContext)
+                    if (edgeDist > dwellEdgeMarginM) {
                         anyInsideDwell = true
                     } else {
                         anyNearPerimeter = true
                     }
                 }
 
-                val stateKey = "POLY_LATCH_${zone.zoneId}"
-                val timeKey = "POLY_LATCH_TIME_${zone.zoneId}"
-                val lastState = prefs.getString(stateKey, null)
-                val lastTime = prefs.getLong(timeKey, 0L)
-                val currentState = if (isInside) "IN" else "OUT"
-
-                if (lastState == null) {
-                    prefs.edit().putString(stateKey, currentState).putLong(timeKey, now).apply()
-                    continue
+                val transitionType = if (isInside) {
+                    com.google.android.gms.location.Geofence.GEOFENCE_TRANSITION_ENTER
+                } else {
+                    com.google.android.gms.location.Geofence.GEOFENCE_TRANSITION_EXIT
                 }
+                val myUid = FirebaseAuth.getInstance().uid ?: "NULL_IDENTITY"
+                if (!zone.alertsEnabled) continue
 
-                if (!lastState.equals(currentState, ignoreCase = true) && (now - lastTime >= debounceMs)) {
-                    prefs.edit().putString(stateKey, currentState).putLong(timeKey, now).apply()
+                val acquired = com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.tryAcquireTransitionLatch(
+                    context = applicationContext,
+                    rawZoneId = zone.zoneId,
+                    myAgentId = myAgentId,
+                    myUid = myUid,
+                    geofenceTransition = transitionType,
+                    isPolygonZone = zone.isPolygon,
+                    silentBaselineIfOutsideOnFirstFix = true
+                )
+                if (acquired) {
                     val transitionName = if (isInside) "ENTERED" else "EXITED"
-                    SystemLogger.i(TAG, "POLYGON_GEOFENCE_TRANSITION: $transitionName ${zone.name} (State: $currentState)")
+                    val currentTag = if (isInside) "IN" else "OUT"
 
-                    if (zone.alertsEnabled) {
-                        AlertManager.showGeofenceNotification(applicationContext, zone.name, transitionName, userName)
-                        db.saveGeofenceEvent(myAgentId, zone.zoneId, currentState)
+                    if (com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.isDeviceTransitionAlertEnabled(
+                            context = applicationContext,
+                            rawZoneId = zone.zoneId,
+                            myAgentId = myAgentId,
+                            myUid = myUid,
+                            geofenceTransition = transitionType
+                        )
+                    ) {
+                        SystemLogger.i(TAG, "SOFTWARE_GEOFENCE_TRANSITION: $transitionName ${zone.name} (State: $currentTag)")
+                        com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.dispatchTransition(
+                            context = applicationContext,
+                            rawZoneId = zone.zoneId,
+                            rawRequestId = "${zone.zoneId}___$myAgentId",
+                            zoneName = zone.name,
+                            geofenceTransition = transitionType,
+                            triggerLat = lat,
+                            triggerLng = lng
+                        )
+                    } else {
+                        SystemLogger.i(TAG, "SOFTWARE_GEOFENCE_MUTED_BY_DEVICE_FLAG: $transitionName muted for ${zone.name}")
                     }
                 }
             }
@@ -704,6 +764,7 @@ class TrackingService : Service() {
                             .edit()
                             .putBoolean("is_decommissioned_by_admin", true)
                             .putBoolean(RegistryManager.KEY_SERVICE_HALTED, true)
+                            .putBoolean(com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.KEY_MASTER_PAUSED, true)
                             .apply()
 
                         // 5. Cancel WorkManager resurrection & background sync workers + stealth alarms
@@ -1174,11 +1235,9 @@ class TrackingService : Service() {
             FirebaseComm.getDeviceRef(cleanLocalId).child("butterfly_invitations")
                 .addChildEventListener(butterflyChildListener!!)
         }
-        val myAuthUid = com.google.firebase.auth.FirebaseAuth.getInstance().uid
-        if (!myAuthUid.isNullOrEmpty() && myAuthUid != localAgentId) {
-            this.butterflyAuthRef = FirebaseComm.getDeviceRef(myAuthUid).child("butterfly_invitations")
-            butterflyAuthRef?.addChildEventListener(butterflyChildListener!!)
-        }
+        // Canonical owner listener only: raw auth_uid nodes (e.g. LOCBK0E2) have no Identity/auth_uid
+        // record under strict RTDB rules, so attaching a listener there triggers permanent Permission denied.
+        this.butterflyAuthRef = null
 
         // 📲 Device Sharing Inbound Invitation Listener
         val sharingRef = FirebaseComm.getDeviceRef(cleanLocalId).child("device_sharing_invitations")
@@ -1226,6 +1285,11 @@ class TrackingService : Service() {
     @android.annotation.SuppressLint("MissingPermission")
     private fun requestImmediateLocationAndPublish() {
         if (!hasLocationPermission()) return
+        val eligibility = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(this)
+        if (!eligibility.canExecutePing) {
+            SystemLogger.w(TAG, "Immediate location ping suppressed by EligibilityGuard (decom=${eligibility.isDecommissioned}, paused=${eligibility.isMasterPaused}, ghost=${eligibility.isGhostMode}).")
+            return
+        }
         try {
             val powerManager = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
             val wakeLock = powerManager.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "jFindMe::LocateImmediateWakeLock")
@@ -1248,6 +1312,8 @@ class TrackingService : Service() {
                     )
                     val loc = acq.location
                     if (loc != null && (loc.latitude != 0.0 || loc.longitude != 0.0)) {
+                        lastUploadedLocation = android.location.Location(loc)
+                        lastLocationFixEpoch = System.currentTimeMillis()
                         SystemLogger.i(TAG, "IMMEDIATE_GPS_FIX_PUBLISHED (${acq.sourceTier}): Lat=${loc.latitude}, Lng=${loc.longitude}")
                         val userLocation = com.jdroidx.jfindme.data.model.UserLocationFactory.buildFromLocation(
                             context = applicationContext,
@@ -1285,6 +1351,7 @@ class TrackingService : Service() {
             var extremeRateStartEpoch = 0L
 
             while (isActive) {
+                lastServiceTickEpoch = System.currentTimeMillis()
                 // 📡 WHATSAPP ALGORITHM: Dynamic live cadence respecting user tracking frequency setting
                 val userInterval = RegistryManager.getTrackingInterval(applicationContext)
                 val isSosActive = prefs.getBoolean("is_sos_active", false)
@@ -1323,7 +1390,8 @@ class TrackingService : Service() {
                 val presencePulseInterval = minOf(configuredPresenceInterval, staleWindowMs / 2L)
                 val stationarySpeedThreshold = RegistryManager.getStationarySpeedThresholdMps(applicationContext)
                 val lastLoc = lastUploadedLocation
-                val isPhysicallyStationary = !isSosActive && lastLoc != null && (lastLoc.speed < stationarySpeedThreshold)
+                val isFreshFix = lastLocationFixEpoch > 0L && (System.currentTimeMillis() - lastLocationFixEpoch) < (staleWindowMs / 2L)
+                val isPhysicallyStationary = !isSosActive && isFreshFix && lastLoc != null && (lastLoc.speed < stationarySpeedThreshold)
 
                 val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
                 val now = System.currentTimeMillis()
@@ -1513,6 +1581,11 @@ class TrackingService : Service() {
                         
                         val requesterId = snap.child("requester_id").getValue(String::class.java)
                             ?: snap.child("creator_id").getValue(String::class.java)
+                        val startTime = FirebaseComm.safeInt(snap.child("startTime")) ?: 0
+                        val endTime = FirebaseComm.safeInt(snap.child("endTime")) ?: 2359
+                        val activeDays = snap.child("activeDays").getValue(String::class.java) ?: "0,1,2,3,4,5,6"
+                        val polygonPoints = snap.child("polygon_points").getValue(String::class.java)
+                        val dwellMinutes = FirebaseComm.safeInt(snap.child("dwell_minutes")) ?: 0
                         if (!requesterId.isNullOrBlank()) {
                             val cleanReq = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(requesterId)
                             if (!com.jdroidx.jfindme.engine.security.PrivacyEngine.isCapabilityAllowedForPeer(
@@ -1526,7 +1599,21 @@ class TrackingService : Service() {
                             }
                         }
                         // 🛰️ AUTO-SYNC: Fetch mission data from the group registry
-                        processBackgroundSync(requestId, zoneId ?: zoneName, zoneName, groupId, lat, lng, radius)
+                        processBackgroundSync(
+                            reqId = requestId,
+                            zoneId = zoneId ?: zoneName,
+                            name = zoneName,
+                            group = groupId,
+                            directLat = lat,
+                            directLng = lng,
+                            directRadius = radius,
+                            creatorId = requesterId,
+                            startTime = startTime,
+                            endTime = endTime,
+                            activeDays = activeDays,
+                            polygonPoints = polygonPoints,
+                            dwellMinutes = dwellMinutes
+                        )
                     }
                 }
             }
@@ -1535,32 +1622,153 @@ class TrackingService : Service() {
         ref.addValueEventListener(syncListener!!)
     }
 
-    private fun processBackgroundSync(reqId: String, zoneId: String, name: String, group: String, directLat: Double?, directLng: Double?, directRadius: Double?) {
-        val registerAction: (Double, Double, Double, String) -> Unit = { lat, lng, rad, addr ->
-            val repo = DeviceRepository.getInstance(this@TrackingService)
-            val v = android.content.ContentValues()
-            v.put("zone_id", zoneId); v.put("name", name); v.put("lat", lat); v.put("lng", lng)
-            v.put("radius", rad); v.put("sync_status", "AUTO_ACCEPTED")
-            v.put("flag_a", 1); v.put("flag_b", 1)
-            repo.saveSafeZone(v)
-            
-            val helper = GeofenceHelper(this@TrackingService)
-            val myUid = FirebaseAuth.getInstance().uid
-            val effectiveUid = myUid ?: "LOCAL_DEVICE"
-            helper.addGeofence(zoneId + "___" + effectiveUid, lat, lng, rad.toFloat())
-            
-            val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
-            if (FirebaseComm.isAgentIdValid(myAgentId)) {
-                FirebaseComm.devicesRef
-                    .child(myAgentId).child("Identity").child("geofence_sync_requests")
-                    .child(reqId).child("status").setValue("SYNC_CONFIRMED")
-            }
-            AlertManager.showGeofenceNotification(this@TrackingService, "Safe Zone Assigned: $name. You are now protected.")
-            SystemLogger.w(TAG, "GEOFENCE_AUTO_SYNC: Mission Node [$name] ($zoneId) hardware-registered for device.")
-        }
+    /**
+     * Closed-loop Start -> End -> Start listener on relationships/{active_group}/geofences.
+     * Ensures remote archive, pause (isZoneActive=false), edit, or unassign immediately updates
+     * local SQLite and unregisters/re-registers Android hardware geofences on the child device.
+     */
+    private fun setupGroupGeofenceLifecycleListener() {
+        if (!FirebaseComm.isAuthenticated()) return
+        val prefs = getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+        val groupId = prefs.getString("active_group", null)?.trim().orEmpty()
+        if (groupId.isEmpty()) return
 
+        val myUid = FirebaseAuth.getInstance().uid ?: "NULL_IDENTITY"
+        val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
+        val myHwUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getHardwareUid(applicationContext)
+        val myRawId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getRawAndroidId(applicationContext)
+        val userName = prefs.getString("user_nickname", "Agent") ?: "Agent"
+
+        val groupGeoRef = FirebaseComm.relationshipsRef.child(FirebaseComm.sanitizePathKey(groupId)).child("geofences")
+        groupGeoRef.addValueEventListener(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val repo = DeviceRepository.getInstance(this@TrackingService)
+                val activeAssignedZones = mutableListOf<com.jdroidx.jfindme.data.model.SafeZoneModel>()
+                val cloudZoneIds = mutableSetOf<String>()
+
+                for (zSnap in snapshot.children) {
+                    val zId = zSnap.key ?: continue
+                    cloudZoneIds.add(zId)
+                    val zName = zSnap.child("name").getValue(String::class.java) ?: zId
+                    val lat = zSnap.child("lat").getValue(Double::class.java) ?: continue
+                    val lng = zSnap.child("lng").getValue(Double::class.java) ?: continue
+                    val rad = zSnap.child("radius").getValue(Double::class.java)
+                        ?: RegistryManager.getDefaultSafeZoneRadiusMeters(applicationContext).toDouble()
+                    val isZoneActive = zSnap.child("isZoneActive").getValue(Boolean::class.java) ?: true
+                    val alertsEnabled = zSnap.child("alertsEnabled").getValue(Boolean::class.java) ?: true
+                    val assignedName = zSnap.child("assignedName").getValue(String::class.java) ?: "ALL CONNECTED DEVICES"
+                    val startTime = FirebaseComm.safeLong(zSnap.child("startTime"))?.toInt() ?: 0
+                    val endTime = FirebaseComm.safeLong(zSnap.child("endTime"))?.toInt() ?: 2359
+                    val activeDays = zSnap.child("activeDays").getValue(String::class.java) ?: "0,1,2,3,4,5,6"
+                    val dwellMin = FirebaseComm.safeLong(zSnap.child("dwellMinutes"))?.toInt() ?: 0
+                    val polyJson = zSnap.child("polygonPoints").getValue(String::class.java) ?: ""
+
+                    val targets = assignedName.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    val isAssignedToMe = targets.isEmpty() || targets.any { t ->
+                        t.equals("ALL CONNECTED DEVICES", ignoreCase = true) ||
+                        t.equals("ALL FAMILY SAFEZONE DEVICES", ignoreCase = true) ||
+                        t.equals("ALL PAIRED DEVICES", ignoreCase = true) ||
+                        t.equals(myUid, ignoreCase = true) ||
+                        t.equals(myAgentId, ignoreCase = true) ||
+                        t.equals(myHwUid, ignoreCase = true) ||
+                        t.equals(myRawId, ignoreCase = true) ||
+                        t.equals(userName, ignoreCase = true)
+                    }
+
+                    val cv = android.content.ContentValues().apply {
+                        put("zone_id", zId); put("name", zName); put("lat", lat); put("lng", lng)
+                        put("radius", rad); put("assigned_name", assignedName)
+                        put("start_time", startTime); put("end_time", endTime); put("active_days", activeDays)
+                        put("dwell_minutes", dwellMin); put("polygon_points", polyJson)
+                        put("flag_a", if (alertsEnabled) 1 else 0)
+                        put("flag_b", if (isZoneActive && isAssignedToMe) 1 else 0)
+                        put("sync_status", if (isAssignedToMe) "AUTO_ACCEPTED" else "UNASSIGNED")
+                    }
+                    repo.saveSafeZone(cv)
+
+                    if (isZoneActive && isAssignedToMe) {
+                        activeAssignedZones.add(
+                            com.jdroidx.jfindme.data.model.SafeZoneModel(
+                                zoneId = zId, name = zName, lat = lat, lng = lng, radius = rad.toFloat(),
+                                assignedName = assignedName, alertsEnabled = alertsEnabled,
+                                isZoneActive = true, startTime = startTime, endTime = endTime,
+                                activeDays = activeDays, polygonPointsJson = polyJson,
+                                dwellThresholdMinutes = dwellMin
+                            )
+                        )
+                    }
+                }
+
+                // Mark locally cached zones removed/archived from cloud as inactive
+                for (localZone in repo.getActiveSafeZones()) {
+                    if (localZone.zoneId !in cloudZoneIds) {
+                        val archiveCv = android.content.ContentValues().apply {
+                            put("zone_id", localZone.zoneId)
+                            put("flag_b", 0)
+                            put("sync_status", "ARCHIVED_CLOUD")
+                        }
+                        repo.saveSafeZone(archiveCv)
+                    }
+                }
+
+                val effectiveIdentity = if (myUid != "NULL_IDENTITY") myUid else myAgentId
+                GeofenceHelper(this@TrackingService).syncRegisteredGeofences(
+                    activeAssignedZones, effectiveIdentity, initialTriggerEnter = false
+                )
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        })
+    }
+
+    private fun processBackgroundSync(
+        reqId: String,
+        zoneId: String,
+        name: String,
+        group: String,
+        directLat: Double?,
+        directLng: Double?,
+        directRadius: Double?,
+        creatorId: String? = null,
+        startTime: Int = 0,
+        endTime: Int = 2359,
+        activeDays: String = "0,1,2,3,4,5,6",
+        polygonPoints: String? = null,
+        dwellMinutes: Int = 0
+    ) {
+        val registerAction: (Double, Double, Double, String, String?, Int, Int, String, String?, Int) -> Unit =
+            { lat, lng, rad, addr, resolvedCreator, sTime, eTime, aDays, polyJson, dwell ->
+                val repo = DeviceRepository.getInstance(this@TrackingService)
+                val v = android.content.ContentValues()
+                v.put("zone_id", zoneId); v.put("name", name); v.put("lat", lat); v.put("lng", lng)
+                v.put("radius", rad); v.put("sync_status", "AUTO_ACCEPTED")
+                v.put("flag_a", 1); v.put("flag_b", 1)
+                v.put("start_time", sTime); v.put("end_time", eTime); v.put("active_days", aDays)
+                v.put("dwell_minutes", dwell)
+                if (!polyJson.isNullOrBlank()) v.put("polygon_points", polyJson)
+                if (!resolvedCreator.isNullOrBlank()) v.put("created_by", FirebaseComm.sanitizePathKey(resolvedCreator))
+                repo.saveSafeZone(v)
+
+                val helper = GeofenceHelper(this@TrackingService)
+                val myUid = FirebaseAuth.getInstance().uid
+                val effectiveUid = myUid ?: "LOCAL_DEVICE"
+                helper.addGeofence(
+                    GeofenceHelper.buildHardwareRequestId(zoneId, effectiveUid),
+                    lat, lng, rad.toFloat(), dwell, initialTriggerEnter = false
+                )
+
+                val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
+                if (FirebaseComm.isAgentIdValid(myAgentId)) {
+                    FirebaseComm.devicesRef
+                        .child(myAgentId).child("Identity").child("geofence_sync_requests")
+                        .child(reqId).child("status").setValue("SYNC_CONFIRMED")
+                }
+                AlertManager.showGeofenceNotification(this@TrackingService, "Safe Zone Assigned: $name. You are now protected.")
+                SystemLogger.w(TAG, "GEOFENCE_AUTO_SYNC: Mission Node [$name] ($zoneId) hardware-registered for device (creator=$resolvedCreator).")
+            }
+
+        val defaultRadiusM = RegistryManager.getDefaultSafeZoneRadiusMeters(applicationContext).toDouble()
         if (directLat != null && directLng != null) {
-            registerAction(directLat, directLng, directRadius ?: 100.0, "Synchronized Coordinate")
+            registerAction(directLat, directLng, directRadius ?: defaultRadiusM, "Synchronized Coordinate", creatorId, startTime, endTime, activeDays, polygonPoints, dwellMinutes)
             return
         }
 
@@ -1571,60 +1779,183 @@ class TrackingService : Service() {
                 if (targetSnap != null && targetSnap.exists()) {
                     val lat = targetSnap.child("lat").getValue(Double::class.java) ?: return
                     val lng = targetSnap.child("lng").getValue(Double::class.java) ?: return
-                    val rad = targetSnap.child("radius").getValue(Double::class.java) ?: 100.0
+                    val rad = targetSnap.child("radius").getValue(Double::class.java) ?: defaultRadiusM
                     val addr = targetSnap.child("address").getValue(String::class.java) ?: "Unknown Target"
-                    registerAction(lat, lng, rad, addr)
+                    val fallbackCreator = creatorId ?: targetSnap.child("created_by").getValue(String::class.java)
+                    val sTime = FirebaseComm.safeInt(targetSnap.child("startTime")) ?: startTime
+                    val eTime = FirebaseComm.safeInt(targetSnap.child("endTime")) ?: endTime
+                    val aDays = targetSnap.child("activeDays").getValue(String::class.java) ?: activeDays
+                    val poly = targetSnap.child("polygon_points").getValue(String::class.java) ?: polygonPoints
+                    val dwell = FirebaseComm.safeInt(targetSnap.child("dwell_minutes")) ?: dwellMinutes
+                    registerAction(lat, lng, rad, addr, fallbackCreator, sTime, eTime, aDays, poly, dwell)
                 }
             }
             override fun onCancelled(error: DatabaseError) {}
         })
     }
 
-    // [Variables] filter, batteryReceiver, level, isCharging | [Constants] ACTION_BATTERY_CHANGED | [Dependencies] IntentFilter, BroadcastReceiver | [Integration Points] TrackingService, LocationEngine
+    /**
+     * 🛡️ Parent/Guardian Real-Time RTDB SafeZone Alert Listener:
+     * Watches /Geofencing/{myAgentId}/safe_zones/ in background so parent devices receive
+     * instant OS notifications & local SQLite logs even without Cloud Functions on fcm_queue.
+     */
+    private fun setupParentGeofenceAlertListener() {
+        if (!FirebaseComm.isAuthenticated()) return
+        val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
+        if (!FirebaseComm.isAgentIdValid(myAgentId)) return
+        val cleanHostCode = FirebaseComm.sanitizePathKey(myAgentId)
+        val catchupWindowMs = RegistryManager.getGeofenceCatchupWindowMs(applicationContext)
+        val regPrefs = getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+        val persistedCursor = regPrefs.getLong("LAST_PARENT_GEOFENCE_EVT_TS", 0L)
+        parentGeofenceListenerArmedAtMs = if (persistedCursor > 0L) {
+            minOf(persistedCursor, System.currentTimeMillis() - catchupWindowMs)
+        } else {
+            System.currentTimeMillis() - catchupWindowMs
+        }
+
+        val geofencingRef = FirebaseComm.getGeofencingSafeZonesRef(cleanHostCode)
+        parentGeofenceAlertListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                if (!snapshot.exists()) return
+                val policy = com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(applicationContext)
+                if (!policy.isGeofenceAllowed()) return
+
+                val db = DeviceRepository.getInstance(applicationContext)
+                val prefs = getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+
+                var maxProcessedTs = prefs.getLong("LAST_PARENT_GEOFENCE_EVT_TS", 0L)
+                for (zoneSnap in snapshot.children) {
+                    val zoneId = zoneSnap.key ?: continue
+                    val fallbackZoneName = zoneSnap.child("zone_name").getValue(String::class.java) ?: zoneId
+                    val devicesSnap = zoneSnap.child("connected_devices")
+                    for (devSnap in devicesSnap.children) {
+                        val targetCode = devSnap.key ?: continue
+                        if (targetCode.equals(cleanHostCode, ignoreCase = true)) continue
+                        val fallbackDevName = devSnap.child("device_name").getValue(String::class.java) ?: targetCode
+                        val notifSnap = devSnap.child("notifications")
+                        for (dateSnap in notifSnap.children) {
+                            for (evtSnap in dateSnap.children) {
+                                val evtKey = evtSnap.key ?: continue
+                                if (!processedParentGeofenceEventIds.add(evtKey)) continue
+
+                                val ts = FirebaseComm.safeLong(evtSnap.child("timestamp")) ?: 0L
+                                if (ts < parentGeofenceListenerArmedAtMs) continue
+                                if (ts > maxProcessedTs) maxProcessedTs = ts
+
+                                val transition = evtSnap.child("transition").getValue(String::class.java) ?: "EVENT"
+                                val transitionName = when {
+                                    transition.contains("ENTER", ignoreCase = true) || transition.equals("IN", ignoreCase = true) -> "ENTERED"
+                                    transition.contains("DWELL", ignoreCase = true) -> "DWELLING"
+                                    else -> "EXITED"
+                                }
+                                val targetName = evtSnap.child("target_name").getValue(String::class.java) ?: fallbackDevName
+                                val zoneName = evtSnap.child("zone_name").getValue(String::class.java) ?: fallbackZoneName
+                                val timeStr = evtSnap.child("time").getValue(String::class.java) ?: ""
+                                val dateStr = evtSnap.child("date").getValue(String::class.java) ?: ""
+
+                                // Dormancy dedup aligned with FCMService (collision-free sanitized keys)
+                                val targetKey = FirebaseComm.sanitizePathKey(targetCode)
+                                val zoneIdKey = FirebaseComm.sanitizePathKey(zoneId)
+                                val fcmKey = "FCM_ZONE_STATE_${targetKey}_${zoneIdKey}"
+                                val lastState = prefs.getString(fcmKey, null)
+                                if (lastState != null && lastState.equals(transitionName, ignoreCase = true)) continue
+                                prefs.edit().putString(fcmKey, transitionName).apply()
+
+                                AlertManager.showGeofenceNotification(
+                                    applicationContext,
+                                    zoneName,
+                                    transitionName,
+                                    targetName,
+                                    if (ts > 0L) ts else System.currentTimeMillis()
+                                )
+                                db.saveGeofenceLog(targetCode, targetName, zoneId, zoneName, transitionName)
+                            }
+                        }
+                    }
+                }
+                if (maxProcessedTs > prefs.getLong("LAST_PARENT_GEOFENCE_EVT_TS", 0L)) {
+                    prefs.edit().putLong("LAST_PARENT_GEOFENCE_EVT_TS", maxProcessedTs).apply()
+                }
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        geofencingRef.addValueEventListener(parentGeofenceAlertListener!!)
+    }
+
+    // [Variables] filter, batteryReceiver, level, isCharging, lowThresh, recoveryThresh, isSosActive, isBurstActive, isButterflyApproaching, canThrottle | [Constants] ACTION_BATTERY_CHANGED, pref_low_battery_threshold, is_sos_active | [Dependencies] IntentFilter, BroadcastReceiver, RegistryManager, ButterflyPointEngine | [Integration Points] TrackingService, applyOsPowerSavePolicy
     private fun registerBatteryMonitor() {
         val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
         batteryReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                val (level, _) = getResolvedBatteryAndCharging()
-                if (level != -1 && level < 15) {
+                val (level, isCharging) = getResolvedBatteryAndCharging()
+                val lowThresh = RegistryManager.getInt(context, "pref_low_battery_threshold", 15).coerceIn(5, 40)
+                val recoveryThresh = lowThresh + 5
+                val isSosActive = RegistryManager.getBoolean(context, "is_sos_active", false)
+                val isBurstActive = locationEngine?.isBurstActive() == true
+                val isButterflyApproaching = com.jdroidx.jfindme.engine.map.ButterflyPointEngine.activeButterflyPoint != null
+                val canThrottle = !isCharging && !isSosActive && !isBurstActive && !isButterflyApproaching && !isNearGeofencePerimeter
+
+                if (level != -1 && level < lowThresh && canThrottle) {
                     if (!isLowPowerMode) {
-                        SystemLogger.w(TAG, "LOW_BATTERY_DETECTED: Level $level%. Enabling Low Power Tracking.")
+                        SystemLogger.w(TAG, "LOW_BATTERY_DETECTED: Level $level% (< $lowThresh%). Enabling Low Power Tracking.")
                         isLowPowerMode = true
-                        locationEngine?.setLowPowerMode(true)
+                        applyOsPowerSavePolicy(context)
                     }
-                } else if (level > 20) {
+                } else if (isCharging || level > recoveryThresh || !canThrottle) {
                     if (isLowPowerMode) {
-                        SystemLogger.i(TAG, "BATTERY_RECOVERED: Level $level%. Disabling Low Power Tracking.")
+                        val reason = when {
+                            isCharging -> "charging"
+                            !canThrottle -> "active guard (sos=$isSosActive, burst=$isBurstActive, butterfly=$isButterflyApproaching, perimeter=$isNearGeofencePerimeter)"
+                            else -> "level $level% (> $recoveryThresh%)"
+                        }
+                        SystemLogger.i(TAG, "BATTERY_RECOVERED: $reason. Disabling Low Power Tracking.")
                         isLowPowerMode = false
-                        locationEngine?.setLowPowerMode(false)
+                        applyOsPowerSavePolicy(context)
                     }
                 }
             }
         }
         
         batteryReceiver?.let {
-            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(this, it, filter, false)
+            // ACTION_BATTERY_CHANGED is a system sticky broadcast sent with pid=-1/uid=-1;
+            // RECEIVER_EXPORTED is required so ContextCompat does not gate it with DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION.
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(this, it, filter, true)
         }
     }
 
     private var screenReceiver: BroadcastReceiver? = null
+    private var policyReceiver: BroadcastReceiver? = null
     private var lastScreenPulseEpoch = 0L
 
     private fun registerScreenStateMonitor() {
-        val filter = IntentFilter().apply {
+        val screenFilter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_USER_PRESENT)
             addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
-            addAction(ACTION_BATTERY_SAVER_POLICY_CHANGED)
         }
         screenReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 val action = intent.action ?: return
-                if (action == android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED || action == ACTION_BATTERY_SAVER_POLICY_CHANGED) {
+                if (action == android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
                     applyOsPowerSavePolicy(context)
                     return
                 }
+                if (action == Intent.ACTION_SCREEN_OFF) {
+                    val isSosActive = RegistryManager.getBoolean(context, "is_sos_active", false)
+                    val isBurstActive = locationEngine?.isBurstActive() == true
+                    val isButterflyApproaching = com.jdroidx.jfindme.engine.map.ButterflyPointEngine.activeButterflyPoint != null
+                    if (!isSosActive && !isBurstActive && !isButterflyApproaching) {
+                        SystemLogger.i(TAG, "Screen OFF detected: engaging low-power tracking cadence.")
+                        locationEngine?.setLowPowerMode(true, nearGeofencePerimeter = isNearGeofencePerimeter)
+                    } else {
+                        SystemLogger.d(TAG, "Screen OFF throttle skipped (sos=$isSosActive, burst=$isBurstActive, butterfly=$isButterflyApproaching).")
+                    }
+                    return
+                }
                 if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
+                    // Symmetrically exit screen-off low-power mode (DualModeCoordinator still honors OS Battery Saver / critical battery)
+                    applyOsPowerSavePolicy(context)
                     val now = System.currentTimeMillis()
                     // 🔋 45s Debounce Guard: Prevents duplicate telemetry flooding on rapid lock toggles
                     if (now - lastScreenPulseEpoch >= 45_000L) {
@@ -1636,7 +1967,21 @@ class TrackingService : Service() {
             }
         }
         screenReceiver?.let {
-            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(this, it, filter, false)
+            // OS system broadcasts require exported = true on Android 13+/14+
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(this, it, screenFilter, true)
+        }
+
+        val policyFilter = IntentFilter(ACTION_BATTERY_SAVER_POLICY_CHANGED)
+        policyReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == ACTION_BATTERY_SAVER_POLICY_CHANGED) {
+                    applyOsPowerSavePolicy(context)
+                }
+            }
+        }
+        policyReceiver?.let {
+            // App-internal policy broadcast stays non-exported
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.registerReceiverCompat(this, it, policyFilter, false)
         }
     }
 
@@ -1648,7 +1993,7 @@ class TrackingService : Service() {
         val applyOsPowerSave = isPowerSave && throttleEnabled && !isSosActive && !isNearGeofencePerimeter
         SystemLogger.i(TAG, "OS Battery Saver evaluated: isPowerSave=$isPowerSave, throttleEnabled=$throttleEnabled, apply=$applyOsPowerSave")
         locationEngine?.setLowPowerMode(applyOsPowerSave || isLowPowerMode || isInsideSafeZoneDwell, nearGeofencePerimeter = isNearGeofencePerimeter)
-        if (applyOsPowerSave) {
+        if (applyOsPowerSave && !com.jdroidx.jfindme.receiver.WatchdogAlarmReceiver.isTrackingServiceHealthy(applicationContext)) {
             StealthAlarmSentinelEngine.scheduleNextStealthPulse(applicationContext, 15L)
         }
     }
@@ -1820,10 +2165,12 @@ class TrackingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastServiceTickEpoch = System.currentTimeMillis()
         SystemLogger.i(TAG, "onStartCommand received (flags: $flags, startId: $startId)")
         bindCircleTombstoneListener()
-        if (getSharedPreferences("system_registry", Context.MODE_PRIVATE).getBoolean("is_decommissioned_by_admin", false)) {
-            SystemLogger.w(TAG, "🛡️ TrackingService onStartCommand aborted: is_decommissioned_by_admin=true")
+        val eligibilityOnStart = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(this)
+        if (!eligibilityOnStart.canRunService) {
+            SystemLogger.w(TAG, "🛡️ TrackingService onStartCommand aborted (decom=${eligibilityOnStart.isDecommissioned}, paused=${eligibilityOnStart.isMasterPaused})")
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
             } catch (_: Exception) {}
@@ -1846,10 +2193,24 @@ class TrackingService : Service() {
                 longitude = cachedLng
                 speed = 0.0f
             }
-            lastLocationFixEpoch = System.currentTimeMillis()
+            // Do not overwrite lastLocationFixEpoch with System.currentTimeMillis() on restart
         }
 
         ensureLocationEngineInitialized()
+
+        // Consume any pending on-demand burst queued by FCMService while TrackingService was dead (#4)
+        try {
+            val prefs = getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+            val burstUntil = prefs.getLong("pref_pending_burst_until", 0L)
+            val remainingMs = burstUntil - System.currentTimeMillis()
+            if (remainingMs > 5_000L) {
+                val burstInterval = prefs.getLong("pref_pending_burst_interval_ms", 5_000L)
+                prefs.edit().remove("pref_pending_burst_until").remove("pref_pending_burst_interval_ms").apply()
+                locationEngine?.activateOnDemandBurst(remainingMs, burstInterval)
+            } else if (burstUntil > 0L) {
+                prefs.edit().remove("pref_pending_burst_until").remove("pref_pending_burst_interval_ms").apply()
+            }
+        } catch (_: Exception) {}
         
         try {
             com.jdroidx.jfindme.engine.sync.AvatarSyncEngine.ensureLocalAvatarSynchronized(this)
@@ -1860,14 +2221,16 @@ class TrackingService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        if (getSharedPreferences("system_registry", Context.MODE_PRIVATE).getBoolean("is_decommissioned_by_admin", false)) {
-            SystemLogger.w(TAG, "🛡️ onTaskRemoved skipping resurrection: is_decommissioned_by_admin=true")
+        val eligibilityOnTaskRemoved = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(this)
+        if (!eligibilityOnTaskRemoved.canRunService) {
+            SystemLogger.w(TAG, "🛡️ onTaskRemoved skipping resurrection (decom=${eligibilityOnTaskRemoved.isDecommissioned}, paused=${eligibilityOnTaskRemoved.isMasterPaused})")
             return
         }
         SystemLogger.w(TAG, "Task removed from recent apps. Scheduling auto-resurrect alarm and immediate stealth pulse...")
         try {
             // 🛡️ PRIME OBJECTIVE: Fire immediate stealth pulse with cellular tower triangulation fallback
             com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(applicationContext, 1L)
+            com.jdroidx.jfindme.service.TrackingRestartJobService.scheduleImmediateResurrection(applicationContext, 5_000L)
 
             // 🐕 Route resurrection through WatchdogAlarmReceiver broadcast intent to comply with Android 8-14 background execution limits
             val restartIntent = Intent(applicationContext, com.jdroidx.jfindme.receiver.WatchdogAlarmReceiver::class.java).apply {
@@ -1907,15 +2270,22 @@ class TrackingService : Service() {
         // QA Memory Leak Resolution: Safely unregister native OS Receiver to prevent RAM explosion
         batteryReceiver?.let {
             try { unregisterReceiver(it) } catch (e: Exception) { SystemLogger.e(TAG, "Receiver Cleanup Error", e) }
+            batteryReceiver = null
         }
         
         screenReceiver?.let {
             try { unregisterReceiver(it) } catch (e: Exception) { }
             screenReceiver = null
         }
+
+        policyReceiver?.let {
+            try { unregisterReceiver(it) } catch (e: Exception) { }
+            policyReceiver = null
+        }
         
         closedLoopReceiver?.let {
             try { unregisterReceiver(it) } catch (e: Exception) { }
+            closedLoopReceiver = null
         }
         // 🚀 QA Architecture: De-allocate Hardware Wakelock cleanly preventing Phantom battery draining
         if (cpuWakeLock != null && cpuWakeLock!!.isHeld) {
@@ -1928,6 +2298,13 @@ class TrackingService : Service() {
             if (FirebaseComm.isAgentIdValid(myAgentId)) {
                 FirebaseDatabase.getInstance().getReference(FirebaseComm.NODE_DEVICES)
                     .child(myAgentId).child("Identity").child("geofence_sync_requests")
+                    .removeEventListener(listener)
+            }
+        }
+        parentGeofenceAlertListener?.let { listener ->
+            val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
+            if (FirebaseComm.isAgentIdValid(myAgentId)) {
+                FirebaseComm.getGeofencingSafeZonesRef(FirebaseComm.sanitizePathKey(myAgentId))
                     .removeEventListener(listener)
             }
         }
@@ -1962,6 +2339,11 @@ class TrackingService : Service() {
         circleTombstoneRef = null
     }
 
+    override fun onTimeout(startId: Int) {
+        SystemLogger.w(TAG, "TrackingService onTimeout(startId=$startId); stopping cleanly to avoid Android 14/15 FGS crash.")
+        stopSelf()
+    }
+
     companion object {
         private const val TAG = "TrackingService"
         const val ACTION_START_TRACKING = "com.jdroidx.jfindme.ACTION_START_TRACKING"
@@ -1969,6 +2351,11 @@ class TrackingService : Service() {
         const val ACTION_BATTERY_SAVER_POLICY_CHANGED = "com.jdroidx.jfindme.ACTION_BATTERY_SAVER_POLICY_CHANGED"
         private const val CHANNEL_ID = "tracking_channel_v3"
         private const val SERVICE_NOTIFICATION_ID = 101
+
+        /** In-process liveness timestamp updated by TrackingService lifecycle, GPS callbacks, and heartbeat loop (#13). */
+        @JvmField
+        @Volatile
+        var lastServiceTickEpoch: Long = 0L
 
         /**
          * 🛡️ SSOT DEVICE_SYNC Processor: Shared by TrackingService (real-time) and StealthAlarmSentinelEngine (scheduled wakeups)

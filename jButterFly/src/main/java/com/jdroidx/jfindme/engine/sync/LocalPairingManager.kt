@@ -73,12 +73,25 @@ object LocalPairingManager {
             override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
                 val sasToken = info.authenticationDigits
                 SystemLogger.i(TAG, "Incoming P2P Connection from: ${info.endpointName} [SAS Token: $sasToken]")
-                // [Variables] | [Constants] | [Dependencies] | [Integration Points]
-                // Surface 4-digit Short Authentication String (SAS) to Human-in-the-Loop for MITM verification
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    android.widget.Toast.makeText(context, "\uD83D\uDCE1 P2P Security Code: $sasToken (Verify on peer device)", android.widget.Toast.LENGTH_LONG).show()
+                    val act = context as? android.app.Activity
+                    if (act != null && !act.isFinishing && !act.isDestroyed) {
+                        android.app.AlertDialog.Builder(act)
+                            .setTitle("Verify P2P Security Code")
+                            .setMessage("Confirm peer device shows code: $sasToken")
+                            .setCancelable(false)
+                            .setPositiveButton("Verify & Accept") { _, _ ->
+                                Nearby.getConnectionsClient(context).acceptConnection(endpointId, payloadCallback)
+                            }
+                            .setNegativeButton("Reject") { _, _ ->
+                                Nearby.getConnectionsClient(context).rejectConnection(endpointId)
+                            }
+                            .show()
+                    } else {
+                        SystemLogger.w(TAG, "P2P SAS confirmation requires active Activity; rejecting unverified connection.")
+                        Nearby.getConnectionsClient(context).rejectConnection(endpointId)
+                    }
                 }
-                Nearby.getConnectionsClient(context).acceptConnection(endpointId, payloadCallback)
             }
             override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
                 if (result.status.isSuccess) {
@@ -142,12 +155,25 @@ object LocalPairingManager {
                         override fun onConnectionInitiated(epId: String, connectionInfo: ConnectionInfo) {
                             val sasToken = connectionInfo.authenticationDigits
                             SystemLogger.i(TAG, "P2P Initiated with Host: $epId [SAS Token: $sasToken]")
-                            // [Variables] | [Constants] | [Dependencies] | [Integration Points]
-                            // Surface 4-digit Short Authentication String (SAS) to Human-in-the-Loop for MITM verification
                             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                android.widget.Toast.makeText(context, "\uD83D\uDCE1 P2P Security Code: $sasToken (Matching with Host)", android.widget.Toast.LENGTH_LONG).show()
+                                val act = context as? android.app.Activity
+                                if (act != null && !act.isFinishing && !act.isDestroyed) {
+                                    android.app.AlertDialog.Builder(act)
+                                        .setTitle("Verify P2P Security Code")
+                                        .setMessage("Confirm host device shows code: $sasToken")
+                                        .setCancelable(false)
+                                        .setPositiveButton("Verify & Accept") { _, _ ->
+                                            Nearby.getConnectionsClient(context).acceptConnection(epId, payloadCallback)
+                                        }
+                                        .setNegativeButton("Reject") { _, _ ->
+                                            Nearby.getConnectionsClient(context).rejectConnection(epId)
+                                        }
+                                        .show()
+                                } else {
+                                    SystemLogger.w(TAG, "P2P SAS confirmation requires active Activity; rejecting unverified connection.")
+                                    Nearby.getConnectionsClient(context).rejectConnection(epId)
+                                }
                             }
-                            Nearby.getConnectionsClient(context).acceptConnection(epId, payloadCallback)
                         }
                         override fun onConnectionResult(epId: String, result: ConnectionResolution) {
                             if (result.status.isSuccess) {

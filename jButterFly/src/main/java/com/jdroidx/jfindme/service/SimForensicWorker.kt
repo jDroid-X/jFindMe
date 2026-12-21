@@ -58,9 +58,9 @@ class SimForensicWorker(
     override suspend fun doWork(): Result {
         val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
         
-        if (prefs.getBoolean("pref_service_halted", false) ||
-            com.jdroidx.jfindme.engine.security.PrivacyEngine.getPrivacyTier(context) == com.jdroidx.jfindme.engine.security.PrivacyEngine.PrivacyTier.FROZEN) {
-            SystemLogger.w(TAG, "Health Engine / Ghost ACL Suspended: Skipping SIM telemetry pulse.")
+        val eligibility = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(context)
+        if (!eligibility.canExecutePing) {
+            SystemLogger.w(TAG, "Eligibility gate suppressed SIM telemetry pulse (decom=${eligibility.isDecommissioned}, paused=${eligibility.isMasterPaused}, ghost=${eligibility.isGhostMode}).")
             return Result.success()
         }
 
@@ -190,17 +190,16 @@ class SimForensicWorker(
                 )
 
                 // Dispatch via TelemetryFailoverRouter across interchangeable tiers (Cellular -> Wi-Fi -> SMS -> SQLite)
+                // Note: PREF_LAST_ONLINE_PING_EPOCH is stamped ONLY on confirmed cloud ACK inside TelemetryFailoverRouter / LocationAcquisitionGateway
                 val dispatchResult = TelemetryFailoverRouter.dispatchLocationWithFailover(context, userLoc)
                 SystemLogger.i(TAG, "Failover Dispatch Result: [${dispatchResult.routeLabel}] - ${dispatchResult.detailMessage}")
 
-                prefs.edit().putLong(StealthAlarmSentinelEngine.PREF_LAST_ONLINE_PING_EPOCH, System.currentTimeMillis()).apply()
                 RegistryManager.setLastKnownLatitude(context, resolvedLat)
                 RegistryManager.setLastKnownLongitude(context, resolvedLng)
             } else {
                 com.jdroidx.jfindme.engine.location.LocationAcquisitionGateway.dispatchCellularOnlyHeartbeat(
                     context, agentId, cellData, "SIM_WORKER_CELL_ONLY"
                 )
-                prefs.edit().putLong(StealthAlarmSentinelEngine.PREF_LAST_ONLINE_PING_EPOCH, System.currentTimeMillis()).apply()
             }
 
             // =================================================================

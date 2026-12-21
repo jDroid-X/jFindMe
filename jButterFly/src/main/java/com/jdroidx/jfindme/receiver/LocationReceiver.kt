@@ -31,10 +31,9 @@ class LocationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent == null) return
 
-        // 🔋 BATTERY & PERFORMANCE DEDUP: If TrackingService is actively running, its in-process callback
-        // processes location updates with full dead-reckoning and smoothing. Suppress duplicate execution.
-        if (WatchdogAlarmReceiver.isTrackingServiceRunning(context)) {
-            SystemLogger.d(TAG, "Suppressed redundant LocationReceiver callback (TrackingService foreground active).")
+        // 🔋 BATTERY & PERFORMANCE DEDUP: Suppress ONLY when TrackingService is alive AND healthy (not frozen >15m).
+        if (WatchdogAlarmReceiver.isTrackingServiceHealthy(context)) {
+            SystemLogger.d(TAG, "Suppressed redundant LocationReceiver callback (TrackingService healthy & active).")
             return
         }
 
@@ -49,10 +48,10 @@ class LocationReceiver : BroadcastReceiver() {
                         val locationResult = LocationResult.extractResult(intent) ?: return@launch
                         val targetAgentId = DeviceIdentityHelper.getOrGenerateAgentId(appContext)
 
-                        // 🔒 PRIVACY GATE: If Ghost Mode (FROZEN) is active, suppress OS broadcast completely
-                        val tier = com.jdroidx.jfindme.engine.security.PrivacyEngine.getPrivacyTier(appContext)
-                        if (tier == com.jdroidx.jfindme.engine.security.PrivacyEngine.PrivacyTier.FROZEN) {
-                            SystemLogger.d(TAG, "GHOST_MODE_ACTIVE: LocationReceiver broadcast suppressed for $targetAgentId")
+                        // 🔒 UNIFIED ELIGIBILITY GATE: Respect decommissioned, master-paused, and Ghost Mode (FROZEN)
+                        val eligibility = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(appContext)
+                        if (!eligibility.canExecutePing) {
+                            SystemLogger.d(TAG, "ELIGIBILITY_GATE: LocationReceiver broadcast suppressed for $targetAgentId (decom=${eligibility.isDecommissioned}, paused=${eligibility.isMasterPaused}, ghost=${eligibility.isGhostMode})")
                             return@launch
                         }
 

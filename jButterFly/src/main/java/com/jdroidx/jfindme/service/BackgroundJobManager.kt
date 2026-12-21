@@ -65,6 +65,9 @@ object BackgroundJobManager {
     const val PREF_STORAGE_PRUNE_ACTIVE = "pref_storage_prune_active"
     const val PREF_STORAGE_PRUNE_INTERVAL_DAYS = "pref_storage_prune_interval_days"
     const val DEFAULT_STORAGE_PRUNE_DAYS = 7L
+    const val PREF_BATTERY_DRAIN_ACTIVE = "pref_battery_drain_active"
+    const val PREF_BATTERY_DRAIN_INTERVAL_MINS = "pref_battery_drain_interval_mins"
+    const val DEFAULT_BATTERY_DRAIN_MINS = 60L
 
     // Last Run Timestamp Keys
     const val PREF_LAST_RUN_PREFIX = "pref_last_run_"
@@ -466,11 +469,37 @@ object BackgroundJobManager {
             linkedSettingsSummary = "Linked: Location & Cadence → Stealth Dormant Cadence"
         )
 
+        // 15. Battery Drain Self-Audit & Eco Auto-Throttle Sentinel
+        val batDrainMins = prefs.getLong(PREF_BATTERY_DRAIN_INTERVAL_MINS, DEFAULT_BATTERY_DRAIN_MINS)
+        val batDrainEnabled = prefs.getBoolean(PREF_BATTERY_DRAIN_ACTIVE, true)
+        val batDrainLastRun = formatLastRun(prefs.getLong(PREF_LAST_RUN_PREFIX + "JOB_BATTERY_DRAIN_AUDIT", 0L))
+        val lastDrainRate = prefs.getFloat(com.jdroidx.jfindme.engine.sync.BatteryDrainWorker.PREF_DRAIN_PER_HR, 0f)
+        val ecoThrottleOn = prefs.getBoolean(com.jdroidx.jfindme.engine.sync.BatteryDrainWorker.PREF_ECO_AUTO_THROTTLE, false)
+        val batDrainJob = JobMetadata(
+            jobId = "JOB_BATTERY_DRAIN_AUDIT",
+            category = "⚡ SYSTEM MAINTENANCE & HYGIENE",
+            title = "🔋 Battery Drain Self-Audit & Eco Guard",
+            iconRes = android.R.drawable.ic_menu_manage,
+            description = "Audits %/hr battery drain across intervals and engages eco auto-throttle before OEM power managers kill background tracking.",
+            currentFrequencyLabel = "Every $batDrainMins mins (${String.format("%.1f", lastDrainRate)}%/hr)",
+            currentIntervalRaw = batDrainMins,
+            isEnabled = batDrainEnabled,
+            lastRunFormatted = batDrainLastRun,
+            status = if (!batDrainEnabled) "PAUSED" else if (ecoThrottleOn) "THROTTLED (Eco Guard Active)" else "ACTIVE (WorkManager)",
+            frequencyOptions = listOf(
+                "Every 30 mins (High Sensitivity)" to 30L,
+                "Every 60 mins [Default]" to 60L,
+                "Every 120 mins" to 120L,
+                "Every 360 mins" to 360L
+            ),
+            linkedSettingsSummary = "Linked: Power & Battery → Eco Auto-Throttle & Watchdog"
+        )
+
         return listOf(
             trackingJob, dogJob, stealthJob, simJob, secJob,
             geoJob, sirenJob,
             presenceJob, syncJob, fcmJob, streamJob,
-            updateJob, upgradeWatchJob, storagePruneJob
+            updateJob, upgradeWatchJob, storagePruneJob, batDrainJob
         )
     }
 
@@ -556,6 +585,15 @@ object BackgroundJobManager {
                 )
                 callback(true, "Storage pruning & SQLite VACUUM dispatched to WorkManager.")
             }
+            "JOB_BATTERY_DRAIN_AUDIT" -> {
+                val oneTimeAudit = OneTimeWorkRequestBuilder<com.jdroidx.jfindme.engine.sync.BatteryDrainWorker>().build()
+                WorkManager.getInstance(context).enqueueUniqueWork(
+                    "ManualBatteryDrainAuditRun",
+                    ExistingWorkPolicy.REPLACE,
+                    oneTimeAudit
+                )
+                callback(true, "Battery drain self-audit dispatched to WorkManager.")
+            }
             "JOB_PRESENCE_PULSE" -> {
                 val user = FirebaseAuth.getInstance().currentUser
                 if (user != null) {
@@ -618,8 +656,11 @@ object BackgroundJobManager {
 
         when (jobId) {
             "JOB_TRACKING_SERVICE" -> {
-                prefs.edit().putBoolean(PREF_TRACKING_ACTIVE, enabled).apply()
-                prefs.edit().putBoolean("pref_service_halted", !enabled).apply()
+                prefs.edit()
+                    .putBoolean(PREF_TRACKING_ACTIVE, enabled)
+                    .putBoolean(com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.KEY_SERVICE_HALTED, !enabled)
+                    .putBoolean(com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.KEY_MASTER_PAUSED, !enabled)
+                    .apply()
             }
             "JOB_OFFLINE_SYNC" -> {
                 prefs.edit().putBoolean(PREF_OFFLINE_SYNC_ACTIVE, enabled).apply()
@@ -692,6 +733,14 @@ object BackgroundJobManager {
             }
             "JOB_GEOFENCE_SENTINEL" -> {
                 prefs.edit().putBoolean(PREF_GEOFENCE_ACTIVE, enabled).apply()
+            }
+            "JOB_BATTERY_DRAIN_AUDIT" -> {
+                prefs.edit().putBoolean(PREF_BATTERY_DRAIN_ACTIVE, enabled).apply()
+                if (!enabled) {
+                    WorkManager.getInstance(context).cancelUniqueWork(com.jdroidx.jfindme.engine.sync.BatteryDrainWorker.WORK_NAME)
+                } else {
+                    rescheduleBatteryDrainWorker(context, prefs.getLong(PREF_BATTERY_DRAIN_INTERVAL_MINS, DEFAULT_BATTERY_DRAIN_MINS))
+                }
             }
         }
         SystemLogger.i(TAG, "Job $jobId active state set to: $enabled")
@@ -771,6 +820,10 @@ object BackgroundJobManager {
             "JOB_LIVE_MAP_STREAM" -> {
                 prefs.edit().putLong(PREF_STREAM_POLL_INTERVAL, newInterval).apply()
                 SystemLogger.i(TAG, "Updated Live Map Stream Rate to: ${newInterval}s")
+            }
+            "JOB_BATTERY_DRAIN_AUDIT" -> {
+                prefs.edit().putLong(PREF_BATTERY_DRAIN_INTERVAL_MINS, newInterval).apply()
+                rescheduleBatteryDrainWorker(context, newInterval)
             }
         }
     }
@@ -941,10 +994,32 @@ object BackgroundJobManager {
         }
     }
 
+    private fun rescheduleBatteryDrainWorker(context: Context, intervalMins: Long) {
+        try {
+            val safeMins = if (intervalMins < 15L) 15L else intervalMins
+            val request = PeriodicWorkRequest.Builder(
+                com.jdroidx.jfindme.engine.sync.BatteryDrainWorker::class.java,
+                safeMins,
+                TimeUnit.MINUTES
+            ).build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                com.jdroidx.jfindme.engine.sync.BatteryDrainWorker.WORK_NAME,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                request
+            )
+            SystemLogger.i(TAG, "Battery drain audit worker rescheduled for $safeMins mins.")
+        } catch (e: Exception) {
+            SystemLogger.e(TAG, "Failed to reschedule battery drain worker: ${e.message}")
+        }
+    }
+
     fun initializeAllJobs(context: Context) {
         val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
         if (prefs.getBoolean(PREF_STORAGE_PRUNE_ACTIVE, true)) {
             rescheduleStoragePruneWorker(context, prefs.getLong(PREF_STORAGE_PRUNE_INTERVAL_DAYS, DEFAULT_STORAGE_PRUNE_DAYS))
+        }
+        if (prefs.getBoolean(PREF_BATTERY_DRAIN_ACTIVE, true)) {
+            rescheduleBatteryDrainWorker(context, prefs.getLong(PREF_BATTERY_DRAIN_INTERVAL_MINS, DEFAULT_BATTERY_DRAIN_MINS))
         }
         if (prefs.getBoolean(PREF_WATCHDOG_ACTIVE, true)) {
             rescheduleWatchdogWorker(context, prefs.getLong(PREF_WATCHDOG_INTERVAL, DEFAULT_WATCHDOG_MINS))
@@ -964,6 +1039,7 @@ object BackgroundJobManager {
                 .takeIf { it > 0L } ?: prefs.getLong(PREF_STEALTH_DORMANT_INTERVAL, DEFAULT_STEALTH_DORMANT_MINS)
             StealthAlarmSentinelEngine.scheduleNextStealthPulse(context, interval)
         }
+        TrackingRestartJobService.schedulePeriodic(context)
         SystemLogger.i(TAG, "All background engine jobs initialized.")
     }
 }

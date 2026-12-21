@@ -74,10 +74,24 @@ object PolygonGeofenceHelper {
         if (vertices.size < MIN_POLYGON_VERTICES) return Double.MAX_VALUE
         var minDist = Double.MAX_VALUE
         val results = FloatArray(1)
+        val cosLat = kotlin.math.cos(Math.toRadians(pointLat)).coerceAtLeast(0.01)
+        val metersPerDegLat = 111_320.0
+        val metersPerDegLng = 111_320.0 * cosLat
         var j = vertices.size - 1
         for (i in vertices.indices) {
-            val v2 = vertices[i]
-            android.location.Location.distanceBetween(pointLat, pointLng, v2.latitude, v2.longitude, results)
+            val a = vertices[j]
+            val b = vertices[i]
+            val ax = (a.longitude - pointLng) * metersPerDegLng
+            val ay = (a.latitude - pointLat) * metersPerDegLat
+            val bx = (b.longitude - pointLng) * metersPerDegLng
+            val by = (b.latitude - pointLat) * metersPerDegLat
+            val dx = bx - ax
+            val dy = by - ay
+            val lenSq = dx * dx + dy * dy
+            val t = if (lenSq > 1e-9) (-(ax * dx + ay * dy) / lenSq).coerceIn(0.0, 1.0) else 0.0
+            val projLat = a.latitude + t * (b.latitude - a.latitude)
+            val projLng = a.longitude + t * (b.longitude - a.longitude)
+            android.location.Location.distanceBetween(pointLat, pointLng, projLat, projLng, results)
             if (results[0] < minDist) {
                 minDist = results[0].toDouble()
             }

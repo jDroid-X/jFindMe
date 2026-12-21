@@ -26,10 +26,8 @@ import com.jdroidx.jfindme.data.repository.DeviceRepository;
 import com.jdroidx.jfindme.ui.auth.AuthActivity;
 import com.jdroidx.jfindme.ui.base.BaseActivityJava;
 import com.jdroidx.jfindme.ui.map.MapActivity;
-import com.jdroidx.jfindme.ui.map.LiveMapDashboardActivity;
 import com.jdroidx.jfindme.ui.group.NetworkGatewayActivity;
 import com.jdroidx.jfindme.ui.group.FamilyFriendsActivity;
-import com.jdroidx.jfindme.ui.group.GroupActivity;
 import com.jdroidx.jfindme.ui.group.PersonDetailsActivity;
 import com.jdroidx.jfindme.ui.management.PrivacyActivity;
 import com.jdroidx.jfindme.ui.management.HealthActivity;
@@ -489,6 +487,7 @@ public class SettingsActivity extends BaseActivityJava {
         } else if (categoryId == null) {
             String startTab = intent.getStringExtra("ACTIVE_TAB");
             if (startTab == null) startTab = intent.getStringExtra("EXTRA_ACTIVE_TAB");
+            if (startTab == null) startTab = intent.getStringExtra("SELECT_TAB");
             if (startTab == null && intent.getIntExtra("ACTIVE_TAB_INDEX", -1) == 1) {
                 startTab = "SCREENS";
             }
@@ -1560,7 +1559,7 @@ public class SettingsActivity extends BaseActivityJava {
             content.addView(createSimplePrefSwitch("ghost_mode", "Persistent Ghost Mode", "Halts cloud location updates while keeping local vault logs.", false));
             content.addView(createSimplePrefSwitch("2fa_enabled", "Two-Factor Authentication (2FA)", "Enforces additional OTP verification on sensitive security actions.", false));
             content.addView(createSimplePrefSwitch("strict_track", "Strict GNSS Tracking Constraints", "Rejects imprecise cell/Wi-Fi fixes when enforcing strict mode.", true));
-            content.addView(createSimplePrefSwitch("allow_dependents", "Location History Tracking", "Maintains breadcrumb trail for circle historical replay.", true));
+            content.addView(createSimplePrefSwitch("allow_dependents", "Allow Dependent Controls", "Permits Guardian/Family role supervision and dependent device rules.", true));
             content.addView(createSimplePrefSwitch("telemetry_enabled", "Telemetry Feedback", "Transmits runtime health diagnostics to telemetry stream.", true));
             content.addView(createSimplePrefSwitch("developer_logging_enabled", "Developer Forensic Logging", "Enables verbose diagnostic tracing in SystemLogger.", false));
 
@@ -1663,6 +1662,13 @@ public class SettingsActivity extends BaseActivityJava {
                 () -> "Cadence: " + RegistryManager.getStealthIntervalMins(this) + " mins | Autonomous SIM & Alarm Sentinel",
                 v -> showStealthCadenceDialog()
             ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, "pref_stealth_child_powersave_mins",
+                "CHILD / POWER-SAVE STEALTH CADENCE",
+                com.jdroidx.jfindme.R.drawable.ic_settings_gears,
+                () -> "Cadence: " + RegistryManager.getStealthChildPowerSaveMins(this) + " mins | Active in Child Ward or Battery Saver mode",
+                v -> showChildPowerSaveStealthCadenceDialog()
+            ));
             content.addView(PreferenceViewFactory.createBoundSwitchCard(
                 this, bindingBridge, "pref_wakeup_catchup_enabled",
                 "Wake-Up Catch-Up Ping (Unlock / Network)",
@@ -1703,6 +1709,34 @@ public class SettingsActivity extends BaseActivityJava {
                     RegistryManager.setStrictAccuracyWait(this, isChecked);
                     onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
                     UiArchitect.showSlideNotificationBanner(this, "GNSS Accuracy", isChecked ? "Waits for high-accuracy fix." : "Fast fix mode enabled.", false, 2200, null, null);
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_ACQ_COALESCE_WINDOW_MS,
+                "ACTIVE-APP GPS COALESCE WINDOW",
+                android.R.drawable.ic_menu_recent_history,
+                () -> "Coalesce: " + (RegistryManager.getAcqCoalesceWindowMs(this) / 1000L) + "s (Active screen only; BG uses battery-saving job logic)",
+                v -> {
+                    int currentSec = (int) (RegistryManager.getAcqCoalesceWindowMs(this) / 1000L);
+                    showCustomNumericInputDialog("⏱️ Active-App GPS Coalesce Window", "Seconds (1 - 60, foreground only)", 1, 60, currentSec, "s", chosen -> {
+                        RegistryManager.setAcqCoalesceWindowMs(this, chosen * 1000L);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
+                        UiArchitect.showSlideNotificationBanner(this, "Coalesce Window Updated", "Active-app GPS coalesce set to " + chosen + "s", false, 2200, null, null);
+                    });
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_STEALTH_WAKELOCK_TIMEOUT_MS,
+                "STEALTH ALARM WAKELOCK TIMEOUT",
+                android.R.drawable.ic_lock_idle_alarm,
+                () -> "Cutoff: " + (RegistryManager.getStealthWakeLockTimeoutMs(this) / 1000L) + "s (Safety budget for deep-sleep pulse)",
+                v -> {
+                    int currentSec = (int) (RegistryManager.getStealthWakeLockTimeoutMs(this) / 1000L);
+                    showCustomNumericInputDialog("🔋 Stealth Alarm WakeLock Timeout", "Seconds (10 - 60)", 10, 60, currentSec, "s", chosen -> {
+                        RegistryManager.setStealthWakeLockTimeoutMs(this, chosen * 1000L);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
+                        UiArchitect.showSlideNotificationBanner(this, "WakeLock Timeout Updated", "Stealth alarm cutoff set to " + chosen + "s", false, 2200, null, null);
+                    });
                 }
             ));
         } else if ("SUB_MOTION".equals(subId)) {
@@ -1849,6 +1883,20 @@ public class SettingsActivity extends BaseActivityJava {
                 () -> "Debounce: " + (RegistryManager.getGeofenceJitterDebounceMs(this) / 1000) + "s (Temporal boundary anti-flutter)",
                 v -> showGeofenceJitterDialog()
             ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_GEOFENCE_RESPONSIVENESS_MS,
+                "GEOFENCE HARDWARE RESPONSIVENESS",
+                android.R.drawable.ic_menu_recent_history,
+                () -> "Responsiveness: " + (RegistryManager.getGeofenceResponsivenessMs(this) / 1000) + "s (OS batching window)",
+                v -> {
+                    int currentSec = (int) (RegistryManager.getGeofenceResponsivenessMs(this) / 1000L);
+                    showCustomNumericInputDialog("⏱️ Geofence Hardware Responsiveness", "Seconds (5 - 300)", 5, 300, currentSec, "s", chosen -> {
+                        RegistryManager.setGeofenceResponsivenessMs(this, chosen * 1000L);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
+                        UiArchitect.showSlideNotificationBanner(this, "Responsiveness Updated", "Hardware batching window set to " + chosen + "s", false, 2200, null, null);
+                    });
+                }
+            ));
         } else if ("SUB_GEO_LATCH".equals(subId)) {
             subTitle = "Boundary Transitions & Dormancy Latch";
             content.addView(PreferenceViewFactory.createBoundSwitchCard(
@@ -1886,6 +1934,34 @@ public class SettingsActivity extends BaseActivityJava {
                     onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
                 }
             ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_GEOFENCE_DWELL_EDGE_MARGIN_M,
+                "DWELL EDGE MARGIN DISTANCE",
+                android.R.drawable.ic_menu_compass,
+                () -> "Edge Margin: " + (int) RegistryManager.getGeofenceDwellEdgeMarginMeters(this) + "m (Polygon dwell relaxation threshold)",
+                v -> {
+                    int currentM = (int) RegistryManager.getGeofenceDwellEdgeMarginMeters(this);
+                    showCustomNumericInputDialog("📏 Dwell Edge Margin Distance", "Meters (25 - 1000)", 25, 1000, currentM, "m", chosen -> {
+                        RegistryManager.setGeofenceDwellEdgeMarginMeters(this, (float) chosen);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
+                        UiArchitect.showSlideNotificationBanner(this, "Dwell Margin Updated", "Polygon dwell edge margin set to " + chosen + "m", false, 2200, null, null);
+                    });
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_GEOFENCE_CATCHUP_WINDOW_MS,
+                "PARENT ALERT CATCH-UP WINDOW",
+                android.R.drawable.ic_menu_recent_history,
+                () -> "Catch-Up: " + (RegistryManager.getGeofenceCatchupWindowMs(this) / 1000) + "s (Lookback window on service start)",
+                v -> {
+                    int currentSec = (int) (RegistryManager.getGeofenceCatchupWindowMs(this) / 1000L);
+                    showCustomNumericInputDialog("🕒 Parent Alert Catch-Up Window", "Seconds (0 - 600)", 0, 600, currentSec, "s", chosen -> {
+                        RegistryManager.setGeofenceCatchupWindowMs(this, chosen * 1000L);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
+                        UiArchitect.showSlideNotificationBanner(this, "Catch-Up Window Updated", "Parent alert lookback set to " + chosen + "s", false, 2200, null, null);
+                    });
+                }
+            ));
         } else if ("SUB_GEO_CENTROID".equals(subId)) {
             subTitle = "Centroid Snapping & Drift Suppression";
             content.addView(PreferenceViewFactory.createBoundSwitchCard(
@@ -1898,6 +1974,20 @@ public class SettingsActivity extends BaseActivityJava {
                     RegistryManager.setGeofenceSnapCenterEnabled(this, isChecked);
                     onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
                     UiArchitect.showSlideNotificationBanner(this, "Centroid Snapping", isChecked ? "Snaps to centroid inside perimeter." : "Raw GNSS coordinates preserved.", false, 2200, null, null);
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_GEOFENCE_MAX_ACCURACY_METERS,
+                "MAX GPS ACCURACY GATE",
+                android.R.drawable.ic_menu_mylocation,
+                () -> "Max Accuracy: " + ((int) RegistryManager.getGeofenceMaxAccuracyMeters(this)) + "m (Rejects coarser GPS fixes)",
+                v -> {
+                    int cur = (int) RegistryManager.getGeofenceMaxAccuracyMeters(this);
+                    showCustomNumericInputDialog("🎯 Max GPS Accuracy Gate", "Meters (10 - 500, Default: 50)", 10, 500, cur, "m", chosen -> {
+                        RegistryManager.setGeofenceMaxAccuracyMeters(this, (float) chosen);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
+                        UiArchitect.showSlideNotificationBanner(this, "Accuracy Gate Saved", "Geofence max GPS accuracy set to " + chosen + "m.", false, 2200, null, null);
+                    });
                 }
             ));
         } else {
@@ -2401,7 +2491,7 @@ public class SettingsActivity extends BaseActivityJava {
                 v -> showSparkPlanQuotaDialog()
             ));
             content.addView(PreferenceViewFactory.createBoundSwitchCard(
-                this, bindingBridge, "pref_spark_bandwidth_saver",
+                this, bindingBridge, RegistryManager.KEY_SPARK_BANDWIDTH_SAVER_ENABLED,
                 "Bandwidth Sentinel Guard (Save Quota)",
                 "Deduplicates stationary GPS and enforces lean RTDB payloads.",
                 0,
@@ -2442,6 +2532,49 @@ public class SettingsActivity extends BaseActivityJava {
                 android.R.drawable.ic_menu_myplaces,
                 () -> "Hierarchy Group: " + RegistryManager.getDeviceCorrespondingGroup(this) + " • Relative Group-By Partition",
                 v -> showDeviceGroupDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_AVATAR_THUMB_SIZE_PX,
+                "AVATAR THUMBNAIL DIMENSION",
+                android.R.drawable.ic_menu_gallery,
+                () -> "Thumbnail: " + RegistryManager.getAvatarThumbSizePx(this) + "px (RTDB square crop resolution)",
+                v -> {
+                    int currentPx = RegistryManager.getAvatarThumbSizePx(this);
+                    showCustomNumericInputDialog("🖼️ Avatar Thumbnail Dimension", "Pixels (64 - 256)", 64, 256, currentPx, "px", chosen -> {
+                        RegistryManager.setAvatarThumbSizePx(this, chosen);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                        UiArchitect.showSlideNotificationBanner(this, "Thumbnail Size Updated", "Avatar crop dimension set to " + chosen + "px", false, 2200, null, null);
+                    });
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_AVATAR_TARGET_B64_BYTES,
+                "AVATAR TARGET BASE64 SIZE",
+                android.R.drawable.ic_menu_save,
+                () -> "Target: " + RegistryManager.getAvatarTargetB64Bytes(this) + " chars (JPEG compression goal)",
+                v -> {
+                    int currentB = RegistryManager.getAvatarTargetB64Bytes(this);
+                    int maxB = RegistryManager.getAvatarMaxB64Bytes(this);
+                    showCustomNumericInputDialog("📦 Avatar Target Base64 Size", "Chars (2000 - " + maxB + ")", 2000, maxB, currentB, "B", chosen -> {
+                        RegistryManager.setAvatarTargetB64Bytes(this, chosen);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                        UiArchitect.showSlideNotificationBanner(this, "Avatar Target Updated", "Compression target set to " + chosen + " chars", false, 2200, null, null);
+                    });
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_AVATAR_MAX_B64_BYTES,
+                "AVATAR MAX BASE64 CAP",
+                android.R.drawable.ic_menu_upload,
+                () -> "Max Cap: " + RegistryManager.getAvatarMaxB64Bytes(this) + " chars (Strict <50,000 RTDB guard)",
+                v -> {
+                    int currentB = RegistryManager.getAvatarMaxB64Bytes(this);
+                    showCustomNumericInputDialog("🛡️ Avatar Max Base64 Cap", "Chars (3000 - 49000)", 3000, 49000, currentB, "B", chosen -> {
+                        RegistryManager.setAvatarMaxB64Bytes(this, chosen);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                        UiArchitect.showSlideNotificationBanner(this, "Avatar Max Cap Updated", "Max payload cap set to " + chosen + " chars", false, 2200, null, null);
+                    });
+                }
             ));
             content.addView(PreferenceViewFactory.createBoundSettingTile(
                 this, bindingBridge, RegistryManager.KEY_FLEET_HARDWARE_MAP,
@@ -2488,7 +2621,7 @@ public class SettingsActivity extends BaseActivityJava {
                 v -> showPairingTimeoutDialog()
             ));
             content.addView(PreferenceViewFactory.createBoundSettingTile(
-                this, bindingBridge, "pref_circuit_breaker_max_failures",
+                this, bindingBridge, RegistryManager.KEY_MAX_ACK_FAILURES,
                 "CIRCUIT BREAKER FAILURE THRESHOLD",
                 android.R.drawable.ic_lock_idle_lock,
                 () -> "Threshold: " + RegistryManager.getMaxAckFailures(this) + " Timeouts (Circuit breaker trip count)",
@@ -2715,6 +2848,27 @@ public class SettingsActivity extends BaseActivityJava {
                     return "Radius Mode: " + (r == 0 ? "Sharp (10dp)" : r == 2 ? "Max (60dp)" : "Modern (30dp - Default)");
                 },
                 v -> showRadiusModeDialog()
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, RegistryManager.KEY_SCREEN_SAVER_ENABLED,
+                "Screen Saver Mode (Auto-Dim)",
+                "Dims this app window to minimum visibility after idle time. Touch restores brightness instantly.",
+                0,
+                () -> RegistryManager.isScreenSaverEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setScreenSaverEnabled(this, isChecked);
+                    onPreferenceUpdated(RegistryManager.KEY_SCREEN_SAVER_ENABLED);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS);
+                }
+            ));
+
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_SCREEN_SAVER_TIMEOUT_SEC,
+                "SCREEN SAVER TIMEOUT & MIN BRIGHTNESS",
+                android.R.drawable.ic_menu_day,
+                () -> "Idle Timeout: " + RegistryManager.getScreenSaverTimeoutSec(this) + "s • Min Brightness: " + RegistryManager.getScreenSaverBrightnessPct(this) + "%",
+                v -> showScreenSaverConfigDialog()
             ));
 
             LinearLayout.LayoutParams lp = stdItemLp();
@@ -3060,6 +3214,37 @@ public class SettingsActivity extends BaseActivityJava {
     /**
      * Master Human-in-the-Loop Safe Recovery: Restores all universal engine parameters to enterprise defaults.
      */
+        private void showChildPowerSaveStealthCadenceDialog() {
+            long currentMins = RegistryManager.getStealthChildPowerSaveMins(this);
+            final long[] options = { 5L, 10L, 15L, 30L, 45L, 60L };
+            final String[] labels = {
+                "5 Mins (High Frequency - Higher Battery)",
+                "10 Mins (Active Ward Protection)",
+                "15 Mins (Default - Recommended)",
+                "30 Mins (Balanced Battery)",
+                "45 Mins (Extended Battery)",
+                "60 Mins (Ultra Low Power)"
+            };
+            int selected = 2;
+            for (int i = 0; i < options.length; i++) {
+                if (options[i] == currentMins) {
+                    selected = i;
+                    break;
+                }
+            }
+            showSafeDialog(new android.app.AlertDialog.Builder(this)
+                .setTitle("🛡️ Child / Power-Save Stealth Cadence")
+                .setSingleChoiceItems(labels, selected, (dialog, which) -> {
+                    long chosen = options[which];
+                    RegistryManager.setStealthChildPowerSaveMins(this, chosen);
+                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(this, 0L);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
+                    android.widget.Toast.makeText(this, "Child/Power-Save cadence set to " + chosen + " mins", android.widget.Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                })
+                .setNegativeButton("CANCEL", null));
+        }
+
         private void showStealthCadenceDialog() {
         long currentMins = RegistryManager.getStealthIntervalMins(this);
         final long[] options = { 15L, 30L, 45L, 60L, 120L, -1L };
@@ -5643,6 +5828,43 @@ public class SettingsActivity extends BaseActivityJava {
             .show();
     }
 
+    private void showScreenSaverConfigDialog() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(48, 24, 48, 8);
+        android.widget.EditText etTimeout = new android.widget.EditText(this);
+        etTimeout.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        etTimeout.setText(String.valueOf(RegistryManager.getScreenSaverTimeoutSec(this)));
+        etTimeout.setHint("Idle Timeout sec (15..600, Default: 60)");
+        android.widget.EditText etBrightness = new android.widget.EditText(this);
+        etBrightness.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        etBrightness.setText(String.valueOf(RegistryManager.getScreenSaverBrightnessPct(this)));
+        etBrightness.setHint("Min Brightness % (1..50, Default: 5)");
+        layout.addView(etTimeout);
+        layout.addView(etBrightness);
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
+            .setTitle("Screen Saver Timeout & Min Brightness")
+            .setView(layout)
+            .setPositiveButton("Save", (d, w) -> {
+                try {
+                    int timeoutSec = Integer.parseInt(etTimeout.getText().toString().trim());
+                    int brightnessPct = Integer.parseInt(etBrightness.getText().toString().trim());
+                    if (timeoutSec < 15 || timeoutSec > 600 || brightnessPct < 1 || brightnessPct > 50) {
+                        android.widget.Toast.makeText(this, "Timeout: 15..600s, Brightness: 1..50%", android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    RegistryManager.setScreenSaverTimeoutSec(this, timeoutSec);
+                    RegistryManager.setScreenSaverBrightnessPct(this, brightnessPct);
+                    onPreferenceUpdated(RegistryManager.KEY_SCREEN_SAVER_TIMEOUT_SEC);
+                    onPreferenceUpdated(RegistryManager.KEY_SCREEN_SAVER_BRIGHTNESS_PCT);
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_MAP_AESTHETICS);
+                } catch (Exception e) {
+                    android.widget.Toast.makeText(this, "Invalid number", android.widget.Toast.LENGTH_SHORT).show();
+                }
+            })
+            .setNegativeButton("Cancel", null));
+    }
+
     private void showStorageRetentionDialog() {
         int currentDays = RegistryManager.getStorageRetentionDays(this);
         String[] options = {
@@ -5668,7 +5890,8 @@ public class SettingsActivity extends BaseActivityJava {
                 if (which == 6) {
                     dialog.dismiss();
                     UiArchitect.showSlideNotificationBanner(this, "Compacting Database", "Executing SQLite WAL Truncate & VACUUM sweep...", false, 2500, null, null);
-                    java.util.concurrent.Executors.newSingleThreadExecutor().execute(() -> {
+                    java.util.concurrent.ExecutorService compactExec = java.util.concurrent.Executors.newSingleThreadExecutor();
+                    compactExec.execute(() -> {
                         try {
                             com.jdroidx.jfindme.data.repository.DeviceRepository db = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(getApplicationContext());
                             long deleted = db.pruneExpiredData(RegistryManager.getStorageRetentionDays(getApplicationContext()));
@@ -5679,6 +5902,8 @@ public class SettingsActivity extends BaseActivityJava {
                             });
                         } catch (Exception e) {
                             runOnUiThread(() -> UiArchitect.showSlideNotificationBanner(SettingsActivity.this, "Compaction Failed", e.getMessage(), true, 3000, null, null));
+                        } finally {
+                            compactExec.shutdown();
                         }
                     });
                     return;

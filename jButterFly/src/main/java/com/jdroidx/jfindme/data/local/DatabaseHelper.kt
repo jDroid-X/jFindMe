@@ -32,7 +32,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
     companion object {
         const val DATABASE_NAME = "jButterFly.db"
         const val LEGACY_DATABASE_NAME = "JFindMe_CitizenData.db"
-        const val DATABASE_VERSION = 1 // 🚀 jDroid-X-Butterfly_V1.0 Production Baseline (Consolidated 25+ Table Enterprise Schema)
+        const val DATABASE_VERSION = 85 // Aligned with V84/V85 live schema baseline (prevents onDowngrade on V84 devices)
         const val MAX_DATETIME = 253402300799000L
         
         // --- RELATIONAL ANCHORS ---
@@ -144,8 +144,8 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 "location_event", "pending_sync_queue", "device_vitals", "alert_history", "watchdog_resurrection_log",
                 "telemetry_failover_routes", "sys_log", "p2p_mesh_packets", "invitations", "sim_transactions",
                 "geofence_event", "sync_queue", "change_log", "security_audit_log",
-                "device_sharing", "device_sharing_transactions", "butterfly_point", "butterfly_points", "butterfly_point_device_map",
-                "system_update_history", "siren_execution_audit"
+                "device_sharing", "device_sharing_transactions", "butterfly_point", "butterfly_point_device_map", "butterfly_point_telemetry",
+                "system_update_history", "siren_execution_audit", "inbox_messages"
             )
             try {
                 // [Variables] | [Constants] | [Dependencies] | [Integration Points]
@@ -628,8 +628,8 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             val primeName = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetName(context).takeIf { !com.jdroidx.jfindme.utils.DevicePresentationResolver.isPlaceholderName(it, false) }
             val actGrp = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context)
 
-            // 🧹 1. Purge any rogue auth UIDs and decommissioned ghost entries from local tables dynamically
-            db.execSQL("DELETE FROM ${UserIdentityTable.TABLE_NAME} WHERE LENGTH(${UserIdentityTable.COL_UID_1}) > 16")
+            // Purge only empty/invalid placeholder identities (never purge 20-40 char Auth UIDs if present)
+            db.execSQL("DELETE FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} IS NULL OR TRIM(${UserIdentityTable.COL_UID_1}) = ''")
             val decomPatterns = com.jdroidx.jfindme.utils.RegistryManager.getDecommissionedAgentIds(context)
             for (decomPattern in decomPatterns) {
                 if (decomPattern.isBlank()) continue
@@ -863,6 +863,8 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             try {
                 db.execSQL("DELETE FROM sys_log WHERE id NOT IN (SELECT id FROM sys_log ORDER BY id DESC LIMIT 5000)")
             } catch (_: Exception) {}
+            // Normalize HW_ prefixes BEFORE purging any remaining un-normalizable HW_ orphans
+            normalizeStoredDeviceIdentifiers(db)
             db.execSQL("DELETE FROM ${DevicePairingTable.TABLE_NAME} WHERE ${DevicePairingTable.COL_DEVICE_A_ID} LIKE 'HW_%' OR ${DevicePairingTable.COL_DEVICE_B_ID} LIKE 'HW_%'")
             db.execSQL("DELETE FROM ${UserIdentityTable.TABLE_NAME} WHERE ${UserIdentityTable.COL_UID_1} LIKE 'HW_%'")
             db.execSQL("DELETE FROM ${GroupMemberTable.TABLE_NAME} WHERE ${GroupMemberTable.COL_AGENT_ID} LIKE 'HW_%'")
@@ -881,7 +883,6 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             // ⚡ V85 High-Performance B-Tree Indexes on LocationEventTable
             db.execSQL(LocationEventTable.CREATE_INDEX_IDENTITY_TIMESTAMP)
             db.execSQL(LocationEventTable.CREATE_INDEX_TIMESTAMP)
-            normalizeStoredDeviceIdentifiers(db)
         } catch (e: Exception) { }
 
         // 🚀 Self-Healing diagnostic: Force-audit sys_log for 'level' column presence
@@ -1078,26 +1079,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     updated_at INTEGER NOT NULL
                 )
             """.trimIndent())
-            // 🛡️ REVERSE GEOCODE CACHE & ALERT HISTORY
-            db.execSQL("""
-                CREATE TABLE IF NOT EXISTS reverse_geocode_cache (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    latitude REAL NOT NULL,
-                    longitude REAL NOT NULL,
-                    address TEXT NOT NULL,
-                    created_at INTEGER NOT NULL
-                )
-            """.trimIndent())
-
-            db.execSQL("""
-                CREATE TABLE IF NOT EXISTS alert_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    agent_id TEXT,
-                    alert_type TEXT DEFAULT 'SOS_PANIC',
-                    timestamp INTEGER,
-                    details TEXT
-                )
-            """.trimIndent())
+            // Canonical Table DDLs (zero inline column drift)
+            db.execSQL(ReverseGeocodeCacheTable.CREATE_TABLE)
+            db.execSQL(AlertHistoryTable.CREATE_TABLE)
 
             db.execSQL("""
                 CREATE TABLE IF NOT EXISTS security_audit_log (
@@ -1410,6 +1394,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             db.execSQL(SystemUpdateHistoryTable.CREATE_INDEX_STATUS)
             db.execSQL(SirenExecutionAuditTable.CREATE_TABLE)
             db.execSQL(SirenExecutionAuditTable.CREATE_INDEX_TRIGGERED)
+            com.jdroidx.jfindme.data.local.tables.InboxMessageTable.createTable(db)
             db.execSQL("""
                 CREATE TABLE IF NOT EXISTS security_audit_log (
                     log_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2374,6 +2359,10 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion == 1) {
+            onCreate(db)
+            return
+        }
         if (oldVersion < 60) {
             // 🛡️ V60: Hard Reset of Identity Matrix (Purging Incorrect Legacy Values)
             db.execSQL("DROP TABLE IF EXISTS ${UserIdentityTable.TABLE_NAME}")
@@ -3041,6 +3030,11 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             } finally {
                 db.endTransaction()
             }
+        }
+        if (oldVersion < 85) {
+            try {
+                com.jdroidx.jfindme.data.local.tables.InboxMessageTable.createTable(db)
+            } catch (_: Exception) {}
         }
     }
 
@@ -4109,15 +4103,17 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
 
     fun saveSafeZone(v: android.content.ContentValues) {
         val db = writableDatabase
-        val uid = v.getAsString("target") ?: v.getAsString("created_by")
+        val creatorUid = v.getAsString("created_by")
+        val uid = creatorUid ?: v.getAsString("target")
         val iId = if (uid != null) resolveInternalId(uid) else -1L
         val alerts = if (v.containsKey("flag_a")) (v.getAsInteger("flag_a") == 1) else true
         val active = if (v.containsKey("flag_b")) (v.getAsInteger("flag_b") == 1) else true
         val polyPoints = v.getAsString("polygon_points")
         val dwellMin = if (v.containsKey("dwell_minutes")) (v.getAsInteger("dwell_minutes") ?: 0) else 0
+        val zoneId = v.getAsString("zone_id") ?: ""
         SafeZoneTable.save(
             db = db,
-            zoneId = v.getAsString("zone_id") ?: "",
+            zoneId = zoneId,
             name = v.getAsString("name"),
             lat = v.getAsDouble("lat") ?: 0.0,
             lng = v.getAsDouble("lng") ?: 0.0,
@@ -4130,6 +4126,18 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             polygonPoints = polyPoints,
             dwellMinutes = dwellMin
         )
+        // Persist canonical creator Agent ID & schedule metadata directly on safe_zone row (SSOT for remote targets)
+        if (zoneId.isNotBlank()) {
+            val extraCv = android.content.ContentValues().apply {
+                if (!creatorUid.isNullOrBlank()) put(SafeZoneTable.COL_ASSIGNED_AGENT_ID, creatorUid)
+                if (v.containsKey("start_time")) put(SafeZoneTable.COL_START_TIME, v.getAsInteger("start_time"))
+                if (v.containsKey("end_time")) put(SafeZoneTable.COL_END_TIME, v.getAsInteger("end_time"))
+                if (v.containsKey("active_days")) put(SafeZoneTable.COL_ACTIVE_DAYS, v.getAsString("active_days"))
+            }
+            if (extraCv.size() > 0) {
+                try { db.update(SafeZoneTable.TABLE_NAME, extraCv, "${SafeZoneTable.COL_ZONE_ID} = ?", arrayOf(zoneId)) } catch (_: Exception) {}
+            }
+        }
         try {
             val zoneId = v.getAsString("zone_id") ?: ""
             val zoneMap = mutableMapOf<String, Any?>()
@@ -5167,7 +5175,8 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         return list
     }
 
-    fun saveGeofenceLog(uid: String, avatar: String, zoneId: String, zoneName: String, status: String, lat: Double = 0.0, lng: Double = 0.0) {
+    @JvmOverloads
+    fun saveGeofenceLog(uid: String, avatar: String, zoneId: String, zoneName: String, status: String, lat: Double = 0.0, lng: Double = 0.0, eventTimestampMs: Long = 0L) {
         try {
             val db = writableDatabase
             var internalId = resolveInternalId(uid)
@@ -5182,10 +5191,34 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             if (!doesSafeZoneExist(cleanZone)) {
                 SafeZoneTable.save(db, cleanZone, zoneName.ifEmpty { cleanZone }, lat, lng, 100.0, internalId, "ALL", true, true)
             }
-            GeofenceEventTable.logEvent(db, internalId, cleanZone, status)
+            val dedupWindowMs = com.jdroidx.jfindme.utils.RegistryManager.getGeofenceJitterDebounceMs(context)
+            if (!GeofenceEventTable.isDuplicateRecentEvent(db, internalId, cleanZone, status, dedupWindowMs)) {
+                GeofenceEventTable.logEvent(db, internalId, cleanZone, status, eventTimestampMs)
+            }
         } catch (e: Exception) {
             saveSysLog("E", "SAVE_GEOFENCE_LOG", "Failed to archive geofence log: ${e.message}")
         }
+    }
+
+    /** Returns distinct creator agent IDs across local SafeZones so co-guardians can subscribe to creator trees. */
+    fun getAllSafeZoneCreatorAgentIds(): List<String> {
+        val creators = mutableListOf<String>()
+        try {
+            readableDatabase.rawQuery(
+                "SELECT DISTINCT u.${UserIdentityTable.COL_UID_1} FROM ${SafeZoneTable.TABLE_NAME} s " +
+                "INNER JOIN ${UserIdentityTable.TABLE_NAME} u ON s.${SafeZoneTable.COL_CREATED_BY} = u.${UserIdentityTable.COL_ID} " +
+                "WHERE u.${UserIdentityTable.COL_UID_1} IS NOT NULL AND u.${UserIdentityTable.COL_UID_1} != ''",
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0)
+                    if (!id.isNullOrBlank()) creators.add(id)
+                }
+            }
+        } catch (e: Exception) {
+            saveSysLog("W", "SAFEZONE_CREATORS", "Failed to query creator agent IDs: ${e.message}")
+        }
+        return creators
     }
     
     // 🛡️ REFERENTIAL INTEGRITY HELPERS: Mission Critical Verification
@@ -6053,6 +6086,15 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 if (it.moveToFirst()) {
                     val uid1 = it.getString(0)
                     if (!uid1.isNullOrBlank()) return uid1
+                }
+            }
+            db.rawQuery(
+                "SELECT ${SafeZoneTable.COL_ASSIGNED_AGENT_ID} FROM ${SafeZoneTable.TABLE_NAME} WHERE ${SafeZoneTable.COL_ZONE_ID} = ?",
+                arrayOf(zoneId)
+            ).use { fallbackCursor ->
+                if (fallbackCursor.moveToFirst()) {
+                    val assignedAgent = fallbackCursor.getString(0)
+                    if (!assignedAgent.isNullOrBlank()) return assignedAgent
                 }
             }
         } catch (e: Exception) { }

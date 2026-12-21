@@ -29,6 +29,12 @@ import java.util.concurrent.TimeUnit
 object LocationAcquisitionGateway {
 
     private const val TAG = "LocationAcqGateway"
+    private val isAcquiring = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var lastAcqEpochMs: Long = 0L
+    @Volatile private var lastAcqResult: AcquisitionResult? = null
+    // Background-only concurrency dedup floor so simultaneous Watchdog/Stealth/FCM triggers
+    // don't spin GPS twice while never honoring long foreground windows in deep sleep.
+    private const val BG_CONCURRENCY_DEDUP_MS = 5_000L
 
     data class AcquisitionResult(
         val location: Location?,
@@ -46,6 +52,30 @@ object LocationAcquisitionGateway {
     ): AcquisitionResult {
         val appContext = context.applicationContext ?: context
         val cellData = CellTowerSentinel.extractServingCellInfo(appContext)
+        val isForeground = com.jdroidx.jfindme.JFindMeApplication.isAppInForeground()
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val batterySaverActive = pm?.isPowerSaveMode == true && RegistryManager.isOsBatterySaverThrottleEnabled(appContext)
+        // Active/on-screen uses editable Settings coalesce window; background/screen-off follows
+        // battery-saving & background-job concurrency dedup logic (never stale long foreground window).
+        val effectiveCoalesceWindowMs = if (isForeground) {
+            RegistryManager.getAcqCoalesceWindowMs(appContext)
+        } else {
+            BG_CONCURRENCY_DEDUP_MS
+        }
+        val effectivePriority = if (!isForeground && batterySaverActive && priority == Priority.PRIORITY_HIGH_ACCURACY) {
+            Priority.PRIORITY_BALANCED_POWER_ACCURACY
+        } else {
+            priority
+        }
+        val cachedRes = lastAcqResult
+        if (cachedRes != null && (System.currentTimeMillis() - lastAcqEpochMs) < effectiveCoalesceWindowMs && cachedRes.location != null) {
+            return cachedRes
+        }
+        val acquiredLock = isAcquiring.compareAndSet(false, true)
+        if (!acquiredLock && cachedRes != null) {
+            return cachedRes
+        }
+        try {
         val hasFine = ContextCompat.checkSelfPermission(
             appContext, Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
@@ -64,9 +94,9 @@ object LocationAcquisitionGateway {
         if ((hasFine || hasCoarse) && !shouldShortCircuitTier1) {
             val fusedClient = LocationServices.getFusedLocationProviderClient(appContext)
             // Tier 1: Fresh Fused Location
+            val cts = CancellationTokenSource()
             try {
-                val cts = CancellationTokenSource()
-                val task = fusedClient.getCurrentLocation(priority, cts.token)
+                val task = fusedClient.getCurrentLocation(effectivePriority, cts.token)
                 val loc = Tasks.await(task, freshTimeoutSec, TimeUnit.SECONDS)
                 if (loc != null && (loc.latitude != 0.0 || loc.longitude != 0.0)) {
                     resolvedLoc = loc
@@ -74,6 +104,8 @@ object LocationAcquisitionGateway {
                 }
             } catch (e: Exception) {
                 SystemLogger.d(TAG, "Tier 1 fresh location timeout/skip: ${e.message}")
+            } finally {
+                cts.cancel()
             }
 
             // Tier 2: Fused Cached Last Location
@@ -108,7 +140,17 @@ object LocationAcquisitionGateway {
             }
         }
 
-        return AcquisitionResult(resolvedLoc, cellData, sourceTier)
+        val result = AcquisitionResult(resolvedLoc, cellData, sourceTier)
+        if (resolvedLoc != null) {
+            lastAcqResult = result
+            lastAcqEpochMs = System.currentTimeMillis()
+        }
+        return result
+        } finally {
+            if (acquiredLock) {
+                isAcquiring.set(false)
+            }
+        }
     }
 
     @JvmStatic
@@ -119,20 +161,24 @@ object LocationAcquisitionGateway {
         sourceTag: String = "TIER_3_CELLULAR_TOWER"
     ) {
         val appContext = context.applicationContext ?: context
-        val tier = PrivacyEngine.getPrivacyTier(appContext)
-        if (tier == PrivacyEngine.PrivacyTier.FROZEN || PrivacyEngine.isGhostModeActive(appContext)) {
-            SystemLogger.w(TAG, "Ghost Mode [FROZEN] active: Cellular-only heartbeat suppressed.")
+        val eligibility = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(appContext)
+        if (!eligibility.canDispatchCellularHeartbeat) {
+            SystemLogger.w(
+                TAG,
+                "Eligibility gate suppressed cellular-only heartbeat (decom=${eligibility.isDecommissioned}, " +
+                    "paused=${eligibility.isMasterPaused}, ghost=${eligibility.isGhostMode}, " +
+                    "cloudSync=${eligibility.isCloudSyncAllowed}, auth=${eligibility.isAuthenticated})."
+            )
             return
         }
 
         val now = System.currentTimeMillis()
-        val forensicTs = FirebaseComm.getForensicTimestamp(now)
         val (resolvedBat, _) = DeviceIdentityHelper.getResolvedBatteryAndCharging(appContext)
 
         val fallbackPayload = mutableMapOf<String, Any>(
-            "last_heartbeat" to forensicTs,
-            "last_seen" to forensicTs,
-            "updated_at" to forensicTs,
+            "last_heartbeat" to now,
+            "last_seen" to now,
+            "updated_at" to now,
             "status" to "ONLINE",
             "battery" to resolvedBat,
             "battery_pct" to resolvedBat,
@@ -146,10 +192,17 @@ object LocationAcquisitionGateway {
         )
 
         try {
-            FirebaseComm.getTelemetryRef(agentId).updateChildren(fallbackPayload)
+            FirebaseComm.getTelemetryRef(agentId).updateChildren(fallbackPayload) { error, _ ->
+                if (error == null) {
+                    appContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                        .edit()
+                        .putLong(com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.PREF_LAST_ONLINE_PING_EPOCH, System.currentTimeMillis())
+                        .apply()
+                }
+            }
             FirebaseComm.getLiveRef(agentId).updateChildren(
                 mapOf(
-                    "updated_at" to forensicTs,
+                    "updated_at" to now,
                     "location_status" to "CELL_TOWER_ONLY"
                 )
             )

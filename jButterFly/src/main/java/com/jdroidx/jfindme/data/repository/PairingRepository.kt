@@ -245,7 +245,6 @@ class PairingRepository {
                     "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/direct_pairs/$cleanHost/$cleanTarget" to true,
                     "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/direct_pairs/$cleanTarget/$cleanHost" to true,
                     "users/$cleanHost/joined_circles/$hostGroupId" to true,
-                    "users/$cleanTarget/joined_circles/$hostGroupId" to true,
                     "${FirebaseComm.NODE_RELATIONSHIPS}/$hostGroupId/signals/refresh_roster" to nowEpoch
                 )
                 
@@ -467,11 +466,10 @@ class PairingRepository {
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/direct_pairs/$cleanCoParent/$cleanChild" to true,
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/direct_pairs/$cleanChild/$cleanCoParent" to true,
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/members/$cleanChild/co_guardians/$cleanCoParent" to true,
-                        "users/$cleanCoParent/joined_circles/$effectiveGroup" to true,
                         "${FirebaseComm.NODE_RELATIONSHIPS}/$effectiveGroup/signals/refresh_roster" to System.currentTimeMillis(),
 
-                        // Device command dispatch for closed-loop real-time sync with 24-Hour TTL
-                        "${FirebaseComm.NODE_DEVICES}/$cleanCoParent/commands" to mapOf(
+                        // Device command dispatch on sub-path device_sync (preserves concurrent SIREN/PING commands) with 24h TTL
+                        "${FirebaseComm.NODE_DEVICES}/$cleanCoParent/commands/device_sync" to mapOf(
                             "action" to "DEVICE_SYNC",
                             "command" to "DEVICE_SYNC",
                             "sync_session_id" to "COPARENT_${System.currentTimeMillis()}",
@@ -481,9 +479,9 @@ class PairingRepository {
                             "group_id" to effectiveGroup,
                             "epoch_ms" to System.currentTimeMillis(),
                             "expires_at" to System.currentTimeMillis() + 86400000L,
-                            "ttl_hours" to 72
+                            "ttl_hours" to 24
                         ),
-                        "${FirebaseComm.NODE_DEVICES}/$cleanChild/commands" to mapOf(
+                        "${FirebaseComm.NODE_DEVICES}/$cleanChild/commands/device_sync" to mapOf(
                             "action" to "DEVICE_SYNC",
                             "command" to "DEVICE_SYNC",
                             "sync_session_id" to "COPARENT_${System.currentTimeMillis()}",
@@ -493,7 +491,7 @@ class PairingRepository {
                             "group_id" to effectiveGroup,
                             "epoch_ms" to System.currentTimeMillis(),
                             "expires_at" to System.currentTimeMillis() + 86400000L,
-                            "ttl_hours" to 72
+                            "ttl_hours" to 24
                         )
                     )
 

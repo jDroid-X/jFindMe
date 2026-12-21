@@ -65,8 +65,8 @@ object EngineRegistry {
     }
 
     // ─── STATE STORAGE ────────────────────────────────────────────────────────
-    private val engineStates = mutableMapOf<String, EngineMode>()
-    private val modeChangeCallbacks = mutableMapOf<String, MutableList<(EngineMode) -> Unit>>()
+    private val engineStates = java.util.concurrent.ConcurrentHashMap<String, EngineMode>()
+    private val modeChangeCallbacks = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CopyOnWriteArrayList<(EngineMode) -> Unit>>()
 
     // ─── DEFAULT HEARTBEAT INTERVALS ─────────────────────────────────────────
     private val defaultHeartbeatIntervals = mapOf(
@@ -161,7 +161,7 @@ object EngineRegistry {
      * @param callback  Lambda receiving the new EngineMode
      */
     fun observeMode(engineId: String, callback: (EngineMode) -> Unit) {
-        modeChangeCallbacks.getOrPut(engineId) { mutableListOf() }.add(callback)
+        modeChangeCallbacks.getOrPut(engineId) { java.util.concurrent.CopyOnWriteArrayList() }.add(callback)
     }
 
     /**

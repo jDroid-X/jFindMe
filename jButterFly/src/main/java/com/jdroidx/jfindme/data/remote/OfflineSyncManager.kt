@@ -48,6 +48,8 @@ class OfflineSyncManager private constructor(context: Context) {
     val pendingQueueCountLiveData = androidx.lifecycle.MutableLiveData<Int>(0)
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<OfflineSyncListener>()
 
+    private val inFlightGeofenceAlertIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+
     interface OfflineSyncListener {
         fun onNetworkStatusChanged(isOnline: Boolean)
         fun onSyncFlushed(itemsFlushed: Int)
@@ -87,15 +89,29 @@ class OfflineSyncManager private constructor(context: Context) {
             isNetworkAvailable = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             isOnlineLiveData.postValue(isNetworkAvailable)
         } catch (e: Exception) {
-            isNetworkAvailable = true
-            isOnlineLiveData.postValue(true)
+            isNetworkAvailable = false
+            isOnlineLiveData.postValue(false)
         }
         
         monitorNetwork()
     }
 
-    // [Variables] networkDebounceJob | [Constants] NETWORK_DEBOUNCE_MS = 3000L | [Dependencies] CoroutineScope, Dispatchers, delay | [Integration Points] NetworkCallback
+    // [Variables] networkDebounceJob, deferredSyncJob, deferredRetryAttempt | [Constants] NETWORK_DEBOUNCE_MS = 3000L, DEFERRED_SYNC_BASE_MS = 10000L, DEFERRED_SYNC_MAX_MS = 120000L | [Dependencies] CoroutineScope, Dispatchers, delay | [Integration Points] NetworkCallback, processQueue
     private var networkDebounceJob: kotlinx.coroutines.Job? = null
+    private var deferredSyncJob: kotlinx.coroutines.Job? = null
+    @Volatile private var deferredRetryAttempt: Int = 0
+
+    private fun hasLiveActiveInternet(): Boolean {
+        return try {
+            val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val activeNetwork = connectivityManager.activeNetwork ?: return false
+            val caps = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     @Synchronized
     private fun monitorNetwork() {
@@ -108,34 +124,75 @@ class OfflineSyncManager private constructor(context: Context) {
 
             connectivityManager.registerNetworkCallback(networkRequest, object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    isNetworkAvailable = true
-                    isOnlineLiveData.postValue(true)
-                    listeners.forEach { it.onNetworkStatusChanged(true) }
+                    scheduleValidatedReconnectFlush("onAvailable")
+                }
 
-                    // 🛡️ AIRPLANE MODE RAPID-CYCLE DEBOUNCE (3000ms Baseband Settling Delay)
-                    networkDebounceJob?.cancel()
-                    networkDebounceJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                        kotlinx.coroutines.delay(3000L)
-                        if (isNetworkAvailable) {
-                            SystemLogger.i(TAG, "Network Restored & Debounced (3000ms). Processing Sync Queue: ${syncQueue.size} items.")
-                            processQueue()
-                            reconcileMetadataWithCloud()
-                            com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.flushPendingMasterSyncQueue(context)
-                        }
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                        scheduleValidatedReconnectFlush("NET_CAPABILITY_VALIDATED")
                     }
                 }
 
                 override fun onLost(network: Network) {
+                    // Universal WiFi->Cellular / multi-network handoff guard:
+                    // Losing one network interface (e.g., WiFi out of range while moving) must NOT
+                    // mark the entire app offline when another active network (4G/5G) is still connected.
+                    val stillOnline = hasLiveActiveInternet()
+                    if (stillOnline) {
+                        isNetworkAvailable = true
+                        isOnlineLiveData.postValue(true)
+                        SystemLogger.i(TAG, "Network interface lost, but active fallback network remains online. Staying connected.")
+                        return
+                    }
                     networkDebounceJob?.cancel()
+                    deferredSyncJob?.cancel()
                     isNetworkAvailable = false
                     isOnlineLiveData.postValue(false)
-                    SystemLogger.w(TAG, "Network Lost. Entering Offline Queue Mode.")
+                    SystemLogger.w(TAG, "Network Lost (no active fallback). Entering Offline Queue Mode.")
                     listeners.forEach { it.onNetworkStatusChanged(false) }
                 }
             })
             isNetworkMonitoringActive = true
         } catch (e: Exception) {
             SystemLogger.w(TAG, "Could not register network callback (handled gracefully): ${e.message}")
+        }
+    }
+
+    private fun scheduleValidatedReconnectFlush(reason: String) {
+        isNetworkAvailable = true
+        isOnlineLiveData.postValue(true)
+        listeners.forEach { it.onNetworkStatusChanged(true) }
+
+        // 🛡️ AIRPLANE MODE / CELLULAR HANDSHAKE DEBOUNCE (3000ms Baseband Settling Delay)
+        networkDebounceJob?.cancel()
+        networkDebounceJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            kotlinx.coroutines.delay(3000L)
+            if (isNetworkAvailable) {
+                try {
+                    val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+                    user?.getIdToken(false)
+                } catch (_: Exception) {}
+                SystemLogger.i(TAG, "Network Restored ($reason, 3000ms). Processing Sync Queue: ${syncQueue.size} items.")
+                processQueue()
+                reconcileMetadataWithCloud()
+                com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.flushPendingMasterSyncQueue(context)
+            }
+        }
+    }
+
+    private fun scheduleDeferredSync() {
+        if (!isNetworkAvailable) return
+        deferredSyncJob?.cancel()
+        val attempt = deferredRetryAttempt.coerceAtMost(4)
+        deferredRetryAttempt = attempt + 1
+        val delayMs = (10_000L shl attempt).coerceAtMost(120_000L)
+        deferredSyncJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            kotlinx.coroutines.delay(delayMs)
+            if (isNetworkAvailable && hasLiveActiveInternet()) {
+                SystemLogger.i(TAG, "Deferred Sync Retry #$deferredRetryAttempt after ${delayMs}ms backoff.")
+                processQueue()
+            }
         }
     }
 
@@ -146,10 +203,19 @@ class OfflineSyncManager private constructor(context: Context) {
      */
     @JvmOverloads
     fun syncLocation(location: UserLocation, dispatchCloud: Boolean = true) {
+        syncLocationWithStatus(location, dispatchCloud)
+    }
+
+    /**
+     * Returns true ONLY when coordinates were actually dispatched to Firebase RTDB;
+     * returns false when rejected, suppressed by privacy, throttled, or queued offline.
+     */
+    @JvmOverloads
+    fun syncLocationWithStatus(location: UserLocation, dispatchCloud: Boolean = true): Boolean {
         // 🛡️ Anti-GIGO Guard: Do not sync corrupt, NaN, or null-island coordinates
         if (!location.isValidLocation()) {
             SystemLogger.w(TAG, "Rejected invalid GPS ping (lat: ${location.latitude}, lng: ${location.longitude})")
-            return
+            return false
         }
         val rUserId = location.getResolvedUserId()
         
@@ -157,7 +223,7 @@ class OfflineSyncManager private constructor(context: Context) {
         val privacyTier = com.jdroidx.jfindme.engine.security.PrivacyEngine.getPrivacyTier(context)
         if (privacyTier == com.jdroidx.jfindme.engine.security.PrivacyEngine.PrivacyTier.FROZEN) {
             SystemLogger.d(TAG, "GHOST_MODE_ACTIVE: Offline sync and cloud dispatch suppressed for $rUserId")
-            return
+            return false
         }
 
         // 🔒 Save locally into Database first (Zero Data Loss)
@@ -182,6 +248,12 @@ class OfflineSyncManager private constructor(context: Context) {
             SystemLogger.e(TAG, "Local history point caching error: ${e.message}")
         }
 
+        // Self-heal stale cached offline flag if OS currently has an active internet-capable network
+        if (!isNetworkAvailable && hasLiveActiveInternet()) {
+            isNetworkAvailable = true
+            isOnlineLiveData.postValue(true)
+            SystemLogger.i(TAG, "Auto-recovered stale offline flag via live ConnectivityManager activeNetwork check.")
+        }
         val isCloudReady = isNetworkAvailable && FirebaseComm.isAuthenticated()
         if (isCloudReady) {
             // 🚀 SPARK QUOTA OPTIMIZER: Throttle redundant stationary GPS jitter to protect free tier limit
@@ -202,17 +274,20 @@ class OfflineSyncManager private constructor(context: Context) {
             val isBatteryChanged = kotlin.math.abs(location.batteryLevel.toInt() - lastDispatchedBattery) >= 3
             val shouldDispatchCloud = location.isSosActive || isSignificantMove || isHeartbeatDue || isBatteryChanged
 
+            var dispatchedToCloud = false
             if (dispatchCloud && shouldDispatchCloud) {
                 lastDispatchedLat = location.latitude
                 lastDispatchedLng = location.longitude
                 lastDispatchedTs = now
                 lastDispatchedBattery = location.batteryLevel.toInt()
                 FirebaseComm.syncAnalyticalEvent(rUserId, location)
+                dispatchedToCloud = true
             }
             // If queue had backlogged items, flush them now in priority order
             if (syncQueue.isNotEmpty()) {
                 processQueue()
             }
+            return dispatchedToCloud
         } else {
             val maxQueue = RegistryManager.getOfflineQueueMaxPoints(context)
             if (syncQueue.size >= maxQueue) syncQueue.pollLast() // Drop oldest item from back
@@ -245,6 +320,7 @@ class OfflineSyncManager private constructor(context: Context) {
             
             // LOOP-005: Schedule WorkManager for deferred background sync (bypass Wi-Fi-only for urgent SOS)
             scheduleDeferredSync(isUrgent = location.isSosActive)
+            return false
         }
     }
 
@@ -482,16 +558,25 @@ class OfflineSyncManager private constructor(context: Context) {
                                     val k = keys.next()
                                     alertMap[k] = json.get(k)
                                 }
-                                com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                    .collection("fcm_queue").add(alertMap)
-                                    .addOnSuccessListener {
-                                        try {
-                                            val localDb = DatabaseHelper.getInstance(context)
-                                            localDb.deletePendingSyncItems(listOf(id))
-                                            pendingQueueCountLiveData.postValue(syncQueue.size + localDb.getPendingSyncCount())
-                                        } catch (_: Exception) {}
-                                    }
-                                itemsProcessed++
+                                // Deduplicate in-flight GEOFENCE_ALERT replays across overlapping flushes
+                                if (inFlightGeofenceAlertIds.add(id)) {
+                                    com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher
+                                        .replayRtdbTransitionFromPayload(alertMap)
+                                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                        .collection("fcm_queue").add(alertMap)
+                                        .addOnSuccessListener {
+                                            inFlightGeofenceAlertIds.remove(id)
+                                            try {
+                                                val localDb = DatabaseHelper.getInstance(context)
+                                                localDb.deletePendingSyncItems(listOf(id))
+                                                pendingQueueCountLiveData.postValue(syncQueue.size + localDb.getPendingSyncCount())
+                                            } catch (_: Exception) {}
+                                        }
+                                        .addOnFailureListener {
+                                            inFlightGeofenceAlertIds.remove(id)
+                                        }
+                                    itemsProcessed++
+                                }
                             } catch (ex: Exception) {
                                 SystemLogger.w(TAG, "Failed to replay GEOFENCE_ALERT $id: ${ex.message}")
                             }
@@ -546,9 +631,13 @@ class OfflineSyncManager private constructor(context: Context) {
                     if (atomicSuccess && syncedItemIds.isNotEmpty()) {
                         db.deletePendingSyncItems(syncedItemIds)
                         itemsProcessed += syncedItemIds.size
-                    } else if (!atomicSuccess && poppedMemItems.isNotEmpty()) {
-                        // 🛡️ Zero Data Loss Rollback: If atomic write fails/times out, re-enqueue in-memory pings
-                        poppedMemItems.asReversed().forEach { syncQueue.offerFirst(it) }
+                        deferredRetryAttempt = 0
+                    } else if (!atomicSuccess) {
+                        if (poppedMemItems.isNotEmpty()) {
+                            // 🛡️ Zero Data Loss Rollback: If atomic write fails/times out, re-enqueue in-memory pings
+                            poppedMemItems.asReversed().forEach { syncQueue.offerFirst(it) }
+                        }
+                        scheduleDeferredSync()
                     }
                 }
             } catch (e: Exception) {

@@ -111,9 +111,13 @@
   <script>
     (function () {
       const ANDROID_APK_URL = "https://media.githubusercontent.com/media/jDroid-X/jButterfly/main/jButterFly/jButterFly.apk";
+      const IOS_MANIFEST_URL = "https://raw.githubusercontent.com/jDroid-X/jButterfly/main/jButterFly_iOS/manifest.plist";
+      const IOS_OTA_URL = "itms-services://?action=download-manifest&url=" + encodeURIComponent(IOS_MANIFEST_URL);
+      const IOS_TESTFLIGHT_URL = "";
+
       const ua = navigator.userAgent || "";
       const isAndroid = /android/i.test(ua);
-      const isIOS = /iPad|iPhone|iPod/.test(ua);
+      const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
       const badge = document.getElementById("os-badge");
       const openBtn = document.getElementById("open-dialog-btn");
@@ -130,16 +134,17 @@
 
       function syncDialogState() {
         const selected = optIos.checked ? "ios" : "android";
+        startBtn.classList.remove("disabled");
         if (selected === "ios") {
-          dialogMsg.className = "note warn";
-          dialogMsg.textContent = "iOS (.ipa) is not available yet. Android .apk files cannot be installed on iPhone/iPad.";
-          startBtn.classList.add("disabled");
-          startBtn.textContent = "iOS Coming Soon";
+          dialogMsg.className = "note";
+          dialogMsg.textContent = IOS_TESTFLIGHT_URL
+            ? "Ready to install jButterFly for iOS via TestFlight."
+            : "Ready to install jButterFly for iOS via Apple OTA (manifest.plist -> GitHub jButterFly_iOS). Open in Safari on iPhone/iPad.";
+          startBtn.textContent = "Install on iOS";
         } else {
           dialogMsg.className = "note";
-          dialogMsg.textContent = "Ready to download jFindMe-release.apk for Android.";
-          startBtn.classList.remove("disabled");
-          startBtn.textContent = "Start Download";
+          dialogMsg.textContent = "Ready to download jButterFly.apk for Android from GitHub.";
+          startBtn.textContent = "Download APK";
         }
       }
 
@@ -154,10 +159,12 @@
       optIos.addEventListener("change", syncDialogState);
       cancelBtn.addEventListener("click", function () { dialog.close(); });
       startBtn.addEventListener("click", function () {
-        if (optAndroid.checked) {
+        if (optIos.checked) {
+          window.location.href = IOS_TESTFLIGHT_URL || IOS_OTA_URL;
+        } else {
           window.location.href = ANDROID_APK_URL;
-          dialog.close();
         }
+        dialog.close();
       });
     })();
   </script>

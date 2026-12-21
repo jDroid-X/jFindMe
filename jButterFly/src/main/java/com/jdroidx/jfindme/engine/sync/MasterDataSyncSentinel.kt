@@ -226,11 +226,11 @@ object MasterDataSyncSentinel {
             .child("inbox")
             .child("master_sync")
 
-        // 🚀 BACKLOG THROTTLE: If backlog exceeds 5 items, purge stale entries to prevent GC thrashing
-        inboxRef.get().addOnSuccessListener { snapshot ->
-            if (snapshot.childrenCount > 5) {
-                SystemLogger.i(TAG, "Pruning ${snapshot.childrenCount} backlog inbox items for $localAgentId")
-                inboxRef.removeValue()
+        // Prune only excess oldest backlog items (>10) without wiping unread messages
+        inboxRef.orderByKey().get().addOnSuccessListener { snapshot ->
+            if (snapshot.childrenCount > 10) {
+                val excess = (snapshot.childrenCount - 5).toInt()
+                snapshot.children.take(excess).forEach { it.ref.removeValue() }
             }
         }
 
@@ -247,12 +247,15 @@ object MasterDataSyncSentinel {
                         val changeType = snapshot.child("change_type").getValue(String::class.java) ?: ""
                         val entityId = snapshot.child("entity_id").getValue(String::class.java) ?: ""
 
-                        // Acknowledge and clean up inbox node immediately
-                        snapshot.ref.removeValue()
-
-                        if (senderId.isBlank() || entityId.isBlank()) return@launch
+                        if (senderId.isBlank() || entityId.isBlank()) {
+                            snapshot.ref.removeValue()
+                            return@launch
+                        }
                         // Drop redundant roster delete messages from inbox
-                        if (category == CATEGORY_ROSTER && changeType == TYPE_DELETE) return@launch
+                        if (category == CATEGORY_ROSTER && changeType == TYPE_DELETE) {
+                            snapshot.ref.removeValue()
+                            return@launch
+                        }
 
                         SystemLogger.i(TAG, "Incoming master data change from peer $senderId: $category [$changeType] -> $entityId")
 
@@ -280,9 +283,12 @@ object MasterDataSyncSentinel {
                                     for (fname in listOf(senderId, cleanSender, cleanSender.removePrefix("HW_"), "HW_$cleanSender").distinct()) {
                                         java.io.File(dir, "${fname}_custom.png").writeBytes(bytes)
                                     }
-                                    db.saveRosterNode(cleanSender, directName ?: "Member", "MEMBER", "ACTIVE", false, true, qrCode = directAvId, avatarId = directAvId, notifyPeers = false)
+                                    val existingRole = db.getRoleForDevice(cleanSender)?.takeIf { it.isNotBlank() && !it.equals("None", ignoreCase = true) } ?: "Member"
+                                    val isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(existingRole)
+                                    db.saveRosterNode(cleanSender, directName ?: existingRole, existingRole, "ACTIVE", false, isFriend, qrCode = directAvId, avatarId = directAvId, notifyPeers = false)
                                     db.updateDeviceIdentityAndAvatar(cleanSender, directName, directAvId, notifyCloud = false)
-                                    db.commitAnalyticalDossier(cleanSender, mapOf("avatar_id" to directAvId, "equipped_avatar_id" to "-1"))
+                                    db.commitAnalyticalDossier(cleanSender, mapOf("avatar_id" to directAvId))
+                                    snapshot.ref.removeValue()
                                     com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(cleanSender)
                                     com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(senderId)
                                 } catch (_: Exception) {}
@@ -323,7 +329,10 @@ object MasterDataSyncSentinel {
                                             } catch (_: Exception) {}
                                         }
 
-                                        db.saveRosterNode(cleanSender, name, "MEMBER", "ACTIVE", false, true, qrCode = resolvedAv, avatarId = resolvedAv, notifyPeers = false)
+                                        val existingRole = db.getRoleForDevice(cleanSender)?.takeIf { it.isNotBlank() && !it.equals("None", ignoreCase = true) } ?: "Member"
+                                        val isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(existingRole)
+                                        db.saveRosterNode(cleanSender, name, existingRole, "ACTIVE", false, isFriend, qrCode = resolvedAv, avatarId = resolvedAv, notifyPeers = false)
+                                        snapshot.ref.removeValue()
                                         db.updateDeviceIdentityAndAvatar(cleanSender, name, resolvedAv, notifyCloud = false)
                                         db.commitAnalyticalDossier(cleanSender, mapOf("avatar_id" to resolvedAv, "equipped_avatar_id" to (equippedId ?: 1).toString()))
                                         com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(cleanSender)
@@ -417,6 +426,10 @@ object MasterDataSyncSentinel {
         }
 
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            try {
+                authListener?.let { com.google.firebase.auth.FirebaseAuth.getInstance().removeAuthStateListener(it) }
+                authListener = null
+            } catch (_: Exception) {}
             isAuthRetryScheduled.set(false)
             if (isNetworkAvailable(appContext)) {
                 flushPendingMasterSyncQueue(appContext)

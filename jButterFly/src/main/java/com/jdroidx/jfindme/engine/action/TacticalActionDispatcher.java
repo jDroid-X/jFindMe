@@ -62,10 +62,18 @@ public class TacticalActionDispatcher {
         public final boolean isOnline;
         public final int batteryLevel;
         public final String avatarId;
+        public final long lastSyncTs;
+        public final String address;
 
         public TacticalTarget(String uid, String displayName, double latitude, double longitude,
                               String role, String roleFamily, String roleFriend, String roleTag,
                               boolean isOnline, int batteryLevel, String avatarId) {
+            this(uid, displayName, latitude, longitude, role, roleFamily, roleFriend, roleTag, isOnline, batteryLevel, avatarId, 0L, "");
+        }
+
+        public TacticalTarget(String uid, String displayName, double latitude, double longitude,
+                              String role, String roleFamily, String roleFriend, String roleTag,
+                              boolean isOnline, int batteryLevel, String avatarId, long lastSyncTs, String address) {
             this.uid = uid != null ? uid : "";
             this.displayName = displayName != null ? displayName : "Unknown Device";
             this.latitude = latitude;
@@ -77,6 +85,8 @@ public class TacticalActionDispatcher {
             this.isOnline = isOnline;
             this.batteryLevel = batteryLevel;
             this.avatarId = avatarId != null ? avatarId : "butterfly";
+            this.lastSyncTs = lastSyncTs;
+            this.address = address != null ? address : "";
         }
 
         public static TacticalTarget fromUserLocation(Context context, UserLocation loc) {
@@ -97,7 +107,9 @@ public class TacticalActionDispatcher {
                 roleTag,
                 online,
                 loc.getBatteryLevel(),
-                loc.getAvatar_id()
+                loc.getAvatar_id(),
+                loc.getLongTimestamp(),
+                loc.getAddress()
             );
         }
 
@@ -172,7 +184,14 @@ public class TacticalActionDispatcher {
             new UiArchitect.OptionGroup("Manage", manageItems.toArray(new UiArchitect.OptionItem[0]))
         };
 
-        UiArchitect.showGroupedOptionsDialog(activity, "🎯 " + target.displayName.toUpperCase() + target.roleTag, targetGroups, (actIdx, actLabel) -> {
+        String metadataLine = formatLastSyncMetadata(target.lastSyncTs, target.batteryLevel);
+        UiArchitect.showGroupedOptionsDialog(
+            activity,
+            "🎯 " + target.displayName.toUpperCase() + target.roleTag,
+            metadataLine,
+            (metadataView, refreshButton) -> refreshTargetOnlineSnapshot(activity, target, metadataView, refreshButton, callback),
+            targetGroups,
+            (actIdx, actLabel) -> {
             String label = actLabel != null ? actLabel : "";
             if (label.contains("Track Live") || label.contains("Find Current Location")) {
                 if (callback != null) {
@@ -332,6 +351,131 @@ public class TacticalActionDispatcher {
             cm.setPrimaryClip(ClipData.newPlainText("Coordinates", coordStr));
             Toast.makeText(context, "📋 Coordinates Copied: " + coordStr, Toast.LENGTH_SHORT).show();
         }
+    }
+
+    /** Formats the Last Sync date/time & battery metadata line for the avatar action sheet header. */
+    public static String formatLastSyncMetadata(long lastSyncTs, int batteryLevel) {
+        String syncText;
+        if (lastSyncTs > 0L) {
+            syncText = new java.text.SimpleDateFormat("dd MMM yyyy, hh:mm:ss a", Locale.getDefault())
+                .format(new java.util.Date(lastSyncTs));
+        } else {
+            syncText = "Unavailable";
+        }
+        String batText = batteryLevel >= 0 ? ("  •  🔋 " + batteryLevel + "%") : "";
+        return "🕒 Last Sync: " + syncText + batText;
+    }
+
+    /**
+     * 🔄 Fetches the latest online live location, battery, timestamp, and profile metadata from Firebase RTDB,
+     * updates local SQLite + LocationRepository SSOT, updates the open sheet metadata, and triggers callback refresh.
+     */
+    public static void refreshTargetOnlineSnapshot(
+        BaseActivityJava activity,
+        TacticalTarget target,
+        android.widget.TextView metadataView,
+        android.widget.ImageView refreshButton,
+        ActionCallback callback
+    ) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || target == null) return;
+        String cleanUid = DeviceIdentityHelper.toCanonicalAgentId(target.uid);
+        if (cleanUid.isEmpty()) cleanUid = FirebaseComm.sanitizePathKey(target.uid);
+        final String resolvedKey = cleanUid;
+
+        if (refreshButton != null) {
+            refreshButton.setEnabled(false);
+            refreshButton.animate().rotationBy(360f).setDuration(600).start();
+        }
+        if (metadataView != null) {
+            metadataView.setText("🔄 Checking latest online data...");
+        }
+
+        FirebaseComm.getDeviceRef(resolvedKey).get().addOnSuccessListener(snapshot -> {
+            if (refreshButton != null) refreshButton.setEnabled(true);
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+
+            if (!snapshot.exists()) {
+                if (metadataView != null) {
+                    metadataView.setText(formatLastSyncMetadata(target.lastSyncTs, target.batteryLevel));
+                }
+                Toast.makeText(activity, "No online snapshot found for " + target.displayName, Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            com.google.firebase.database.DataSnapshot liveSnap = snapshot.child("device").child("live");
+            if (!liveSnap.exists()) liveSnap = snapshot.child("live");
+
+            Double latObj = liveSnap.child("latitude").getValue(Double.class);
+            Double lngObj = liveSnap.child("longitude").getValue(Double.class);
+            double newLat = latObj != null ? latObj : target.latitude;
+            double newLng = lngObj != null ? lngObj : target.longitude;
+
+            Long batLong = FirebaseComm.safeLong(liveSnap.child("battery").getValue());
+            int newBattery = batLong != null ? batLong.intValue() : target.batteryLevel;
+
+            Long tsVal = FirebaseComm.safeLong(liveSnap.child("timestamp").getValue());
+            if (tsVal == null || tsVal <= 0L) tsVal = FirebaseComm.safeLong(liveSnap.child("updated_at").getValue());
+            long newTs = (tsVal != null && tsVal > 0L) ? tsVal : target.lastSyncTs;
+
+            String newAddress = liveSnap.child("address").getValue(String.class);
+            if (newAddress == null) newAddress = target.address;
+
+            com.google.firebase.database.DataSnapshot profileSnap = snapshot.child("Profile");
+            if (!profileSnap.exists()) profileSnap = snapshot.child("Identity");
+            String cloudName = profileSnap.child("name").getValue(String.class);
+            if (cloudName == null || cloudName.isEmpty()) cloudName = profileSnap.child("full_name").getValue(String.class);
+            if (cloudName == null || cloudName.isEmpty()) cloudName = profileSnap.child("userName").getValue(String.class);
+            String cloudAvatar = profileSnap.child("avatar_id").getValue(String.class);
+
+            DatabaseHelper localDb = DatabaseHelper.getInstance(activity);
+            if (cloudName != null && !cloudName.isEmpty()) {
+                localDb.updateDeviceIdentityAndAvatar(resolvedKey, cloudName, cloudAvatar);
+            }
+
+            if (newLat != 0.0 || newLng != 0.0) {
+                UserLocation freshLoc = new UserLocation(resolvedKey, newLat, newLng);
+                freshLoc.setTimestamp(newTs > 0L ? newTs : System.currentTimeMillis());
+                freshLoc.setBatteryLevel(newBattery);
+                freshLoc.setUserName(cloudName != null && !cloudName.isEmpty() ? cloudName : target.displayName);
+                freshLoc.setAvatar_id(cloudAvatar != null && !cloudAvatar.isEmpty() ? cloudAvatar : target.avatarId);
+                com.jdroidx.jfindme.data.repository.LocationRepository.getInstance(activity)
+                    .processIncomingLocation(resolvedKey, freshLoc, true);
+            }
+
+            if (metadataView != null) {
+                metadataView.setText(formatLastSyncMetadata(newTs, newBattery));
+            }
+
+            TacticalTarget updatedTarget = new TacticalTarget(
+                resolvedKey,
+                (cloudName != null && !cloudName.isEmpty()) ? cloudName : target.displayName,
+                newLat,
+                newLng,
+                target.role,
+                target.roleFamily,
+                target.roleFriend,
+                target.roleTag,
+                (newLat != 0.0 || newLng != 0.0),
+                newBattery,
+                (cloudAvatar != null && !cloudAvatar.isEmpty()) ? cloudAvatar : target.avatarId,
+                newTs,
+                newAddress
+            );
+            if (callback != null) {
+                callback.onProfileRefreshed(updatedTarget);
+            }
+
+            String toastMsg = (newTs > target.lastSyncTs)
+                ? "✅ Updated latest online data for " + updatedTarget.displayName
+                : "ℹ️ Checked online — up to date (" + updatedTarget.displayName + ")";
+            Toast.makeText(activity, toastMsg, Toast.LENGTH_SHORT).show();
+        }).addOnFailureListener(e -> {
+            if (refreshButton != null) refreshButton.setEnabled(true);
+            if (metadataView != null) {
+                metadataView.setText(formatLastSyncMetadata(target.lastSyncTs, target.batteryLevel));
+            }
+            Toast.makeText(activity, "Online refresh failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        });
     }
 
     /**
