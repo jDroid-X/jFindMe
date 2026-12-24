@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>$(DEVELOPMENT_LANGUAGE)</string>
+  <key>CFBundleDisplayName</key>
+  <string>jButterFly</string>
+  <key>CFBundleExecutable</key>
+  <string>$(EXECUTABLE_NAME)</string>
+  <key>CFBundleIdentifier</key>
+  <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>$(PRODUCT_NAME)</string>
+  <key>CFBundlePackageType</key>
+  <string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0.0</string>
+  <key>CFBundleVersion</key>
+  <string>42</string>
+  <key>LSRequiresIPhoneOS</key>
+  <true/>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>jButterFly uses your location to show family safety zones and live tracking.</string>
+  <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+  <string>jButterFly uses background location to trigger geofence safety alerts when the app is closed.</string>
+  <key>NSMotionUsageDescription</key>
+  <string>jButterFly detects walking, stationary, and driving states to optimize battery usage.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>jButterFly uses the camera to scan family pairing QR codes and update avatars.</string>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>jButterFly accesses selected photos to customize your profile avatar.</string>
+  <key>UIBackgroundModes</key>
+  <array>
+    <string>location</string>
+    <string>remote-notification</string>
+    <string>fetch</string>
+  </array>
+  <key>UILaunchScreen</key>
+  <dict/>
+</dict>
+</plist>

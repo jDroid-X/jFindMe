@@ -1,0 +1,33 @@
+# XcodeGen spec — generates jButterFly.xcodeproj automatically on macOS / GitHub Actions
+# Tool: https://github.com/yonaskolb/XcodeGen (MIT)
+# Version SSOT: v1.0.0 (Build 42) — synced with version.properties
+name: jButterFly
+options:
+  bundleIdPrefix: com.jdroidx
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "42"
+    PRODUCT_BUNDLE_IDENTIFIER: com.jdroidx.jfindme
+    SWIFT_VERSION: "5.9"
+
+targets:
+  jButterFly:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: jButterFly
+      - path: Shared
+    info:
+      path: jButterFly/Info.plist
+    settings:
+      base:
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_STYLE: Manual
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
