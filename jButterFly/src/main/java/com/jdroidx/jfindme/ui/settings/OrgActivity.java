@@ -43,22 +43,14 @@ public class OrgActivity extends BaseActivityJava {
         // 🚀 TIER 0: GEOMETRIC HEADER MATRIX
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header);
+        applyUnifiedHeaderBar(header);
 
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        ImageView backBtn = new ImageView(this);
-        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
-        backBtn.setColorFilter(getGradientOverlayText());
-        int bS = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
-        int bPad = Math.max(4, bS / 6);
-        backBtn.setPadding(bPad, bPad, bPad, bPad);
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(bS, bS);
-        bLp.setMargins(0, 0, scale(20), 0);
-        backBtn.setLayoutParams(bLp);
-        backBtn.setOnClickListener(v -> getOnBackPressedDispatcher().onBackPressed());
+        ImageView backBtn = UiArchitect.createBackTriangleButton(
+                this, v -> getOnBackPressedDispatcher().onBackPressed(), "Back");
         topRow.addView(backBtn);
 
         TextView title = new TextView(this);
@@ -68,6 +60,7 @@ public class OrgActivity extends BaseActivityJava {
         title.setTypeface(null, Typeface.BOLD);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         topRow.addView(title);
+        UiArchitect.attachHeaderEndControls(this, topRow);
         header.addView(topRow);
 
         TextView subtitle = new TextView(this);

@@ -144,22 +144,14 @@ public class ProfileActivity extends BaseActivityJava {
         // 🚀 Premium Linear Gradient        // Header
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header); // 🚀 Native QA Architecture Injection 
+        applyUnifiedHeaderBar(header);
 
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
         
-        ImageView backBtn = new ImageView(this);
-        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
-        backBtn.setColorFilter(getGradientOverlayText());
-        int bS = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
-        int bPad = Math.max(4, bS / 6);
-        backBtn.setPadding(bPad, bPad, bPad, bPad);
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(bS, bS);
-        bLp.setMargins(0, 0, scale(20), 0);
-        backBtn.setLayoutParams(bLp);
-        backBtn.setOnClickListener(v -> onBackPressed());
+        ImageView backBtn = com.jdroidx.jfindme.ui.base.UiArchitect.createBackTriangleButton(
+                this, v -> onBackPressed(), "Back");
         topRow.addView(backBtn);
 
         // 🛡️ OOPS MVC Model Rehydration: Retrieve authoritative profile name from SQLite Model or OS Profile
@@ -190,18 +182,16 @@ public class ProfileActivity extends BaseActivityJava {
         titleView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         topRow.addView(titleView);
 
-        // 🔄 Human-in-the-Loop Direct Cloud Sync Trigger Button
-        ImageView syncBtn = new ImageView(this);
-        syncBtn.setImageResource(android.R.drawable.ic_popup_sync);
-        syncBtn.setColorFilter(getGradientOverlayText());
-        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(bS, bS);
-        syncBtn.setLayoutParams(sLp);
-        syncBtn.setContentDescription("Sync with Cloud");
-        syncBtn.setOnClickListener(v -> {
-            com.jdroidx.jfindme.ui.base.UiArchitect.showSlideNotificationBanner(this, "Cloud Sync Triggered", "Reconciling profile dossier with Cloud SSOT...", false, 2500, null, null);
-            if (profileViewModel != null) profileViewModel.fetchProfile(this);
-        });
-        topRow.addView(syncBtn);
+        // 🔄 Unified Header Icons: Sync -> Help (?)
+        topRow.addView(com.jdroidx.jfindme.ui.base.UiArchitect.createHeaderActionIcon(
+                this,
+                android.R.drawable.ic_popup_sync,
+                "Sync with Cloud",
+                v -> {
+                    com.jdroidx.jfindme.ui.base.UiArchitect.showSlideNotificationBanner(this, "Cloud Sync Triggered", "Reconciling profile dossier with Cloud SSOT...", false, 2500, null, null);
+                    if (profileViewModel != null) profileViewModel.fetchProfile(this);
+                }));
+        com.jdroidx.jfindme.ui.base.UiArchitect.attachHeaderEndControls(this, topRow);
 
         header.addView(topRow);
         

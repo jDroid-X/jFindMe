@@ -295,6 +295,21 @@ class LocationRepository private constructor(internal val context: Context) {
                                                 explicitAvatar = pSnap.child("avatar_id").getValue(String::class.java)
                                                     ?: pSnap.child("equipped_avatar_id").getValue(String::class.java)
                                             }
+                                            // 🛡️ Latest-Data-Wins Role Sync: Sync profile role changes from connected peer into loc & SQLite
+                                            val pRoleTitle = pSnap.child("role_title").getValue(String::class.java) ?: ""
+                                            val pRoleFam = pSnap.child("role_family").getValue(String::class.java) ?: "None"
+                                            val pRoleFri = pSnap.child("role_friend").getValue(String::class.java) ?: "None"
+                                            val pIsFriend = pSnap.child("is_friend").getValue(Boolean::class.java)
+                                                ?: (pRoleFri != "None" && pRoleFri.isNotBlank())
+                                            val resolvedPRole = pRoleTitle.takeIf { it.isNotBlank() && !it.equals("Member", true) && !it.equals("None", true) }
+                                                ?: pRoleFam.takeIf { it.isNotBlank() && !it.equals("None", true) }
+                                                ?: pRoleFri.takeIf { it.isNotBlank() && !it.equals("None", true) }
+                                            if (!resolvedPRole.isNullOrBlank()) {
+                                                loc.role_family = if (pIsFriend) "None" else resolvedPRole
+                                                loc.role_friend = if (pIsFriend) resolvedPRole else "None"
+                                                val pTsModified = FirebaseComm.safeLong(pSnap.child("ts_modified")) ?: System.currentTimeMillis()
+                                                com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).updateCitizenRole(cleanId, loc.role_family, loc.role_friend, pIsFriend, peerGrp.ifBlank { myGrp }, pTsModified)
+                                            }
                                         }
                                     } catch (_: Exception) {}
                                     if (isReinstalledUnpaired) {
@@ -1369,19 +1384,38 @@ class LocationRepository private constructor(internal val context: Context) {
                                 if (peerId.isBlank()) continue
                                 val cleanPeerId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(peerId)
                                 if (com.jdroidx.jfindme.utils.RegistryManager.isAgentIdDecommissioned(context, cleanPeerId) || localDb.isDeviceDeleted(cleanPeerId) || localDb.isDeviceDeleted(peerId)) continue
-                                val role = relChild.child("role").value?.toString() ?: "Member"
+                                val role = relChild.child("role").value?.toString()
+                                val targetRole = relChild.child("target_role").value?.toString()
                                 val group = relChild.child("group").value?.toString() ?: ("GRP_" + finalId)
-                                val isFriend = role.contains("Friend", ignoreCase = true) || role.contains("Peer", ignoreCase = true) || role.contains("Colleague", ignoreCase = true)
-                                val famRole = if (isFriend) "None" else role
-                                val frRole = if (isFriend) role else "None"
+                                val relTsModified = FirebaseComm.safeLong(relChild.child("ts_modified")) ?: System.currentTimeMillis()
+                                if (!role.isNullOrBlank()) {
+                                    val isFriend = relChild.child("is_friend").getValue(Boolean::class.java)
+                                        ?: (role.contains("Friend", ignoreCase = true) || role.contains("Peer", ignoreCase = true) || role.contains("Colleague", ignoreCase = true))
+                                    val famRole = if (isFriend) "None" else role
+                                    val frRole = if (isFriend) role else "None"
 
-                                localDb.updateCitizenRole(peerId, famRole, frRole, isFriend, group)
-                                val rName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(context, peerId)
-                                localDb.saveRosterNode(peerId, rName, role, "LIVE", false, isFriend)
-                                changed = true
+                                    com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).updateCitizenRole(peerId, famRole, frRole, isFriend, group, relTsModified)
+                                    val rName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(context, peerId)
+                                    localDb.saveRosterNode(peerId, rName, role, "LIVE", false, isFriend)
+                                    changed = true
+                                }
+                                if (!targetRole.isNullOrBlank()) {
+                                    val selfIsFriend = relChild.child("is_friend").getValue(Boolean::class.java)
+                                        ?: com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(targetRole)
+                                    com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).updateCitizenRole(finalId, if (selfIsFriend) "None" else targetRole, if (selfIsFriend) targetRole else "None", selfIsFriend, group, relTsModified)
+                                    if (selfIsFriend) com.jdroidx.jfindme.utils.RegistryManager.setRoleFriend(context, targetRole)
+                                    else com.jdroidx.jfindme.utils.RegistryManager.setRoleFamily(context, targetRole)
+                                    changed = true
+                                }
                             }
                             if (changed) {
                                 updateTargetListeners()
+                                val refreshIntent = android.content.Intent("com.jdroidx.jfindme.ACTION_MASTER_DATA_UPDATED").apply {
+                                    setPackage(context.packageName)
+                                    putExtra("category", "ROSTER")
+                                    putExtra("EXTRA_CATEGORY", "ROSTER")
+                                }
+                                context.sendBroadcast(refreshIntent)
                             }
                         } catch (e: Exception) {
                             SystemLogger.e("LocationRepository", "Self relationships sync failed", e)

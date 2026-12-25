@@ -301,24 +301,12 @@ public class SystemUpdateActivity extends BaseActivityJava {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(getPrimaryColor());
 
-        // --- HEADER: L7 Waterfall Branding ---
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header);
-
-        TextView title = new TextView(this);
-        title.setText("SYSTEM UPDATE & PATCH CENTER");
-        title.setTextColor(getGradientOverlayText());
-        UiArchitect.applyText(this, title, "TEXT_HEADER");
-        header.addView(title);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Interactive Live Patching & Differential Synchronization");
-        subtitle.setTextColor(getGradientOverlayText());
-        subtitle.setAlpha(0.85f);
-        UiArchitect.applyText(this, subtitle, "TEXT_SUB");
-        subtitle.setPadding(0, scale(8), 0, 0);
-        header.addView(subtitle);
+        // --- HEADER: L7 Waterfall Branding with 3D Back Triangle ---
+        LinearLayout header = UiArchitect.createStandardScreenHeader(
+                this,
+                "SYSTEM UPDATE & PATCH CENTER",
+                "Interactive Live Patching & Differential Synchronization",
+                v -> getOnBackPressedDispatcher().onBackPressed());
 
         root.addView(header);
 

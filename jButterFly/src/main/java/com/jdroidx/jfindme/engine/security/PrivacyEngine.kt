@@ -234,4 +234,73 @@ object PrivacyEngine {
         val effectiveMask = parsePermissionsMask(match["permissions_mask"], role)
         return (effectiveMask and requiredBit) == requiredBit
     }
+
+    /**
+     * [Variables] roleNorm | [Constants] None | [Dependencies] None | [Integration Points] TrackingService, GeofenceNotificationViewModel, NotifViewModel
+     * SSOT check for Guardian/Host/Admin/Parent role privileges.
+     */
+    @JvmStatic
+    fun isGuardianOrHostRole(role: String?): Boolean {
+        val roleNorm = role?.trim()?.lowercase(java.util.Locale.US) ?: ""
+        return roleNorm.contains("guardian") ||
+            roleNorm.contains("parent") ||
+            roleNorm.contains("owner") ||
+            roleNorm.contains("admin") ||
+            roleNorm.contains("host") ||
+            roleNorm.contains("spouse") ||
+            roleNorm.contains("partner") ||
+            roleNorm.contains("elder")
+    }
+
+    /**
+     * [Variables] norm | [Constants] None | [Dependencies] None | [Integration Points] GeofenceViewModel, TrackingService, GeofenceBroadcastReceiver, GeofenceActivity, PrivacyEngine
+     * SSOT check for wildcard SafeZone assignment labels.
+     */
+    @JvmStatic
+    fun isWildcardSafeZoneTarget(raw: String?): Boolean {
+        val norm = raw?.trim()?.uppercase(java.util.Locale.US) ?: ""
+        return norm == "*" ||
+            norm == "ALL CONNECTED DEVICES" ||
+            norm == "ALL FAMILY SAFEZONE DEVICES" ||
+            norm == "ALL PAIRED DEVICES"
+    }
+
+    /**
+     * [Variables] cleanSelf, cleanCreator, cleanZoneId, isWildcard, isDirectTarget | [Constants] PERM_GEOFENCE | [Dependencies] DeviceIdentityHelper, DeviceRepository | [Integration Points] TrackingService, GeofenceNotificationViewModel, NotifViewModel, MapViewModel
+     * SSOT Role & SafeZone Scope Gate: enforces Strict Role Mask + explicit SafeZone connection isolation.
+     */
+    @JvmStatic
+    fun canAccessSafeZoneNode(
+        context: Context,
+        selfAgentId: String,
+        creatorAgentId: String,
+        zoneId: String,
+        targetCsv: String,
+        hasSelfInConnectedDevices: Boolean
+    ): Boolean {
+        val cleanSelf = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(selfAgentId)
+        val cleanCreator = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(creatorAgentId)
+        if (cleanSelf.isBlank()) return false
+        if (cleanCreator == cleanSelf) return true
+        if (hasSelfInConnectedDevices && isCapabilityAllowedForPeer(context, cleanCreator, PERM_GEOFENCE)) return true
+
+        val trimmedTarget = targetCsv.trim()
+        val tokens = trimmedTarget.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val isDirectTarget = tokens
+            .map { com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(it) }
+            .any { it.isNotBlank() && it == cleanSelf }
+        if (isDirectTarget) return true
+
+        val isWildcard = isWildcardSafeZoneTarget(trimmedTarget) || tokens.any { isWildcardSafeZoneTarget(it) }
+        if (isWildcard) {
+            return isCapabilityAllowedForPeer(context, cleanCreator, PERM_GEOFENCE)
+        }
+
+        // Only fall back to local cache when cloud targetCsv was omitted; if targetCsv explicitly named others, revoke access
+        if (trimmedTarget.isBlank() && zoneId.isNotBlank() && isCapabilityAllowedForPeer(context, cleanCreator, PERM_GEOFENCE)) {
+            val localZone = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context).getSafeZoneById(zoneId)
+            if (localZone != null) return true
+        }
+        return false
+    }
 }

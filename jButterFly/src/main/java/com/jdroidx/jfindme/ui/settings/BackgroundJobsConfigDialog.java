@@ -94,7 +94,8 @@ public class BackgroundJobsConfigDialog {
         closeBtn.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
         closeBtn.setColorFilter(textPrimary);
         closeBtn.setOnClickListener(v -> dialog.dismiss());
-        headerRow.addView(closeBtn, new LinearLayout.LayoutParams(activity.scale(70), activity.scale(70)));
+        int closeSz = UiArchitect.getResponsiveIconSize(activity, "ICON_TINY");
+        headerRow.addView(closeBtn, new LinearLayout.LayoutParams(closeSz, closeSz));
 
         root.addView(headerRow);
 

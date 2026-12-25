@@ -94,9 +94,7 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                     // 🛑 CRITICAL SECURITY FILTER: Multi-Point Identity Handshake (V50.0, supports comma-separated targets)
                     val targetTokens = assignedTo.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                     val matchesIdentity = targetTokens.any { token ->
-                        token.equals("ALL CONNECTED DEVICES", ignoreCase = true) ||
-                        token.equals("ALL FAMILY SAFEZONE DEVICES", ignoreCase = true) ||
-                        token.equals("ALL PAIRED DEVICES", ignoreCase = true) ||
+                        com.jdroidx.jfindme.engine.security.PrivacyEngine.isWildcardSafeZoneTarget(token) ||
                         token.equals(myUid, ignoreCase = true) ||
                         token.equals(myAgentId, ignoreCase = true) ||
                         token.equals(myHardwareUid, ignoreCase = true) ||

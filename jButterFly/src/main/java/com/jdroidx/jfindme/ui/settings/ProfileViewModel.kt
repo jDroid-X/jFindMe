@@ -335,6 +335,8 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
                         authUid, safeUid, canonicalHwUid, safeUid,
                         dossier, orgDossier, null, groupData, null, null, null
                     )
+                    db.updateDeviceIdentityAndAvatar(safeUid, nameVal, avatarId)
+                    com.jdroidx.jfindme.engine.map.MultiMarkerEngine.invalidateDevice(safeUid)
                     
                     FirebaseComm.logChange(safeUid, FirebaseComm.LOG_ITEM_PROFILE, "PROFILE_SAVE", safeUid, profilePayload)
                     com.jdroidx.jfindme.engine.sync.AvatarSyncEngine.propagateAvatarUpdate(safeUid, avatarId, nameVal)

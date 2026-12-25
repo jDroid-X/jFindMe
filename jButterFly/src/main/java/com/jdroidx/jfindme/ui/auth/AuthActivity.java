@@ -147,8 +147,7 @@ public class AuthActivity extends BaseActivityJava {
         TextView tvTitle = new TextView(this);
         tvTitle.setText("ButterFly\nSecure\nGateWay");
         tvTitle.setTextColor(getGradientOverlayText());
-        tvTitle.setTextSize(scaleText(22f, true));
-        tvTitle.setTypeface(null, Typeface.BOLD);
+        UiArchitect.applyText(this, tvTitle, "TEXT_HEADER");
         tvTitle.setGravity(Gravity.CENTER);
         tvTitle.setLineSpacing(0, 0.9f);
         header.addView(tvTitle);
@@ -168,14 +167,13 @@ public class AuthActivity extends BaseActivityJava {
         TextView tvCardTitle = new TextView(this);
         tvCardTitle.setText("jButterFly Authentication");
         tvCardTitle.setTextColor(getTextColor());
-        tvCardTitle.setTextSize(scaleText(18f, true));
-        tvCardTitle.setTypeface(null, Typeface.BOLD);
+        UiArchitect.applyText(this, tvCardTitle, "TEXT_HEADER");
         card.addView(tvCardTitle);
 
         TextView tvCardSub = new TextView(this);
         tvCardSub.setText("Secure gateway access for active agents.");
         tvCardSub.setTextColor(getSecondaryTextColor());
-        tvCardSub.setTextSize(scaleText(12f));
+        UiArchitect.applyText(this, tvCardSub, "TEXT_SUB");
         tvCardSub.setPadding(0, 0, 0, scale(20));
         card.addView(tvCardSub);
 
@@ -221,7 +219,7 @@ public class AuthActivity extends BaseActivityJava {
         tvLocationBaseline = new TextView(this);
         tvLocationBaseline.setText("📍 Current Node: Waiting for GNSS...");
         tvLocationBaseline.setTextColor(getSecondaryTextColor());
-        tvLocationBaseline.setTextSize(scaleText(11f));
+        UiArchitect.applyText(this, tvLocationBaseline, "TEXT_SUB");
         tvLocationBaseline.setPadding(scale(20), 0, 0, scale(20));
         card.addView(tvLocationBaseline);
 

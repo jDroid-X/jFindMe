@@ -851,7 +851,6 @@ object BackgroundJobManager {
 
     fun scheduleWatchdogAlarm(context: Context, intervalMins: Long) {
         try {
-            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val intent = Intent(context, WatchdogAlarmReceiver::class.java).apply {
                 action = WatchdogAlarmReceiver.ACTION_WATCHDOG_HEARTBEAT
             }
@@ -863,42 +862,15 @@ object BackgroundJobManager {
             )
             val triggerAtMillis = System.currentTimeMillis() + (intervalMins * 60 * 1000L)
 
-            val canScheduleExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                alarmManager.canScheduleExactAlarms()
-            } else {
-                true
-            }
-
-            if (canScheduleExact && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-            } else {
-                alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-            }
-            SystemLogger.i(TAG, "Sub-15min watchdog exact alarm scheduled: Fires in $intervalMins min(s)")
-        } catch (secEx: SecurityException) {
-            SystemLogger.w(TAG, "Exact alarm permission restricted for watchdog: ${secEx.message}. Falling back to setAndAllowWhileIdle.")
-            try {
-                val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-                val intent = Intent(context, WatchdogAlarmReceiver::class.java).apply {
-                    action = WatchdogAlarmReceiver.ACTION_WATCHDOG_HEARTBEAT
-                }
-                val pendingIntent = PendingIntent.getBroadcast(
-                    context,
-                    WATCHDOG_ALARM_REQUEST_CODE,
-                    intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
-                )
-                val triggerAtMillis = System.currentTimeMillis() + (intervalMins * 60 * 1000L)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-                } else {
-                    alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-                }
-            } catch (e: Exception) {
-                SystemLogger.e(TAG, "Fatal fallback watchdog alarm failure: ${e.message}")
-            }
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            // Universal OOPS MVC delegation: routes through AlarmClockInfo / exact-wake gateway for all brands & OS versions
+            com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.scheduleExactAlarmCompat(
+                alarmManager,
+                AlarmManager.RTC_WAKEUP,
+                triggerAtMillis,
+                pendingIntent
+            )
+            SystemLogger.i(TAG, "Watchdog alarm scheduled via PlatformCompatibilityGateway: Fires in $intervalMins min(s)")
         } catch (e: Exception) {
             SystemLogger.e(TAG, "Failed to schedule watchdog alarm: ${e.message}")
         }

@@ -180,7 +180,6 @@ object LocationAcquisitionGateway {
             "last_seen" to now,
             "updated_at" to now,
             "status" to "ONLINE",
-            "battery" to resolvedBat,
             "battery_pct" to resolvedBat,
             "active_route" to sourceTag,
             "cellular_mcc_mnc" to "${cellData.mcc}-${cellData.mnc}",

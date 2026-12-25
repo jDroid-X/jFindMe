@@ -473,11 +473,33 @@ public abstract class BaseActivityJava extends AppCompatActivity
         }
     }
 
+    public boolean isFloatingControlsEnabled() {
+        return shouldShowFloatingControls();
+    }
+
+    public boolean isLandscapeMode() {
+        return isLandscape;
+    }
+
+    public boolean isLandscapeSettingsControlEnabled() {
+        return shouldShowLandscapeSettingsControl();
+    }
+
+    public void launchScreenFilteredSettings() {
+        openScreenFilteredSettings();
+    }
+
+    public void openContextualHelpDialog() {
+        triggerHelpDialog();
+    }
+
     private boolean shouldShowFloatingControls() {
+        String cls = this.getClass().getSimpleName();
         return !(this instanceof com.jdroidx.jfindme.ui.settings.HelpSupportActivity) &&
                 !(this instanceof com.jdroidx.jfindme.ui.map.MapActivity) &&
-                !(this instanceof com.jdroidx.jfindme.ui.group.FamilyFriendsActivity) &&
-                !(this.getClass().getSimpleName().equals("SplashActivity"));
+                !(this instanceof com.jdroidx.jfindme.ui.settings.AvatarCropActivity) &&
+                !(cls.equals("SplashActivity")) &&
+                !(cls.equals("AuthActivity"));
     }
 
     private boolean shouldShowLandscapeSettingsControl() {
@@ -519,21 +541,29 @@ public abstract class BaseActivityJava extends AppCompatActivity
             View.OnClickListener listener) {
         android.widget.ImageView btn = new android.widget.ImageView(this);
         btn.setImageResource(iconRes);
-        int borderDark = ThemeManager.isDarkTheme(getResolvedThemeId()) ? getGradientEnd() : getGradientStart();
-        btn.setColorFilter(borderDark);
+        btn.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
 
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        bg.setColor(getCardColor());
-        bg.setStroke(scale(4), borderDark);
-        btn.setBackground(bg);
+        boolean isHelp3D = (iconRes == com.jdroidx.jfindme.R.drawable.ic_help_3d);
+        if (isHelp3D) {
+            btn.setColorFilter(ThemeManager.getContrastTextColor(getGradientStart()));
+            btn.setBackground(UiArchitect.create3DMedallionBackground(this));
+        } else {
+            int borderDark = ThemeManager.isDarkTheme(getResolvedThemeId()) ? getGradientEnd() : getGradientStart();
+            btn.setColorFilter(borderDark);
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            bg.setColor(getCardColor());
+            int strokePx = Math.max(2, UiArchitect.getSubtleBorderWidth(this));
+            bg.setStroke(strokePx, borderDark);
+            btn.setBackground(bg);
+        }
 
         android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(scaledSize, scaledSize);
         lp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
         lp.setMargins(0, scale(mTop), endMarginPx, 0);
         btn.setLayoutParams(lp);
 
-        int pad = Math.max(4, scaledSize / 4);
+        int pad = Math.max(4, scaledSize / 5);
         btn.setPadding(pad, pad, pad, pad);
         btn.setClickable(true);
         btn.setFocusable(true);
@@ -547,11 +577,11 @@ public abstract class BaseActivityJava extends AppCompatActivity
     }
 
     private void reInjectHelpIcon(android.widget.FrameLayout masterWrap) {
-        if (!shouldShowFloatingControls()) {
+        if (!shouldShowFloatingControls() || UiArchitect.hasInlineHeaderHelp(masterWrap)) {
             return;
         }
         UiArchitect.DesignStage stage = UiArchitect.getStage(this);
-        int scaledSize = UiArchitect.getResponsiveIconSize(this, "ICON_SMALL");
+        int scaledSize = UiArchitect.getHeaderIconSize(this);
         int mTop = 20;
         int mEnd = getFloatingHeaderEndMarginDp(stage);
         float elevation = 15f;
@@ -581,7 +611,7 @@ public abstract class BaseActivityJava extends AppCompatActivity
 
         int endPx = scale(mEnd);
         android.widget.ImageView globalHelpBtn = createFloatingHeaderButton(
-                android.R.drawable.ic_menu_help,
+                com.jdroidx.jfindme.R.drawable.ic_help_3d,
                 "Help & Screen Guide",
                 stage, scaledSize, mTop, endPx, elevation,
                 v -> triggerHelpDialog());
@@ -1161,6 +1191,12 @@ public abstract class BaseActivityJava extends AppCompatActivity
         view.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
     }
 
+    // Applies HEADER_MAIN gradient, padding & shadow without reserving extra phantom space
+    // for screens whose header row embeds aligned inline end controls via UiArchitect.attachHeaderEndControls.
+    public void applyUnifiedHeaderBar(LinearLayout header) {
+        UiArchitect.applyHeader(this, header, "HEADER_MAIN");
+    }
+
     // 🚀 INTERCEPT: Dynamically applies Custom Header Geometries globally across
     // the Application Matrix
     protected void applyGlobalHeaderGeometry(LinearLayout header) {
@@ -1702,77 +1738,22 @@ public abstract class BaseActivityJava extends AppCompatActivity
      */
     protected void triggerHelpDialog() {
         String screenClass = getClass().getSimpleName();
-        String title = "💡 HOW THIS SCREEN WORKS";
-        StringBuilder msg = new StringBuilder();
+        UiArchitect.HelpContextEntry entry = UiArchitect.getScreenHelpContent(this, screenClass);
 
-        switch (screenClass) {
-            case "FamilyFriendsActivity":
-                title = "👥 FAMILY & FRIENDS GUIDE";
-                msg.append(
-                        "👑 HIERARCHY TREE:\n• Top card represents your host anchor.\n• Lower cards represent verified family members and friends.\n\n");
-                msg.append(
-                        "🟢 ONLINE / 🔴 OFFLINE / ⚪ GREY MODE:\n• Online members stream real-time GPS & battery stats.\n• Offline/unlinked members appear in Grey Mode with faded opacity and desaturated avatars.\n\n");
-                msg.append(
-                        "⚡ 1-TAP QUICK ACTIONS:\n• Tap any card to track on Live Map, trigger acoustic sirens, assign safe zones, edit dossiers, or unlink devices.");
-                break;
-
-            case "NetworkGatewayActivity":
-                title = "🌐 NETWORK GATEWAY & PAIRING GUIDE";
-                msg.append(
-                        "🔗 ACTIVE ROSTER TAB:\n• Displays all connected nodes and allows instant purging or dossier inspection.\n\n");
-                msg.append(
-                        "☁️ REMOTE CLOUD TAB:\n• Generates dynamic 6-digit Cloud Pairing PINs & QR codes to link distant family members over the internet.\n\n");
-                msg.append(
-                        "📶 NEARBY P2P TAB:\n• Generates 8-digit Local Tokens for fast offline Wi-Fi / Bluetooth handshakes.");
-                break;
-
-            case "GeofenceActivity":
-                title = "🛡️ SAFE ZONE & GEOFENCING GUIDE";
-                msg.append("📍 MAP ANCHOR:\n• Tap anywhere on the map to set a perimeter epicenter.\n\n");
-                msg.append(
-                        "⭕ RADIUS & ROLE:\n• Adjust the slider between 50m to 5000m and assign to a specific device.\n\n");
-                msg.append(
-                        "🚨 TRANSITION ALERTS:\n• Automatic push alerts and acoustic sirens trigger when assigned devices enter or exit the perimeter.");
-                break;
-
-            case "HistoryActivity":
-                title = "📜 LOCATION HISTORY GUIDE";
-                msg.append("📅 TIMELINE AUDIT:\n• Browse historical paths, timestamps, speed, and battery logs.\n\n");
-                msg.append(
-                        "🗺️ PATH REPLAY:\n• View continuous movement polylines plotted across the map with time markers.");
-                break;
-
-            case "UiConfigActivity":
-                title = "🎨 THEMES & DISPLAY GUIDE";
-                msg.append("🌈 12 CURATED THEMES:\n• Select from dual-sphere mineral and ceramic color themes.\n\n");
-                msg.append(
-                        "🌓 SYSTEM DEFAULT SYNC:\n• Check 'System Default Theme' to automatically follow your Android OS Dark / Light mode.");
-                break;
-
-            case "ProfileActivity":
-            case "PersonDetailsActivity":
-                title = "👤 DOSSIER & PROFILE GUIDE";
-                msg.append("🖼️ AVATAR SELECTION:\n• Choose from 50 HD avatars or upload a custom photo.\n\n");
-                msg.append(
-                        "🛡️ EMERGENCY NOTE:\n• Add emergency contact info and medical notes synced across the circle.");
-                break;
-
-            default:
-                title = "💡 SENTINEL HELP & GUIDANCE";
-                msg.append(
-                        "🛡️ jFindMe - Butterfly - Sentinel continuously safeguards your circle with AES-256 encrypted peer-to-peer telemetry.\n\n");
-                msg.append(
-                        "• Use the bottom navigation to jump between Live Map, SafeZones, Roster, and System Logs.\n");
-                msg.append("• For technical assistance or bug reports, visit Help & Support in Settings.");
-                break;
+        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this)
+                .setTitle(entry.title)
+                .setMessage(entry.body)
+                .setPositiveButton("GOT IT", null);
+        if (entry.searchQuery != null && !entry.searchQuery.isEmpty()
+                && !(this instanceof com.jdroidx.jfindme.ui.settings.HelpSupportActivity)) {
+            builder.setNeutralButton("FULL GUIDE", (d, w) -> {
+                android.content.Intent intent = new android.content.Intent(
+                        this, com.jdroidx.jfindme.ui.settings.HelpSupportActivity.class);
+                intent.putExtra("AUTO_SEARCH_QUERY", entry.searchQuery);
+                startActivity(intent);
+            });
         }
-
-        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(msg.toString())
-                .setPositiveButton("GOT IT", null)
-                .show();
-
+        android.app.AlertDialog dialog = builder.show();
         applyDialogTheme(dialog);
     }
 

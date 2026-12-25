@@ -31,6 +31,7 @@ object ConnectedDeviceCatalog {
 
     const val CAT_CHILD = "DEPENDENT_CHILD"
     const val CAT_GUARDIAN = "GUARDIAN"
+    const val CAT_PARENTS = "PARENTS"
     const val CAT_SPOUSE = "SPOUSE"
     const val CAT_FAMILY_MEMBER = "FAMILY_MEMBER"
     const val CAT_FRIEND = "FRIEND"
@@ -43,7 +44,8 @@ object ConnectedDeviceCatalog {
             isFriend || PrivacyEngine.isFriendOrRestrictedRole(role) -> CAT_FRIEND
             upper.contains("SPOUSE") || upper.contains("WIFE") || upper.contains("HUSBAND") || upper.contains("PARTNER") -> CAT_SPOUSE
             upper.contains("CHILD") || upper.contains("WARD") || upper.contains("SON") || upper.contains("DAUGHTER") || upper.contains("DEPENDENT") || upper.contains("KID") -> CAT_CHILD
-            isAdmin || upper.contains("CO_GUARDIAN") || upper.contains("CO-GUARDIAN") || upper.contains("GUARDIAN") || upper.contains("FATHER") || upper.contains("MOTHER") || upper.contains("PARENT") || upper.contains("ADMIN") -> CAT_GUARDIAN
+            upper.contains("FATHER") || upper.contains("MOTHER") || upper.contains("PARENT") -> CAT_PARENTS
+            upper.contains("CO_GUARDIAN") || upper.contains("CO-GUARDIAN") || upper.contains("GUARDIAN") || upper.contains("CAREGIVER") || upper.contains("SUPERVISOR") || upper.contains("ADMIN") || isAdmin -> CAT_GUARDIAN
             upper.contains("FAMILY") || upper.contains("RELATIVE") || upper.contains("SIBLING") || upper.contains("BROTHER") || upper.contains("SISTER") -> CAT_FAMILY_MEMBER
             else -> CAT_FRIEND
         }
@@ -52,10 +54,11 @@ object ConnectedDeviceCatalog {
     @JvmStatic
     fun getCategoryDisplayTitle(category: String): String {
         return when (category) {
-            CAT_CHILD -> "🧸 DEPENDENT TARGETS (CHILDREN)"
-            CAT_GUARDIAN -> "👑 CO-GUARDIANS & PARENTS"
-            CAT_SPOUSE -> "💍 SPOUSE ENTITIES"
-            CAT_FAMILY_MEMBER -> "👨\u200D👩\u200D👧\u200D👦 FAMILY MEMBERS"
+            CAT_PARENTS -> "👨‍👩‍👧 PARENTS (FATHER & MOTHER)"
+            CAT_SPOUSE -> "💍 SPOUSE (HUSBAND / WIFE)"
+            CAT_CHILD -> "🧸 CHILDREN (SON / DAUGHTER)"
+            CAT_FAMILY_MEMBER -> "👨‍👩‍👧‍👦 OTHER FAMILY MEMBERS"
+            CAT_GUARDIAN -> "🛡️ GUARDIANS & CAREGIVERS"
             else -> "🌐 EXTENDED FRIEND MESH (P2P)"
         }
     }
@@ -63,11 +66,12 @@ object ConnectedDeviceCatalog {
     @JvmStatic
     fun getCategoryRank(category: String): Int {
         return when (category) {
-            CAT_CHILD -> 1
-            CAT_GUARDIAN -> 2
-            CAT_SPOUSE -> 3
-            CAT_FAMILY_MEMBER -> 4
-            else -> 5
+            CAT_PARENTS -> 1
+            CAT_SPOUSE -> 2
+            CAT_FAMILY_MEMBER -> 3
+            CAT_CHILD -> 4
+            CAT_GUARDIAN -> 5
+            else -> 6
         }
     }
 

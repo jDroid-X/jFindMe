@@ -61,17 +61,11 @@ public class FirebaseCloudMatrixActivity extends BaseActivityJava {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        applyGlobalHeaderGeometry(header);
+        applyUnifiedHeaderBar(header);
         
-        // 🚀 NAVIGATION FIX: Back Button Integration
-        ImageView backBtn = new ImageView(this);
-        backBtn.setImageResource(android.R.drawable.ic_menu_revert); 
-        backBtn.setColorFilter(getGradientOverlayText());
-        int bSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
-        int bPad = Math.max(4, bSize / 6);
-        backBtn.setPadding(bPad, bPad, bPad, bPad);
-        backBtn.setOnClickListener(v -> finish());
-        header.addView(backBtn, new LinearLayout.LayoutParams(bSize, bSize));
+        // 🚀 NAVIGATION FIX: SSOT 3D Orange/Red Back Triangle
+        ImageView backBtn = UiArchitect.createBackTriangleButton(this, v -> finish(), "Back");
+        header.addView(backBtn);
 
         LinearLayout textLayout = new LinearLayout(this);
         textLayout.setOrientation(LinearLayout.VERTICAL);
@@ -90,6 +84,7 @@ public class FirebaseCloudMatrixActivity extends BaseActivityJava {
         textLayout.addView(subtitle);
         
         header.addView(textLayout, new LinearLayout.LayoutParams(0, -2, 1.0f));
+        UiArchitect.attachHeaderEndControls(this, header);
         mainLayout.addView(header);
 
         ScrollView scroll = new ScrollView(this);

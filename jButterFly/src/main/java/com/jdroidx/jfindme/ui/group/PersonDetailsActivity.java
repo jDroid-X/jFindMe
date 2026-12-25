@@ -67,6 +67,22 @@ public class PersonDetailsActivity extends BaseActivityJava {
                 com.jdroidx.jfindme.utils.AvatarLoader.bindAvatar(this, headerAvatar, targetAgentId, av);
             }
         }
+        updateGatewayTitleHeader();
+    }
+
+    private void updateGatewayTitleHeader() {
+        if (gatewayTitle == null) return;
+        String resolvedTargetName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(
+                this, targetAgentId, com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this), false);
+        if (isSelf) {
+            gatewayTitle.setText("👤 My Device: " + resolvedTargetName);
+        } else {
+            String resolvedTargetRole = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveRoleString(this, targetAgentId);
+            String roleBadge = (!resolvedTargetRole.isEmpty() && !resolvedTargetRole.equalsIgnoreCase("Member"))
+                    ? resolvedTargetRole
+                    : (targetRoleTitle != null ? targetRoleTitle : "Peer");
+            gatewayTitle.setText("📱 " + resolvedTargetName + " • " + roleBadge + " [" + (targetAgentId != null ? targetAgentId : "NODE") + "]");
+        }
     }
 
     @Override
@@ -116,22 +132,14 @@ public class PersonDetailsActivity extends BaseActivityJava {
         // 1. HERO BANNER
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header); // 🚀 Native QA Architecture Injection
+        applyUnifiedHeaderBar(header);
 
         // [Variables] topRow, backBtn, title, bPad | [Constants] None | [Dependencies] LinearLayout, ImageView, TextView | [Integration Points] PersonDetails Header Navigation SSOT
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        ImageView backBtn = new ImageView(this);
-        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
-        backBtn.setColorFilter(getGradientOverlayText());
-        int bPad = scale(10);
-        backBtn.setPadding(0, bPad, bPad * 2, bPad);
-        backBtn.setContentDescription("Back");
-        backBtn.setClickable(true);
-        backBtn.setFocusable(true);
-        backBtn.setOnClickListener(v -> finish());
+        ImageView backBtn = UiArchitect.createBackTriangleButton(this, v -> finish(), "Back");
         topRow.addView(backBtn);
 
         TextView title = new TextView(this);
@@ -139,6 +147,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
         title.setTextColor(getGradientOverlayText());
         UiArchitect.applyText(this, title, "TEXT_HEADER");
         topRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        UiArchitect.attachHeaderEndControls(this, topRow);
         header.addView(topRow);
 
         TextView subtitle = new TextView(this);
@@ -190,13 +199,9 @@ public class PersonDetailsActivity extends BaseActivityJava {
         metaText.setOrientation(LinearLayout.VERTICAL);
         metaText.setPadding(getResponsivePaddingQuota(), 0, 0, 0);
         
+        // [Variables] gatewayTitle | [Constants] None | [Dependencies] DevicePresentationResolver | [Integration Points] PersonDetailsActivity Header
         gatewayTitle = new TextView(this);
-        String nameStr = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
-        if (isSelf) {
-            gatewayTitle.setText("👤 My Device: " + nameStr);
-        } else {
-            gatewayTitle.setText("📱 Target: " + (targetRoleTitle != null ? targetRoleTitle : "Peer") + " [" + (targetAgentId != null ? targetAgentId : "NODE") + "]");
-        }
+        updateGatewayTitleHeader();
         gatewayTitle.setTextColor(getTextColor());
         UiArchitect.applyText(this, gatewayTitle, "TEXT_LABEL");
         metaText.addView(gatewayTitle);
@@ -594,20 +599,12 @@ public class PersonDetailsActivity extends BaseActivityJava {
         }
 
         for (String peerId : connectedIds) {
-            String peerName = nameMap.get(peerId);
-            if (peerName == null || peerName.trim().isEmpty()) {
-                java.util.Map<String, String> dossier = db.getLocalDossier(peerId);
-                peerName = dossier.get("full_name");
-                if (peerName == null || peerName.trim().isEmpty()) {
-                    peerName = "Device " + peerId;
-                }
-            }
-            String peerRole = roleMap.get(peerId);
-            if (peerRole == null || peerRole.trim().isEmpty()) {
-                peerRole = db.getRoleForDevice(peerId);
-                if (peerRole == null || peerRole.trim().isEmpty()) {
-                    peerRole = "MEMBER";
-                }
+            // [Variables] peerId, peerName, peerRole | [Constants] None | [Dependencies] DevicePresentationResolver | [Integration Points] PersonDetailsActivity Scoped Pairs
+            String peerName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, peerId, nameMap.get(peerId));
+            String peerRole = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveRoleString(this, peerId);
+            if (peerRole == null || peerRole.trim().isEmpty() || "Member".equalsIgnoreCase(peerRole)) {
+                String rMap = roleMap.get(peerId);
+                if (rMap != null && !rMap.trim().isEmpty()) peerRole = rMap;
             }
 
             LinearLayout peerRow = new LinearLayout(this);
@@ -700,63 +697,40 @@ public class PersonDetailsActivity extends BaseActivityJava {
                 } return false;
             });
             branch.setOnClickListener(v -> {
-                String[] rolesDisplay = {
-                    "👑  Father",
-                    "👑  Mother",
-                    "🛡️  Guardian",
-                    "💍  Spouse",
-                    "🧸  Child",
-                    "🤝  Friend",
-                    "🚫  Unassign Role"
-                };
-                String[] rolesRaw = {"Father", "Mother", "Guardian", "Spouse", "Child", "Friend", "Unassign Role"};
+                java.util.List<com.jdroidx.jfindme.data.model.DeviceRoleEntry> catalog =
+                    com.jdroidx.jfindme.data.model.DeviceRoleCatalog.getPrioritizedRoles(true);
+                String[] rolesDisplay = new String[catalog.size() + 1];
+                String[] rolesRaw = new String[catalog.size() + 1];
+                boolean[] rolesIsFamily = new boolean[catalog.size() + 1];
+                for (int i = 0; i < catalog.size(); i++) {
+                    com.jdroidx.jfindme.data.model.DeviceRoleEntry entry = catalog.get(i);
+                    rolesDisplay[i] = entry.getIcon() + "  " + entry.getTitle();
+                    rolesRaw[i] = entry.getTitle();
+                    rolesIsFamily[i] = entry.isFamily();
+                }
+                rolesDisplay[catalog.size()] = "🚫  " + com.jdroidx.jfindme.data.model.DeviceRoleCatalog.UNASSIGN_ROLE_LABEL;
+                rolesRaw[catalog.size()] = com.jdroidx.jfindme.data.model.DeviceRoleCatalog.UNASSIGN_ROLE_LABEL;
+                rolesIsFamily[catalog.size()] = true;
+
                 showSafeDialog(new android.app.AlertDialog.Builder(this)
                     .setTitle("🏷️ Reassign: " + childName)
                     .setItems(rolesDisplay, (dialog, which) -> {
                         String selected = rolesRaw[which];
-                        String famRole = "None";
-                        String frRole = "None";
-                        if (selected.equals("Father") || selected.equals("Mother") || selected.equals("Guardian") || selected.equals("Spouse") || selected.equals("Child")) {
-                            famRole = selected;
-                            frRole = "None";
-                        } else if (selected.equals("Friend")) {
-                            famRole = "None";
-                            frRole = "Friends";
-                        } else if (selected.equals("Unassign Role")) {
-                            famRole = "None";
-                            frRole = "None";
-                        }
-                        
-                        boolean isFriendRole = frRole.equals("Friends") || frRole.contains("Friend");
-                        viewModel.updateCitizenRoleProtocol(this, prefs.getString("active_group", null), nodeUid, famRole, frRole, isFriendRole);
-                        
-                        // [Variables] myGrp: String | [Constants] None | [Dependencies] RegistryManager | [Integration Points] Member role sync
-                        String myGrp = RegistryManager.getEffectiveActiveGroup(this);
-                        if (myGrp != null) {
-                            String effectiveRole = isFriendRole ? "Friends" : (famRole.equals("None") ? "Member" : famRole);
-                            java.util.Map<String, Object> memberUpdates = new java.util.HashMap<>();
-                            memberUpdates.put("role", effectiveRole);
-                            memberUpdates.put("role_family", famRole);
-                            memberUpdates.put("role_friend", frRole);
-                            
-                            // 1. Unified `devices/` Structure
-                            com.jdroidx.jfindme.data.remote.FirebaseComm.getRelationshipsRef().child(myGrp).child("devices").child(nodeUid).child("membership").updateChildren(memberUpdates);
-                            com.jdroidx.jfindme.data.remote.FirebaseComm.getRelationshipsRef().child(myGrp).child("signals").child("refresh_roster").setValue(System.currentTimeMillis());
-                        }
+                        boolean isUnassign = com.jdroidx.jfindme.data.model.DeviceRoleCatalog.UNASSIGN_ROLE_LABEL.equals(selected);
+                        String famRole = isUnassign ? "None" : (rolesIsFamily[which] ? selected : "None");
+                        String frRole = isUnassign ? "None" : (rolesIsFamily[which] ? "None" : selected);
+                        boolean isFriendRole = !isUnassign && !rolesIsFamily[which];
+                        String activeGrp = RegistryManager.getEffectiveActiveGroup(this);
 
-                        // 🚀 SSOT Closed-Loop: Update Canonical Device Node in Firebase RTDB
-                        String canonId = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(PersonDetailsActivity.this).resolveAgentIdLocally(nodeUid);
-                        if (canonId == null) canonId = nodeUid;
-                        if (com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(canonId)) {
-                            java.util.Map<String, Object> profUpdate = new java.util.HashMap<>();
-                            profUpdate.put("role_family", famRole);
-                            profUpdate.put("role_friend", frRole);
-                            profUpdate.put("role_title", isFriendRole ? "Friends" : (famRole.equals("None") ? "Member" : famRole));
-                            profUpdate.put("updated_at", com.jdroidx.jfindme.data.remote.FirebaseComm.getForensicTimestamp(System.currentTimeMillis()));
-                            com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(canonId).updateChildren(profUpdate);
-                        }
-
-                        android.widget.Toast.makeText(this, "Network Array Re-Mapped! Role: " + selected, android.widget.Toast.LENGTH_SHORT).show();
+                        com.jdroidx.jfindme.engine.sync.RoleSyncController.authorizeProtectedRoleChange(
+                            this,
+                            nodeUid,
+                            childName,
+                            () -> {
+                                viewModel.updateCitizenRoleProtocol(this, activeGrp, nodeUid, famRole, frRole, isFriendRole);
+                                android.widget.Toast.makeText(this, "Network Array Re-Mapped! Role: " + selected, android.widget.Toast.LENGTH_SHORT).show();
+                            }
+                        );
                     }));
             });
             categoryGroup.addView(branch);

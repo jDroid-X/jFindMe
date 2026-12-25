@@ -275,7 +275,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                             com.jdroidx.jfindme.utils.AvatarLoader.bindCurrentUserAvatar(this, headerAvatar);
                         }
                         if (navDrawerTitle != null) {
-                            navDrawerTitle.setText(com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this));
+                            String selfId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+                            navDrawerTitle.setText(com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, selfId, com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this), false));
                         }
                         triggerCalloutRefresh();
                     }
@@ -536,7 +537,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         applyAccessibility(binding.menuIcon, "Open Navigation Drawer");
         binding.menuIcon.setOnClickListener(v -> { if (drawerLayout != null) drawerLayout.openDrawer(androidx.core.view.GravityCompat.START); });
         
-        String currentSsotName = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
+        String selfHeaderId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+        String currentSsotName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, selfHeaderId, com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this), false);
         if (binding.tvNickName != null) {
             binding.tvNickName.setText(currentSsotName.toUpperCase());
             binding.tvNickName.setTextColor(getTextColor());
@@ -544,7 +546,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         
         viewModel.getUserDossier().observe(this, dossier -> {
             if (dossier == null) return;
-            String liveName = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
+            String liveName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, selfHeaderId, com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this), false);
             if (binding.tvNickName != null) binding.tvNickName.setText(liveName.toUpperCase());
         });
         
@@ -1386,7 +1388,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         ImageView selfIcon = new ImageView(this);
         selfIcon.setImageResource(android.R.drawable.ic_menu_mylocation);
         selfIcon.setColorFilter(Color.parseColor("#00E676"));
-        mySelfCard.addView(selfIcon, new LinearLayout.LayoutParams((int)(36 * dm.density), (int)(36 * dm.density)));
+        int selfIconSz = UiArchitect.getResponsiveIconSize(this, "ICON_SMALL");
+        mySelfCard.addView(selfIcon, new LinearLayout.LayoutParams(selfIconSz, selfIconSz));
 
         LinearLayout selfInfoCol = new LinearLayout(this);
         selfInfoCol.setOrientation(LinearLayout.VERTICAL);
@@ -1951,7 +1954,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
 
     private void sendAcousticPing(String targetUid, String targetName) {
         if (targetUid == null || targetUid.isEmpty() || viewModel == null) return;
-        String myName = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
+        String myPingId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+        String myName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, myPingId, com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this), false);
         int sirenDuration = com.jdroidx.jfindme.utils.RegistryManager.getSirenDurationSec(this);
         viewModel.pokeUser(targetUid, myName);
         com.jdroidx.jfindme.data.remote.FirebaseComm.triggerRemoteRingDevice(targetUid, sirenDuration);
@@ -2862,16 +2866,28 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED) {
                 boolean hasPrompted = com.jdroidx.jfindme.utils.RegistryManager.isBgLocationPrompted(this);
-                if (!hasPrompted) {
-                    com.jdroidx.jfindme.utils.RegistryManager.setBgLocationPrompted(this, true);
+                boolean bgSoftDisabled = getSharedPreferences("system_registry", MODE_PRIVATE)
+                        .getBoolean("perm_gate_soft_disabled_gate_background_location", false);
+                if (!hasPrompted && !bgSoftDisabled) {
                     showSafeDialog(new android.app.AlertDialog.Builder(this)
                         .setTitle("🛡️ Background Location Protection")
                         .setMessage("For 24/7 family safety, geofence sentinel alerts, and SOS tracking even when jFindMe is in the background, please select \"Allow all the time\" in Android Settings.")
                         .setPositiveButton("CONTINUE", (d, w) -> {
-                            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, BACKGROUND_LOCATION_PERMISSION_CODE);
+                            com.jdroidx.jfindme.utils.RegistryManager.setBgLocationPrompted(this, true);
+                            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestGate(
+                                this,
+                                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_BACKGROUND_LOCATION,
+                                BACKGROUND_LOCATION_PERMISSION_CODE
+                            );
                         })
-                        .setNegativeButton("LATER", null));
+                        .setNegativeButton("LATER", (d, w) -> {
+                            com.jdroidx.jfindme.utils.RegistryManager.setBgLocationPrompted(this, true);
+                        }));
                 }
+            } else {
+                // Keep latch synced when granted so future OS revocations can be detected & recovered
+                getSharedPreferences("system_registry", MODE_PRIVATE)
+                        .edit().putBoolean("pref_bg_loc_was_granted", true).apply();
             }
         }
     }
@@ -3107,7 +3123,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             }
         }
         
-        String currentSsot = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
+        String selfResumeId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+        String currentSsot = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, selfResumeId, com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this), false);
         if (binding != null && binding.tvNickName != null) {
             binding.tvNickName.setText(currentSsot.toUpperCase());
         }
@@ -3120,6 +3137,28 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         
         // 🚀 QA Fix: Master Hardware Enforcement (V14.1)
         validateLocationHardwareStatus();
+
+        // 🔄 Universal /Access RTDB Sync on Settings Return: Only pushes when OS permission fingerprint changed
+        try {
+            android.content.SharedPreferences permPrefs = getSharedPreferences("system_registry", MODE_PRIVATE);
+            boolean bgGrantedNow = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isBackgroundLocationGranted(this);
+            boolean batIgnoredNow = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isBatteryOptimizationIgnored(this);
+            boolean autoRevokeNow = com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.isAutoRevokeWhitelisted(this);
+            boolean exactAlarmNow = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isExactAlarmGranted(this);
+            boolean actRecNow = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isOsGateGranted(
+                this, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_ACTIVITY_RECOGNITION
+            );
+            if (bgGrantedNow) {
+                permPrefs.edit().putBoolean("pref_bg_loc_was_granted", true).apply();
+            }
+            String accessFingerprint = bgGrantedNow + "|" + batIgnoredNow + "|" + autoRevokeNow + "|" + exactAlarmNow + "|" + actRecNow;
+            String prevFingerprint = permPrefs.getString("last_synced_access_fingerprint", "");
+            if (!accessFingerprint.equals(prevFingerprint) && selfResumeId != null && !selfResumeId.isEmpty()
+                    && com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser() != null) {
+                permPrefs.edit().putString("last_synced_access_fingerprint", accessFingerprint).apply();
+                com.jdroidx.jfindme.data.remote.FirebaseComm.syncDeviceAccessPermissions(this, selfResumeId);
+            }
+        } catch (Exception ignored) { }
         
         // 🔄 Master Identity Reconciliation: Ensure local custom avatar is synchronized to Cloud & SQLite
         com.jdroidx.jfindme.engine.sync.AvatarSyncEngine.ensureLocalAvatarSynchronized(this);
@@ -3193,9 +3232,8 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                 } catch (SecurityException ignored) {}
 
                 long now = System.currentTimeMillis();
-                String hostNick = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
-                int hostEquipped = com.jdroidx.jfindme.utils.RegistryManager.getEquippedAvatarId(this);
-                String hostAvatar = (hostEquipped > 0) ? String.valueOf(hostEquipped) : com.jdroidx.jfindme.utils.RegistryManager.getString(this, "avatar_id", "AV_" + myAgentId + "_01");
+                String hostNick = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, myAgentId, com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this), false);
+                String hostAvatar = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveAvatarId(this, myAgentId, null);
 
                 com.jdroidx.jfindme.data.model.UserLocation hostLoc = new com.jdroidx.jfindme.data.model.UserLocation(
                     myAgentId, hostLat, hostLng, 0f
@@ -3598,12 +3636,13 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         appTitle.setTextColor(getGradientOverlayText()); 
         appTitle.setTextSize(scaleText(16f));
         appTitle.setTypeface(null, Typeface.BOLD);
-        appTitle.setText(com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this));
+        String selfDrawerId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+        appTitle.setText(com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, selfDrawerId, com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this), false));
         
         // 🚀 Drawer Identity Sync: Mirrors the Dossier state in the Nav Hub
         viewModel.getUserDossier().observe(this, dossier -> {
             if (dossier == null) return;
-            appTitle.setText(com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this));
+            appTitle.setText(com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, selfDrawerId, com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this), false));
         });
         
         profileInfo.addView(appTitle);
@@ -4148,7 +4187,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         String hostDevId = com.jdroidx.jfindme.utils.DevicePresentationResolver.getCircleHostDeviceId(this);
         String hostCanonical = (hostDevId != null && !hostDevId.isEmpty())
             ? com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(hostDevId) : "";
-        String selfNick = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this);
+        String selfNick = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, selfAgent, com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this), false);
         String hostName = com.jdroidx.jfindme.utils.RegistryManager.getCircleHostName(this);
         com.jdroidx.jfindme.data.repository.DeviceRepository deviceRepo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
 

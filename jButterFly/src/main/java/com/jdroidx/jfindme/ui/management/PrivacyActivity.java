@@ -59,22 +59,14 @@ public class PrivacyActivity extends BaseActivityJava {
         // Header
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header); 
+        applyUnifiedHeaderBar(header); 
 
         // [Variables] topRow, backBtn, title, bPad | [Constants] None | [Dependencies] LinearLayout, ImageView, TextView | [Integration Points] Privacy Header Navigation SSOT
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        ImageView backBtn = new ImageView(this);
-        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
-        backBtn.setColorFilter(getGradientOverlayText());
-        int bPad = scale(10);
-        backBtn.setPadding(0, bPad, bPad * 2, bPad);
-        backBtn.setContentDescription("Back");
-        backBtn.setClickable(true);
-        backBtn.setFocusable(true);
-        backBtn.setOnClickListener(v -> finish());
+        ImageView backBtn = UiArchitect.createBackTriangleButton(this, v -> finish(), "Back");
         topRow.addView(backBtn);
 
         TextView title = new TextView(this);
@@ -82,6 +74,7 @@ public class PrivacyActivity extends BaseActivityJava {
         title.setTextColor(getGradientOverlayText());
         UiArchitect.applyText(this, title, "TEXT_HEADER");
         topRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        UiArchitect.attachHeaderEndControls(this, topRow);
         header.addView(topRow);
 
         TextView subtitle = new TextView(this);

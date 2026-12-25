@@ -100,30 +100,25 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
     };
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (viewModel != null) {
+            viewModel.loadAllData(this);
+        }
+    }
+
+    @Override
     protected View createLayout() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(getPrimaryColor());
 
-        // --- HEADER ---
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header);
-
-        TextView tvTitle = new TextView(this);
-        tvTitle.setText("BUTTERFLY POINT");
-        tvTitle.setTextColor(getGradientOverlayText());
-        UiArchitect.applyText(this, tvTitle, "TEXT_HEADER");
-        tvTitle.setPadding(0, getResponsiveHeaderTopQuota(), 0, 0);
-        header.addView(tvTitle);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Shared Rendezvous Hub & Live Telemetry");
-        subtitle.setTextColor(getGradientOverlayText());
-        subtitle.setAlpha(0.85f);
-        UiArchitect.applyText(this, subtitle, "TEXT_SUB");
-        subtitle.setPadding(0, scale(10), 0, 0);
-        header.addView(subtitle);
+        // --- HEADER (SSOT Unified Standard Header with 3D Back Triangle) ---
+        LinearLayout header = UiArchitect.createStandardScreenHeader(
+                this,
+                "BUTTERFLY POINT",
+                "Shared Rendezvous Hub & Live Telemetry",
+                v -> getOnBackPressedDispatcher().onBackPressed());
 
         root.addView(header);
 
@@ -679,7 +674,9 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
                     String ragDot = rag == com.jdroidx.jfindme.utils.DeviceRagEngine.RagStatus.GREEN ? "🟢"
                             : (rag == com.jdroidx.jfindme.utils.DeviceRagEngine.RagStatus.AMBER ? "🟡"
                             : (rag == com.jdroidx.jfindme.utils.DeviceRagEngine.RagStatus.RED ? "🔴" : "⚪"));
-                    String dName = (d.getDeviceName() != null && !d.getDeviceName().isEmpty()) ? d.getDeviceName() : d.getDeviceId();
+                    // [Variables] dName, avId, ivPeerAv | [Constants] None | [Dependencies] DevicePresentationResolver, AvatarLoader | [Integration Points] ButterflyPointActivity Peer Row SSOT
+                    String dName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, d.getDeviceId(), d.getDeviceName());
+                    String avId = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveAvatarId(this, d.getDeviceId(), null);
                     String distStr = d.getDistanceMeters() > 0.0
                             ? (" • " + ButterflyPointEngine.formatDistance(d.getDistanceMeters(), false))
                             : "";
@@ -687,13 +684,25 @@ public class ButterflyPointActivity extends BaseActivityJava implements OnMapRea
                     String reasonStr = (d.getRagReason() != null && !d.getRagReason().isEmpty())
                             ? (" [" + d.getRagReason() + "]") : "";
 
+                    LinearLayout peerRow = new LinearLayout(this);
+                    peerRow.setOrientation(LinearLayout.HORIZONTAL);
+                    peerRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                    peerRow.setPadding(0, scale(4), 0, scale(4));
+                    peerRow.setOnClickListener(v -> showPeerSopDialog(pt, d));
+
+                    android.widget.ImageView ivPeerAv = new android.widget.ImageView(this);
+                    int avSz = scale(28);
+                    com.jdroidx.jfindme.utils.AvatarLoader.bindAvatar(this, ivPeerAv, d.getDeviceId(), avId);
+                    LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(avSz, avSz);
+                    avLp.rightMargin = scale(8);
+                    peerRow.addView(ivPeerAv, avLp);
+
                     TextView tvPeer = new TextView(this);
                     tvPeer.setText(ragDot + " " + dName + ": " + d.getStatus() + distStr + etaStr + reasonStr + "  ⚙");
                     tvPeer.setTextColor(getTextColor());
                     UiArchitect.applyText(this, tvPeer, "TEXT_MINI");
-                    tvPeer.setPadding(0, scale(4), 0, scale(4));
-                    tvPeer.setOnClickListener(v -> showPeerSopDialog(pt, d));
-                    peersCol.addView(tvPeer);
+                    peerRow.addView(tvPeer, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+                    peersCol.addView(peerRow);
                 }
                 card.addView(peersCol);
             }

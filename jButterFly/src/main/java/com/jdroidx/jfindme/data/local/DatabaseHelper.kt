@@ -1720,11 +1720,25 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
      * Overloaded for backwards-compatibility with callers that don't have groupId yet.
      */
     @JvmOverloads
-    fun updateCitizenRole(uid1: String, famRole: String, frRole: String, isFriend: Boolean, groupId: String = "DEFAULT_GROUP"): Boolean {
+    fun updateCitizenRole(
+        uid1: String,
+        famRole: String,
+        frRole: String,
+        isFriend: Boolean,
+        groupId: String = "DEFAULT_GROUP",
+        customTsEpoch: Long = System.currentTimeMillis()
+    ): Boolean {
         return try {
             val db = writableDatabase
-            val iId = resolveInternalId(uid1)
+            val cleanId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid1)
+            val iId = resolveInternalId(cleanId).takeIf { it != -1L } ?: resolveInternalId(uid1)
             if (iId != -1L) {
+                val now = if (customTsEpoch > 0L) customTsEpoch else System.currentTimeMillis()
+                // 🛡️ Latest-Data-Wins Timestamp Guard: Do not let an older incoming sync overwrite a newer local edit
+                val currentMaxTs = getLatestRoleTimestampByIdentityId(db, iId)
+                if (currentMaxTs > now) {
+                    return false
+                }
                 // Use the passed groupId — dynamic device-corresponding group partition
                 val realGroupId = if (!groupId.isNullOrBlank() && groupId != "DEFAULT_GROUP") {
                     groupId
@@ -1732,13 +1746,103 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context)
                 }
                 val roleToSave = famRole.takeIf { it != "None" && it.isNotBlank() } ?: frRole.takeIf { it != "None" && it.isNotBlank() } ?: "Member"
-                GroupMemberTable.upsert(db, realGroupId, iId, roleToSave, System.currentTimeMillis())
+                GroupMemberTable.upsert(db, realGroupId, iId, roleToSave, now)
+
+                // 🛡️ Latest-Data-Wins SSOT: Synchronize role across any other group_members rows for this identity so stale group rows never shadow
+                val cvGm = android.content.ContentValues().apply {
+                    put(GroupMemberTable.COL_ROLE, roleToSave)
+                    put(GroupMemberTable.COL_CIRCLE_TYPE, if (isFriend) "FRIEND" else "FAMILY")
+                    put(GroupMemberTable.COL_JOINED_AT, now)
+                }
+                db.update(GroupMemberTable.TABLE_NAME, cvGm, "${GroupMemberTable.COL_IDENTITY_ID} = ?", arrayOf(iId.toString()))
+
+                // Sync UserIdentityTable admin flag
+                val isAdminRole = !isFriend && (roleToSave.contains("Guardian", true) || roleToSave.contains("Parent", true) ||
+                    roleToSave.contains("Father", true) || roleToSave.contains("Mother", true) ||
+                    roleToSave.contains("Spouse", true) || roleToSave.contains("Admin", true))
+                val cvUser = android.content.ContentValues().apply {
+                    put(UserIdentityTable.COL_IS_ADMIN, if (isAdminRole) "1" else "0")
+                    put(UserIdentityTable.COL_UPDATED_AT, ForensicTimeUtils.getForensicTimestamp())
+                }
+                db.update(UserIdentityTable.TABLE_NAME, cvUser, "${UserIdentityTable.COL_ID} = ?", arrayOf(iId.toString()))
+
+                // Sync DevicePairingTable role columns for this peer
+                val idsToMatch = listOf(cleanId, uid1).distinct().filter { it.isNotBlank() }
+                val tsStr = ForensicTimeUtils.getForensicTimestamp()
+                for (targetMatch in idsToMatch) {
+                    val cvPairA = android.content.ContentValues().apply {
+                        put(DevicePairingTable.COL_ROLE_A, roleToSave)
+                        put(DevicePairingTable.COL_UPDATED_AT, tsStr)
+                    }
+                    db.update(DevicePairingTable.TABLE_NAME, cvPairA, "${DevicePairingTable.COL_DEVICE_A_ID} = ?", arrayOf(targetMatch))
+                    val cvPairB = android.content.ContentValues().apply {
+                        put(DevicePairingTable.COL_ROLE_B, roleToSave)
+                        put(DevicePairingTable.COL_UPDATED_AT, tsStr)
+                    }
+                    db.update(DevicePairingTable.TABLE_NAME, cvPairB, "${DevicePairingTable.COL_DEVICE_B_ID} = ?", arrayOf(targetMatch))
+                }
                 true
             } else {
                 false
             }
         } catch (e: Exception) {
             false
+        }
+    }
+
+    private fun getLatestRoleTimestampByIdentityId(db: android.database.sqlite.SQLiteDatabase, identityId: Long): Long {
+        return try {
+            db.rawQuery(
+                "SELECT MAX(${GroupMemberTable.COL_JOINED_AT}) FROM ${GroupMemberTable.TABLE_NAME} WHERE ${GroupMemberTable.COL_IDENTITY_ID} = ?",
+                arrayOf(identityId.toString())
+            ).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L }
+        } catch (e: Exception) {
+            0L
+        }
+    }
+
+    fun getLatestRoleTimestamp(uid1: String): Long {
+        return try {
+            val cleanId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(uid1)
+            val iId = resolveInternalId(cleanId).takeIf { it != -1L } ?: resolveInternalId(uid1)
+            if (iId != -1L) getLatestRoleTimestampByIdentityId(readableDatabase, iId) else 0L
+        } catch (e: Exception) {
+            0L
+        }
+    }
+
+    /**
+     * One-time idempotent DB hygiene migration:
+     * 1. Clears unconfigured phantom "Master Guardian" display names.
+     * 2. Normalizes legacy "(Co-Guardian)" / "Co-Guardian" default leaks on FRIEND rows to "Member".
+     * 3. Prunes orphan group_members rows whose identity_id no longer exists in user_identity.
+     */
+    fun reconcileLegacyRoleAndNameHygiene(): Int {
+        var fixedCount = 0
+        return try {
+            val db = writableDatabase
+            val cvName = android.content.ContentValues().apply { put(UserIdentityTable.COL_FULL_NAME, "") }
+            fixedCount += db.update(
+                UserIdentityTable.TABLE_NAME,
+                cvName,
+                "LOWER(${UserIdentityTable.COL_FULL_NAME}) IN ('master guardian', '(co-guardian)')" ,
+                null
+            )
+            val cvRole = android.content.ContentValues().apply { put(GroupMemberTable.COL_ROLE, "Member") }
+            fixedCount += db.update(
+                GroupMemberTable.TABLE_NAME,
+                cvRole,
+                "${GroupMemberTable.COL_CIRCLE_TYPE} = 'FRIEND' AND LOWER(${GroupMemberTable.COL_ROLE}) LIKE '%guardian%'",
+                null
+            )
+            fixedCount += db.delete(
+                GroupMemberTable.TABLE_NAME,
+                "${GroupMemberTable.COL_IDENTITY_ID} NOT IN (SELECT ${UserIdentityTable.COL_ID} FROM ${UserIdentityTable.TABLE_NAME})",
+                null
+            )
+            fixedCount
+        } catch (e: Exception) {
+            0
         }
     }
 
@@ -4293,6 +4397,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                    OR i.${UserIdentityTable.COL_AUTH_UID} IN ($placeholders) 
                    OR i.${UserIdentityTable.COL_CONNECTED_ID} IN ($placeholders) 
                    OR i.${UserIdentityTable.COL_UID_2} IN ($placeholders)
+                ORDER BY gm.${GroupMemberTable.COL_JOINED_AT} DESC
                 LIMIT 1
             """.trimIndent()
             
@@ -5200,9 +5305,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
         }
     }
 
-    /** Returns distinct creator agent IDs across local SafeZones so co-guardians can subscribe to creator trees. */
+    /** Returns distinct creator agent IDs across local SafeZones so co-guardians & peers can subscribe to creator trees. */
     fun getAllSafeZoneCreatorAgentIds(): List<String> {
-        val creators = mutableListOf<String>()
+        val creators = linkedSetOf<String>()
         try {
             readableDatabase.rawQuery(
                 "SELECT DISTINCT u.${UserIdentityTable.COL_UID_1} FROM ${SafeZoneTable.TABLE_NAME} s " +
@@ -5215,10 +5320,20 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                     if (!id.isNullOrBlank()) creators.add(id)
                 }
             }
+            readableDatabase.rawQuery(
+                "SELECT DISTINCT ${SafeZoneTable.COL_ASSIGNED_AGENT_ID} FROM ${SafeZoneTable.TABLE_NAME} " +
+                "WHERE ${SafeZoneTable.COL_ASSIGNED_AGENT_ID} IS NOT NULL AND ${SafeZoneTable.COL_ASSIGNED_AGENT_ID} != ''",
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0)
+                    if (!id.isNullOrBlank()) creators.add(id)
+                }
+            }
         } catch (e: Exception) {
             saveSysLog("W", "SAFEZONE_CREATORS", "Failed to query creator agent IDs: ${e.message}")
         }
-        return creators
+        return creators.toList()
     }
     
     // 🛡️ REFERENTIAL INTEGRITY HELPERS: Mission Critical Verification

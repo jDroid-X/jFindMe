@@ -523,9 +523,22 @@ public class AvatarLoader {
 
         int defaultRes = com.jdroidx.jfindme.R.drawable.butterfly;
 
-        if (avatarIdStr == null || avatarIdStr.isEmpty()) {
-            targetView.setImageResource(defaultRes);
+        if (!isGreyMode && deviceId != null && !deviceId.isEmpty() && DevicePresentationResolver.isSelfDevice(context, deviceId)) {
+            bindCurrentUserAvatar(context, targetView);
             return;
+        }
+
+        // [Variables] deviceId, avatarIdStr | [Constants] DEFAULT_AVATAR | [Dependencies] DevicePresentationResolver | [Integration Points] SSOT Avatar Resolution
+        if ((avatarIdStr == null || avatarIdStr.isEmpty()) && deviceId != null && !deviceId.isEmpty()) {
+            avatarIdStr = DevicePresentationResolver.resolveAvatarId(context, deviceId, avatarIdStr);
+        }
+
+        if (avatarIdStr == null || avatarIdStr.isEmpty()) {
+            if (deviceId == null || deviceId.isEmpty() || !DevicePresentationResolver.isSelfDevice(context, deviceId)) {
+                targetView.setImageResource(defaultRes);
+                return;
+            }
+            avatarIdStr = "1";
         }
 
         String devKey = (deviceId != null && !deviceId.isEmpty()) ? deviceId : "GLOBAL";
@@ -549,10 +562,8 @@ public class AvatarLoader {
         }
 
         if (deviceId != null && !deviceId.isEmpty()) {
-            // 🛡️ Self Hardware Identity Anchor: Check custom_photo.png if deviceId matches self
-            String selfAgent = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context);
-            String selfAuth = com.google.firebase.auth.FirebaseAuth.getInstance().getUid();
-            if (deviceId.equals(selfAgent) || (selfAuth != null && deviceId.equals(selfAuth)) || "SELF_USER".equals(deviceId) || "You".equalsIgnoreCase(deviceId)) {
+            // 🛡️ Self Hardware Identity Anchor: Canonical SSOT check for custom_photo.png
+            if (DevicePresentationResolver.isSelfDevice(context, deviceId)) {
                 File selfCustom = new File(context.getFilesDir() + "/avatars", "custom_photo.png");
                 if (selfCustom.exists()) {
                     Bitmap b = decodeSampledBitmapFromFile(selfCustom.getAbsolutePath(), 256);

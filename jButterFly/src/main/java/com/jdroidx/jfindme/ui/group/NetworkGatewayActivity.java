@@ -428,7 +428,8 @@ public class NetworkGatewayActivity extends BaseActivityJava {
             AvatarLoader.bindCurrentUserAvatar(this, ownerAvatarView);
         }
         if (ownerNameView != null) {
-            String nameStr = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, null, RegistryManager.getUserNickname(this));
+            String deviceId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+            String nameStr = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, deviceId, RegistryManager.getUserNickname(this), false);
             ownerNameView.setText("👤 " + nameStr.toUpperCase());
         }
         if (ownerMetaView != null) {
@@ -446,9 +447,11 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        UiArchitect.applyHeader(this, header, "HEADER_MAIN");
-        int pad = getResponsivePaddingQuota();
-        header.setPadding(pad, pad / 2, pad, pad / 2);
+        applyUnifiedHeaderBar(header);
+
+        ImageView backBtn = UiArchitect.createBackTriangleButton(
+                this, v -> getOnBackPressedDispatcher().onBackPressed(), "Back");
+        header.addView(backBtn);
 
         LinearLayout textBlock = new LinearLayout(this);
         textBlock.setOrientation(LinearLayout.VERTICAL);
@@ -469,36 +472,26 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         header.addView(textBlock);
 
-        // Sharing History Audit Action Button
-        ImageView btnHistory = new ImageView(this);
-        btnHistory.setImageResource(android.R.drawable.ic_menu_recent_history);
-        btnHistory.setColorFilter(getGradientOverlayText());
-        int iSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
-        LinearLayout.LayoutParams histLp = new LinearLayout.LayoutParams(iSize, iSize);
-        histLp.setMargins(0, 0, scale(12), 0);
-        btnHistory.setLayoutParams(histLp);
-        btnHistory.setFocusable(true);
-        btnHistory.setClickable(true);
-        btnHistory.setOnClickListener(v -> {
-            triggerHapticFeedback();
-            startActivity(new Intent(this, DeviceSharingActivity.class));
-        });
-        header.addView(btnHistory);
+        // Unified Header Icons: same size (getHeaderIconSize), aligned vertically: History -> Sync -> Help (?)
+        header.addView(UiArchitect.createHeaderActionIcon(
+                this,
+                android.R.drawable.ic_menu_recent_history,
+                "Device Sharing History",
+                v -> {
+                    triggerHapticFeedback();
+                    startActivity(new Intent(this, DeviceSharingActivity.class));
+                }));
 
-        // Compact Refresh Action Button
-        ImageView btnSync = new ImageView(this);
-        btnSync.setImageResource(android.R.drawable.ic_popup_sync);
-        btnSync.setColorFilter(getGradientOverlayText());
-        LinearLayout.LayoutParams syncLp = new LinearLayout.LayoutParams(iSize, iSize);
-        btnSync.setLayoutParams(syncLp);
-        btnSync.setFocusable(true);
-        btnSync.setClickable(true);
-        btnSync.setOnClickListener(v -> {
-            triggerHapticFeedback();
-            initiateCloudSync(forensicAgentId);
-        });
-        header.addView(btnSync);
-        applyFloatingHeaderEndPadding(header);
+        header.addView(UiArchitect.createHeaderActionIcon(
+                this,
+                android.R.drawable.ic_popup_sync,
+                "Refresh Paired Devices",
+                v -> {
+                    triggerHapticFeedback();
+                    initiateCloudSync(forensicAgentId);
+                }));
+
+        UiArchitect.attachHeaderEndControls(this, header);
 
         return header;
     }
@@ -529,8 +522,9 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         details.setPadding(scale(14), 0, 0, 0);
         details.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
-        String nameStr = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, null, RegistryManager.getUserNickname(this));
+        // [Variables] deviceId, nameStr, activeGroup | [Constants] None | [Dependencies] DeviceIdentityHelper, DevicePresentationResolver | [Integration Points] NetworkGatewayActivity Host Card
         String deviceId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+        String nameStr = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, deviceId, RegistryManager.getUserNickname(this), false);
         String activeGroup = getResolvedActiveGroup();
 
         ownerNameView = new TextView(this);
@@ -1261,11 +1255,13 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         ImageView icon = new ImageView(this);
         icon.setImageResource(android.R.drawable.ic_menu_search);
         icon.setColorFilter(getGradientStart());
-        int iSize = scale(28);
+        int iSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int sPad = Math.max(4, iSize / 6);
+        icon.setPadding(sPad, sPad, sPad, sPad);
         bar.addView(icon, new LinearLayout.LayoutParams(iSize, iSize));
 
         EditText etSearch = new EditText(this);
-        etSearch.setHint("Search by name, role, or device ID...");
+        etSearch.setHint("Search by name or device ID...");
         etSearch.setHintTextColor(Color.GRAY);
         etSearch.setTextColor(getTextColor());
         etSearch.setTextSize(scaleText(11.5f));
@@ -1325,17 +1321,9 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         TextView tvSub = new TextView(this);
 
         String myName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, selfAgent, RegistryManager.getUserNickname(this));
-        if (isSelfHost) {
-            tvName.setText("👑 YOU (MASTER GUARDIAN)");
-            tvSub.setText("🟢 ONLINE NOW ● " + myName.toUpperCase());
-        } else {
-            String myRole = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveRoleString(this, selfAgent, null, selfAgent);
-            if (myRole == null || myRole.isEmpty() || "Member".equalsIgnoreCase(myRole)) {
-                myRole = "Device Owner";
-            }
-            tvName.setText("👑 YOU (" + myRole.toUpperCase() + ")");
-            tvSub.setText("🟢 ONLINE NOW ● " + myName.toUpperCase());
-        }
+        // Device Pairing shows ONLY the device name (never role labels)
+        tvName.setText(myName.toUpperCase() + " (YOU)");
+        tvSub.setText("🟢 ONLINE NOW");
         tvName.setTextColor(getTextColor());
         tvName.setTypeface(null, Typeface.BOLD);
         UiArchitect.applyText(this, tvName, "TEXT_TITLE");
@@ -1553,13 +1541,15 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                 children.add(node);
             } else if (isSpouse) {
                 spouses.add(node);
-            } else if (isGuardian || isFamilyMember) {
+            } else if (isFamilyMember) {
+                // Ordinary Family members belong in spouses/family list, NOT Guardians
+                spouses.add(node);
+            } else if (isGuardian) {
                 guardians.add(node);
             } else if (isFriend) {
                 friends.add(node);
             } else {
                 // 🛡️ Unclassified nodes default to Friends, not Guardians.
-                // Only explicit family/guardian/parent/admin roles belong in family section.
                 friends.add(node);
             }
         }
@@ -1593,34 +1583,25 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         rosterContainer.addView(statsCard, sLp);
 
         if (selectedRosterSubTab == ROSTER_SUBTAB_FAMILY) {
-            // Render Root Guardian Anchor for Family tab
+            // Render Owner Device Card for Family tab (Name-only, no role labels)
             rosterContainer.addView(buildRootGuardianAnchor());
 
-            // 1. Co-Guardians & Parents
+            List<Map<String, Object>> pairedFamilyDevices = new ArrayList<>();
+            // Priority Order: Direct Family (Spouses -> Children) first, Guardians last (only if present)
+            pairedFamilyDevices.addAll(spouses);
+            pairedFamilyDevices.addAll(children);
             if (!guardians.isEmpty()) {
-                renderRosterCategoryHeader("👑 CO-GUARDIANS & PARENTS (" + guardians.size() + ")", getGradientStart());
-                for (Map<String, Object> node : guardians) {
+                pairedFamilyDevices.addAll(guardians);
+            }
+
+            if (!pairedFamilyDevices.isEmpty()) {
+                renderRosterCategoryHeader("📱 PAIRED DEVICES (" + pairedFamilyDevices.size() + ")", getGradientStart());
+                for (Map<String, Object> node : pairedFamilyDevices) {
                     rosterContainer.addView(buildMemberCard(node, getGradientStart()));
                 }
             }
 
-            // 2. Spouse Entities
-            if (!spouses.isEmpty()) {
-                renderRosterCategoryHeader("💍 SPOUSE ENTITIES (" + spouses.size() + ")", getGradientStart());
-                for (Map<String, Object> node : spouses) {
-                    rosterContainer.addView(buildMemberCard(node, getGradientStart()));
-                }
-            }
-
-            // 3. Dependent Children & Members
-            if (!children.isEmpty()) {
-                renderRosterCategoryHeader("🧸 DEPENDENT TARGETS / CHILDREN (" + children.size() + ")", getGradientStart());
-                for (Map<String, Object> node : children) {
-                    rosterContainer.addView(buildMemberCard(node, getGradientStart()));
-                }
-            }
-
-            if (guardians.isEmpty() && spouses.isEmpty() && children.isEmpty()) {
+            if (pairedFamilyDevices.isEmpty()) {
                 boolean isFiltered = rosterSearchFilter != null && !rosterSearchFilter.isEmpty();
                 String desc = isFiltered
                         ? "No family members match \"" + rosterSearchFilter + "\". Tap below to clear filter."
@@ -1641,9 +1622,9 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                 rosterContainer.addView(empty);
             }
         } else {
-            // Selected Sub-Tab: FRIENDS
+            // Selected Sub-Tab: FRIENDS (Name-only peer device cards)
             if (!friends.isEmpty()) {
-                renderRosterCategoryHeader("🌐 EXTENDED FRIEND MESH (P2P) (" + friends.size() + ")", getGradientEnd());
+                renderRosterCategoryHeader("📱 PEER DEVICES (" + friends.size() + ")", getGradientEnd());
                 for (Map<String, Object> node : friends) {
                     rosterContainer.addView(buildMemberCard(node, getGradientEnd()));
                 }
@@ -1808,8 +1789,9 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         com.jdroidx.jfindme.utils.DeviceRagEngine.EvaluationResult initRag = 
             com.jdroidx.jfindme.utils.DeviceRagEngine.evaluate(initTs, initBatt, cachedLoc != null && cachedLoc.isSosActive(), isDeleted, false, isPendingUnlink);
 
+        // Device Pairing screen shows ONLY Name + Live Telemetry Status (zero role labels)
         TextView tvStatus = new TextView(this);
-        tvStatus.setText(roleIcon + " " + finalRole + " • " + initRag.getStatusText() + (isTrackingActive ? "" : " (Paused)"));
+        tvStatus.setText(initRag.getStatusText() + (isTrackingActive ? "" : " (Paused)"));
         tvStatus.setTextColor(initRag.getStatusColor());
         card.setAlpha(initRag.getCardAlpha());
         avBg.setStroke(scale(2), initRag.getStrokeColor());
@@ -1818,13 +1800,13 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         card.addView(details);
 
-        // Unified Actions Layout
+        // Unified Actions Layout (Stagewise ICON_TINY so edit/delete icons match owner tile size)
         LinearLayout actionsLayout = new LinearLayout(this);
         actionsLayout.setOrientation(LinearLayout.HORIZONTAL);
         actionsLayout.setGravity(Gravity.CENTER_VERTICAL);
 
-        int actTouchSize = scale(38);
-        int actIconPad = scale(6);
+        int actTouchSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int actIconPad = Math.max(4, actTouchSize / 6);
 
         // Action 1: Settings / Person Details
         ImageView infoBtn = new ImageView(this);
@@ -1991,7 +1973,8 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                     com.jdroidx.jfindme.utils.DeviceRagEngine.EvaluationResult rag = 
                         com.jdroidx.jfindme.utils.DeviceRagEngine.evaluate(ts, batt, isSos, curDeleted, false, curPendingUnlink);
 
-                    tvStatus.setText(finalRoleIcon + " " + finalRole + " • " + rag.getStatusText() + (isTrackingActive ? "" : " (Paused)"));
+                    // Device Pairing keeps cards Name + Live Status only (never displays role labels)
+                    tvStatus.setText(rag.getStatusText() + (isTrackingActive ? "" : " (Paused)"));
                     tvStatus.setTextColor(rag.getStatusColor());
                     card.setAlpha(rag.getCardAlpha());
                     avBg.setStroke(2, rag.getStrokeColor());
@@ -2532,12 +2515,13 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                     runOnUiThread(() -> {
                         if (success) {
                             String activeGroupId = getResolvedActiveGroup();
-                            com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this).updateCitizenRole(
+                            com.jdroidx.jfindme.engine.sync.RoleSyncController.applyRoleChange(
+                                    this,
+                                    activeGroupId,
                                     childId,
                                     finalIsFriend ? "None" : finalChild,
                                     finalIsFriend ? "Friends" : "None",
-                                    finalIsFriend,
-                                    activeGroupId
+                                    finalIsFriend
                             );
                             androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(NetworkGatewayActivity.this)
                                     .sendBroadcast(new Intent("ACTION_ROSTER_REFRESH"));

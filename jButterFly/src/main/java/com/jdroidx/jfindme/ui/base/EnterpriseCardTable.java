@@ -84,17 +84,19 @@ public class EnterpriseCardTable {
         int tintStart = activity.getGradientStart();
         int tintEnd = activity.getGradientEnd();
 
+        int cardColor = activity.getCardColor();
         if (record.useLinearGradient) {
             gd.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
             gd.setColors(new int[]{tintStart, tintEnd});
         } else {
-            gd.setColor(activity.getCardColor());
+            gd.setColor(cardColor);
         }
         
         // 🚀 QA Fix: Global Border Toggle (System Registry)
-        boolean bordersEnabled = activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE).getBoolean("borders_enabled", true);
-        float borderStroke = bordersEnabled ? UiScalingMatrixTable.scaleBorderStroke(stage) : 0f;
-        gd.setStroke((int)borderStroke, tintStart);
+        int borderStroke = UiArchitect.getUnifiedBorderWidth(activity);
+        if (borderStroke > 0) {
+            gd.setStroke(borderStroke, tintStart);
+        }
         
         gd.setCornerRadius(responsiveRadius);
         view.setBackground(gd);

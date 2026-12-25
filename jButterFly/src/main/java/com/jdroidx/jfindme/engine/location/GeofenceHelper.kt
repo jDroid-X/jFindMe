@@ -233,6 +233,10 @@ class GeofenceHelper(private val context: Context) {
 
         for (zone in activeZones) {
             if (!zone.isZoneActive) continue
+            if (!isLocationValidForGeofence(context, zone.lat, zone.lng, null)) {
+                SystemLogger.w(TAG, "syncRegisteredGeofences: Skipping invalid zone coordinates for ${zone.zoneId} (${zone.lat}, ${zone.lng})")
+                continue
+            }
             val reqId = buildHardwareRequestId(zone.zoneId, identity)
             desiredIds.add(reqId)
             addGeofence(reqId, zone.lat, zone.lng, zone.radius.toFloat(), zone.dwellThresholdMinutes, initialTriggerEnter)

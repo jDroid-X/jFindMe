@@ -156,7 +156,8 @@ public class SilentUpdateWorker extends Worker {
                             );
                         }
 
-                        File existingTargetApk = new File(context.getCacheDir(), "update_jfindme.apk");
+                        String targetApkName = ApkInstallerHelper.resolveVersionedApkFileName(remoteCode, targetUrl);
+                        File existingTargetApk = new File(context.getCacheDir(), targetApkName);
                         if (existingTargetApk.exists() && ApkInstallerHelper.isValidApkFile(context, existingTargetApk)) {
                             ApkInstallerHelper.VersionStatus vStatus = ApkInstallerHelper.INSTANCE.checkVersionStatus(context, existingTargetApk);
                             if (vStatus == ApkInstallerHelper.VersionStatus.UPGRADE) {
@@ -171,7 +172,7 @@ public class SilentUpdateWorker extends Worker {
                         }
 
                         SystemLogger.i(TAG, "Initiating background APK streaming from: " + targetUrl);
-                        ApkInstallerHelper.downloadApkInBackground(context, targetUrl, (success, apkFile) -> {
+                        ApkInstallerHelper.downloadApkInBackground(context, targetUrl, remoteCode, (success, apkFile) -> {
                             try {
                                 if (success && apkFile != null) {
                                     ApkInstallerHelper.SignatureStatus sigStatus = ApkInstallerHelper.INSTANCE.checkSignatureMatch(context, apkFile);

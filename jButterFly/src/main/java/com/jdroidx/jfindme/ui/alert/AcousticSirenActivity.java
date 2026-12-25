@@ -86,24 +86,27 @@ public class AcousticSirenActivity extends AppCompatActivity {
         int primaryText = ThemeManager.getContrastTextColor(bgColor);
         int secondaryText = ThemeManager.getContrastSecondaryColor(bgColor);
 
+        int scrPad = UiArchitect.getScreenPaddingPx(this);
+        int cardPad = UiArchitect.getCardPaddingPx(this);
+        int gapPx = UiArchitect.getSectionGapPx(this);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
         root.setBackgroundColor(bgColor);
-        root.setPadding(48, 48, 48, 48);
+        root.setPadding(scrPad, scrPad, scrPad, scrPad);
 
         // Emergency Flashing Icon Card
         LinearLayout iconCard = new LinearLayout(this);
         iconCard.setOrientation(LinearLayout.VERTICAL);
         iconCard.setGravity(Gravity.CENTER);
-        int cardPad = 32;
         iconCard.setPadding(cardPad, cardPad, cardPad, cardPad);
 
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setShape(GradientDrawable.OVAL);
         int sirenFill = Color.parseColor("#DC2626"); // Crimson Red
         cardBg.setColor(sirenFill);
-        cardBg.setStroke(8, Color.parseColor("#FCA5A5"));
+        cardBg.setStroke(Math.max(2, UiArchitect.getUnifiedBorderWidth(this)), Color.parseColor("#FCA5A5"));
         iconCard.setBackground(cardBg);
 
         ImageView sirenIcon = new ImageView(this);
@@ -115,17 +118,19 @@ public class AcousticSirenActivity extends AppCompatActivity {
 
         root.addView(iconCard);
 
-        // Title
+        // Title (Contrast-verified against active Light/Dark theme background)
         TextView tvTitle = new TextView(this);
         tvTitle.setText(getString(com.jdroidx.jfindme.R.string.title_acousticsiren_acoustic_siren_active));
-        tvTitle.setTextColor(Color.parseColor("#EF4444"));
+        tvTitle.setTextColor(ThemeManager.isLightColor(bgColor)
+                ? Color.parseColor("#B91C1C")
+                : Color.parseColor("#FCA5A5"));
         tvTitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_HEADER"));
         tvTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         tvTitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        titleParams.topMargin = 36;
+        titleParams.topMargin = gapPx;
         root.addView(tvTitle, titleParams);
 
         // Subtitle / Initiator

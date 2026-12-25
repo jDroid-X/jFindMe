@@ -575,11 +575,14 @@ object ProfilePermissionsManager {
                     requestMandatoryBatch(activity, requestCode)
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val bgCode = if (requestCode == RC_SINGLE_GATE) RC_BACKGROUND_LOC else requestCode
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                    val prefs = activity.getSharedPreferences(PREF_REGISTRY, Context.MODE_PRIVATE)
+                    val shouldFallbackToSettings = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                         !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_BACKGROUND_LOCATION) &&
-                        activity.getSharedPreferences(PREF_REGISTRY, Context.MODE_PRIVATE).getBoolean("pref_bg_loc_was_granted", false)) {
+                        (prefs.getBoolean("pref_bg_loc_was_granted", false) || prefs.getBoolean("pref_bg_loc_requested_once", false))
+                    if (shouldFallbackToSettings) {
                         openAppDetailsSettings(activity)
                     } else {
+                        prefs.edit().putBoolean("pref_bg_loc_requested_once", true).apply()
                         ActivityCompat.requestPermissions(
                             activity,
                             arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION),

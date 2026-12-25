@@ -121,7 +121,10 @@ public class DashboardTileTable {
         
         if (record.usesDynamicTheme) {
             bg.setColor(activity.getCardColor());
-            bg.setStroke(2, tintStart);
+            int strokePx = UiArchitect.getSubtleBorderWidth(activity);
+            if (strokePx > 0) {
+                bg.setStroke(strokePx, tintStart);
+            }
         } else {
             bg.setColor(record.fallbackColor);
         }

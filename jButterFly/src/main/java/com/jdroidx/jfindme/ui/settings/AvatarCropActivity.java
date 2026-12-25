@@ -79,6 +79,16 @@ public class AvatarCropActivity extends BaseActivityJava {
         root.addView(rotateBtn);
 
         root.addView(saveBtn);
+
+        // Unified 3D Back Triangle overlay at top-start
+        android.widget.ImageView backBtn = com.jdroidx.jfindme.ui.base.UiArchitect.createBackTriangleButton(
+                this, v -> finish(), "Back");
+        int backSz = com.jdroidx.jfindme.ui.base.UiArchitect.getHeaderIconSize(this);
+        int backMargin = com.jdroidx.jfindme.ui.base.UiArchitect.getScreenPaddingPx(this);
+        FrameLayout.LayoutParams backLp = new FrameLayout.LayoutParams(backSz, backSz);
+        backLp.gravity = Gravity.TOP | Gravity.START;
+        backLp.setMargins(backMargin, backMargin, 0, 0);
+        root.addView(backBtn, backLp);
         return root;
     }
     
@@ -231,9 +241,12 @@ public class AvatarCropActivity extends BaseActivityJava {
                     fosAgent.flush(); fosAgent.close();
                 }
                 
-                // 🚀 QA Fix: Atomic Preference Sync (Set to Custom Identity -1)
+                // 🚀 QA Fix: Atomic Preference Sync (Set to Custom Identity -1 & sync equipped_vrm_string)
                 android.content.SharedPreferences prefs = getContext().getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE);
-                prefs.edit().putInt("equipped_avatar_id", -1).apply();
+                prefs.edit()
+                    .putInt("equipped_avatar_id", -1)
+                    .putString("equipped_vrm_string", cf.getAbsolutePath())
+                    .apply();
                 
                 String nickname = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(getContext());
                 
@@ -278,6 +291,7 @@ public class AvatarCropActivity extends BaseActivityJava {
                 );
 
                 com.jdroidx.jfindme.utils.AvatarLoader.clearCache();
+                com.jdroidx.jfindme.engine.map.MultiMarkerEngine.invalidateDevice(agentId);
                 
                 setResult(RESULT_OK);
                 finish();

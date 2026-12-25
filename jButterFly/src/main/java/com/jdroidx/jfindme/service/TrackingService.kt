@@ -39,7 +39,7 @@ class TrackingService : Service() {
     private var batteryReceiver: BroadcastReceiver? = null
     private var cpuWakeLock: android.os.PowerManager.WakeLock? = null
     private var syncListener: ValueEventListener? = null
-    private var parentGeofenceAlertListener: ValueEventListener? = null
+    private val parentGeofenceAlertListeners = java.util.concurrent.ConcurrentHashMap<String, Pair<DatabaseReference, ValueEventListener>>()
     private val processedParentGeofenceEventIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var parentGeofenceListenerArmedAtMs: Long = 0L
     private var butterflyRef: DatabaseReference? = null
@@ -51,6 +51,7 @@ class TrackingService : Service() {
     private var batteryPingJob: kotlinx.coroutines.Job? = null
     private var lastPulseTime = 0L
     @Volatile private var lastUploadedLocation: android.location.Location? = null
+    @Volatile private var pendingOutlierLocation: android.location.Location? = null
     @Volatile private var lastLocationFixEpoch: Long = 0L
     @Volatile private var lastPresencePulseEpoch: Long = 0L
     @Volatile private var isInsideSafeZoneDwell: Boolean = false
@@ -289,6 +290,31 @@ class TrackingService : Service() {
                 return@LocationEngine
             }
 
+            // 🛡️ Universal Anti-Jump / Cell-Tower Outlier Filter
+            // Reject single-sample coarse teleports (implied speed > 60 m/s & poor/missing accuracy)
+            // unless a second consecutive fix agrees within 300 m. Never blocks SOS.
+            val prevFix = lastUploadedLocation
+            if (prevFix != null && !isSos && lastLocationFixEpoch > 0L) {
+                val elapsedSec = maxOf(1f, (currentTime - lastLocationFixEpoch) / 1000f)
+                val impliedSpeedMps = distMoved / elapsedSec
+                val hasPoorOrMissingAccuracy = !smoothedLocation.hasAccuracy() || smoothedLocation.accuracy <= 0f || smoothedLocation.accuracy > 150f
+                if (impliedSpeedMps > 60f && hasPoorOrMissingAccuracy) {
+                    val pending = pendingOutlierLocation
+                    if (pending != null && pending.distanceTo(smoothedLocation) <= 300f) {
+                        SystemLogger.w(TAG, "OUTLIER_JUMP_CONFIRMED: 2 consecutive fixes agree (dist=${distMoved.toInt()}m, speed=${impliedSpeedMps.toInt()}m/s). Accepting.")
+                        pendingOutlierLocation = null
+                    } else {
+                        pendingOutlierLocation = android.location.Location(smoothedLocation)
+                        SystemLogger.w(TAG, "OUTLIER_JUMP_REJECTED: Coarse single-sample teleport blocked (dist=${distMoved.toInt()}m, speed=${impliedSpeedMps.toInt()}m/s, acc=${smoothedLocation.accuracy}m).")
+                        return@LocationEngine
+                    }
+                } else {
+                    pendingOutlierLocation = null
+                }
+            } else {
+                pendingOutlierLocation = null
+            }
+
             // Kinematic movement (> 15m) or Emergency SOS: Update anchor and continue through adaptive throttle
             lastUploadedLocation = android.location.Location(smoothedLocation)
             lastLocationFixEpoch = currentTime
@@ -398,9 +424,7 @@ class TrackingService : Service() {
                 // Target identity guard: skip zones explicitly assigned only to other devices
                 val targetRaw = zone.assignedName.trim()
                 if (targetRaw.isNotEmpty() &&
-                    !targetRaw.equals("ALL CONNECTED DEVICES", ignoreCase = true) &&
-                    !targetRaw.equals("ALL FAMILY SAFEZONE DEVICES", ignoreCase = true) &&
-                    !targetRaw.equals("ALL PAIRED DEVICES", ignoreCase = true)
+                    !com.jdroidx.jfindme.engine.security.PrivacyEngine.isWildcardSafeZoneTarget(targetRaw)
                 ) {
                     val myUid = FirebaseAuth.getInstance().uid ?: ""
                     val tokens = targetRaw.split(",").map { it.trim() }
@@ -703,6 +727,10 @@ class TrackingService : Service() {
                             }
                         }
                         snapshot.ref.removeValue()
+                    } else if (action == "ROLE_SYNC") {
+                        val peerId = snapshot.child("peer_id").getValue(String::class.java) ?: ""
+                        processIncomingRoleSyncSnapshot(applicationContext, localAgentId, snapshot)
+                        snapshot.ref.removeValue()
                     } else if (action == "UNLINK") {
                         val fromAgent = snapshot.child("from_agent").getValue(String::class.java) ?: ""
                         val isCanonical = com.jdroidx.jfindme.utils.DeviceIdentityHelper.isCanonicalRosterId(fromAgent)
@@ -872,6 +900,10 @@ class TrackingService : Service() {
                                 SystemLogger.e(TAG, "Failed to process remote DEVICE_SYNC: ${e.message}")
                             }
                         }
+                        snapshot.ref.removeValue()
+                    } else if (action == "ROLE_SYNC") {
+                        val peerId = snapshot.child("peer_id").getValue(String::class.java) ?: ""
+                        processIncomingRoleSyncSnapshot(applicationContext, localAgentId, snapshot)
                         snapshot.ref.removeValue()
                     } else if (action == "UNLINK") {
                         val fromAgent = snapshot.child("from_agent").getValue(String::class.java) ?: ""
@@ -1660,31 +1692,58 @@ class TrackingService : Service() {
                     val startTime = FirebaseComm.safeLong(zSnap.child("startTime"))?.toInt() ?: 0
                     val endTime = FirebaseComm.safeLong(zSnap.child("endTime"))?.toInt() ?: 2359
                     val activeDays = zSnap.child("activeDays").getValue(String::class.java) ?: "0,1,2,3,4,5,6"
-                    val dwellMin = FirebaseComm.safeLong(zSnap.child("dwellMinutes"))?.toInt() ?: 0
-                    val polyJson = zSnap.child("polygonPoints").getValue(String::class.java) ?: ""
+                    val dwellMin = (FirebaseComm.safeLong(zSnap.child("dwell_minutes"))
+                        ?: FirebaseComm.safeLong(zSnap.child("dwellMinutes")))?.toInt() ?: 0
+                    val polyJson = zSnap.child("polygon_points").getValue(String::class.java)
+                        ?: zSnap.child("polygonPoints").getValue(String::class.java) ?: ""
+                    val creatorUid = zSnap.child("created_by").getValue(String::class.java).orEmpty()
+                    val creatorAgentId = zSnap.child("creator_agent_id").getValue(String::class.java).orEmpty()
+                    val isCreatedBySelf = (creatorUid.isNotBlank() && creatorUid.equals(myUid, ignoreCase = true)) ||
+                        (creatorAgentId.isNotBlank() && FirebaseComm.sanitizePathKey(creatorAgentId).equals(FirebaseComm.sanitizePathKey(myAgentId), ignoreCase = true))
 
                     val targets = assignedName.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                    val isAssignedToMe = targets.isEmpty() || targets.any { t ->
-                        t.equals("ALL CONNECTED DEVICES", ignoreCase = true) ||
-                        t.equals("ALL FAMILY SAFEZONE DEVICES", ignoreCase = true) ||
-                        t.equals("ALL PAIRED DEVICES", ignoreCase = true) ||
+                    val isDirectMatch = targets.any { t ->
                         t.equals(myUid, ignoreCase = true) ||
                         t.equals(myAgentId, ignoreCase = true) ||
                         t.equals(myHwUid, ignoreCase = true) ||
                         t.equals(myRawId, ignoreCase = true) ||
                         t.equals(userName, ignoreCase = true)
                     }
+                    val isWildcardMatch = targets.isEmpty() || targets.any { t ->
+                        com.jdroidx.jfindme.engine.security.PrivacyEngine.isWildcardSafeZoneTarget(t)
+                    }
+                    val isWildcardAuthorized = if (isWildcardMatch && !isCreatedBySelf && creatorAgentId.isNotBlank()) {
+                        val cleanCreator = FirebaseComm.sanitizePathKey(creatorAgentId)
+                        repo.getConnectedDeviceIds(FirebaseComm.sanitizePathKey(myAgentId)).any {
+                            it.equals(creatorAgentId, true) || it.equals(cleanCreator, true)
+                        } && com.jdroidx.jfindme.engine.security.PrivacyEngine.isCapabilityAllowedForPeer(
+                            applicationContext,
+                            cleanCreator,
+                            com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GEOFENCE
+                        )
+                    } else isWildcardMatch
+                    val isAssignedToMe = isDirectMatch || isWildcardAuthorized
+
+                    // 🛡️ DATA-BREACH ISOLATION: Do NOT persist unassigned third-party zone coordinates locally
+                    if (!isAssignedToMe && !isCreatedBySelf) {
+                        cloudZoneIds.remove(zId)
+                        continue
+                    }
 
                     val cv = android.content.ContentValues().apply {
                         put("zone_id", zId); put("name", zName); put("lat", lat); put("lng", lng)
-                        put("radius", rad); put("assigned_name", assignedName)
+                        put("radius", rad); put("target", assignedName)
+                        if (creatorAgentId.isNotBlank() || creatorUid.isNotBlank()) {
+                            put("created_by", creatorAgentId.ifBlank { creatorUid })
+                        }
                         put("start_time", startTime); put("end_time", endTime); put("active_days", activeDays)
                         put("dwell_minutes", dwellMin); put("polygon_points", polyJson)
                         put("flag_a", if (alertsEnabled) 1 else 0)
-                        put("flag_b", if (isZoneActive && isAssignedToMe) 1 else 0)
-                        put("sync_status", if (isAssignedToMe) "AUTO_ACCEPTED" else "UNASSIGNED")
+                        put("flag_b", if (isZoneActive && (isAssignedToMe || isCreatedBySelf)) 1 else 0)
+                        put("sync_status", if (isAssignedToMe) "AUTO_ACCEPTED" else "CREATOR_ONLY")
                     }
                     repo.saveSafeZone(cv)
+                    setupParentGeofenceAlertListener()
 
                     if (isZoneActive && isAssignedToMe) {
                         activeAssignedZones.add(
@@ -1747,6 +1806,7 @@ class TrackingService : Service() {
                 if (!polyJson.isNullOrBlank()) v.put("polygon_points", polyJson)
                 if (!resolvedCreator.isNullOrBlank()) v.put("created_by", FirebaseComm.sanitizePathKey(resolvedCreator))
                 repo.saveSafeZone(v)
+                setupParentGeofenceAlertListener()
 
                 val helper = GeofenceHelper(this@TrackingService)
                 val myUid = FirebaseAuth.getInstance().uid
@@ -1807,79 +1867,102 @@ class TrackingService : Service() {
         val catchupWindowMs = RegistryManager.getGeofenceCatchupWindowMs(applicationContext)
         val regPrefs = getSharedPreferences("system_registry", Context.MODE_PRIVATE)
         val persistedCursor = regPrefs.getLong("LAST_PARENT_GEOFENCE_EVT_TS", 0L)
-        parentGeofenceListenerArmedAtMs = if (persistedCursor > 0L) {
-            minOf(persistedCursor, System.currentTimeMillis() - catchupWindowMs)
-        } else {
-            System.currentTimeMillis() - catchupWindowMs
+        if (parentGeofenceListenerArmedAtMs == 0L) {
+            parentGeofenceListenerArmedAtMs = if (persistedCursor > 0L) {
+                minOf(persistedCursor, System.currentTimeMillis() - catchupWindowMs)
+            } else {
+                System.currentTimeMillis() - catchupWindowMs
+            }
         }
 
-        val geofencingRef = FirebaseComm.getGeofencingSafeZonesRef(cleanHostCode)
-        parentGeofenceAlertListener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                if (!snapshot.exists()) return
-                val policy = com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(applicationContext)
-                if (!policy.isGeofenceAllowed()) return
+        val db = DeviceRepository.getInstance(applicationContext)
+        val creatorIds = linkedSetOf(cleanHostCode).apply {
+            db.getAllSafeZoneCreatorAgentIds().forEach { id ->
+                if (id.isNotBlank()) add(FirebaseComm.sanitizePathKey(id))
+            }
+        }
 
-                val db = DeviceRepository.getInstance(applicationContext)
-                val prefs = getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+        for (creatorCode in creatorIds) {
+            if (parentGeofenceAlertListeners.containsKey(creatorCode)) continue
+            val geofencingRef = FirebaseComm.getGeofencingSafeZonesRef(creatorCode)
+            val listener = object : ValueEventListener {
+                override fun onDataChange(snapshot: DataSnapshot) {
+                    if (!snapshot.exists()) return
+                    val policy = com.jdroidx.jfindme.engine.alert.NotificationPolicyController.getInstance(applicationContext)
+                    if (!policy.isGeofenceAllowed()) return
 
-                var maxProcessedTs = prefs.getLong("LAST_PARENT_GEOFENCE_EVT_TS", 0L)
-                for (zoneSnap in snapshot.children) {
-                    val zoneId = zoneSnap.key ?: continue
-                    val fallbackZoneName = zoneSnap.child("zone_name").getValue(String::class.java) ?: zoneId
-                    val devicesSnap = zoneSnap.child("connected_devices")
-                    for (devSnap in devicesSnap.children) {
-                        val targetCode = devSnap.key ?: continue
-                        if (targetCode.equals(cleanHostCode, ignoreCase = true)) continue
-                        val fallbackDevName = devSnap.child("device_name").getValue(String::class.java) ?: targetCode
-                        val notifSnap = devSnap.child("notifications")
-                        for (dateSnap in notifSnap.children) {
-                            for (evtSnap in dateSnap.children) {
-                                val evtKey = evtSnap.key ?: continue
-                                if (!processedParentGeofenceEventIds.add(evtKey)) continue
+                    val prefs = getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                    var maxProcessedTs = prefs.getLong("LAST_PARENT_GEOFENCE_EVT_TS", 0L)
+                    for (zoneSnap in snapshot.children) {
+                        val zoneId = zoneSnap.key ?: continue
+                        val targetCsv = zoneSnap.child("target").getValue(String::class.java)
+                            ?: zoneSnap.child("assigned_name").getValue(String::class.java) ?: ""
+                        val devicesSnap = zoneSnap.child("connected_devices")
+                        val hasSelf = devicesSnap.hasChild(cleanHostCode)
+                        if (!com.jdroidx.jfindme.engine.security.PrivacyEngine.canAccessSafeZoneNode(
+                                applicationContext, cleanHostCode, creatorCode, zoneId, targetCsv, hasSelf
+                            )) {
+                            continue
+                        }
+                        val zoneAlertsEnabled = zoneSnap.child("alerts_enabled").getValue(Boolean::class.java) ?: true
+                        val zoneActive = zoneSnap.child("isZoneActive").getValue(Boolean::class.java) ?: true
+                        if (!zoneAlertsEnabled || !zoneActive) continue
 
-                                val ts = FirebaseComm.safeLong(evtSnap.child("timestamp")) ?: 0L
-                                if (ts < parentGeofenceListenerArmedAtMs) continue
-                                if (ts > maxProcessedTs) maxProcessedTs = ts
+                        val fallbackZoneName = zoneSnap.child("zone_name").getValue(String::class.java) ?: zoneId
+                        for (devSnap in devicesSnap.children) {
+                            val targetCode = devSnap.key ?: continue
+                            if (targetCode.equals(cleanHostCode, ignoreCase = true)) continue
+                            val devAlertsEnabled = devSnap.child("alerts_enabled").getValue(Boolean::class.java) ?: true
+                            if (!devAlertsEnabled) continue
+                            val fallbackDevName = devSnap.child("device_name").getValue(String::class.java) ?: targetCode
+                            val notifSnap = devSnap.child("notifications")
+                            for (dateSnap in notifSnap.children) {
+                                for (evtSnap in dateSnap.children) {
+                                    val evtKey = evtSnap.key ?: continue
+                                    if (!processedParentGeofenceEventIds.add(evtKey)) continue
 
-                                val transition = evtSnap.child("transition").getValue(String::class.java) ?: "EVENT"
-                                val transitionName = when {
-                                    transition.contains("ENTER", ignoreCase = true) || transition.equals("IN", ignoreCase = true) -> "ENTERED"
-                                    transition.contains("DWELL", ignoreCase = true) -> "DWELLING"
-                                    else -> "EXITED"
+                                    val ts = FirebaseComm.safeLong(evtSnap.child("timestamp")) ?: 0L
+                                    if (ts < parentGeofenceListenerArmedAtMs) continue
+                                    if (ts > maxProcessedTs) maxProcessedTs = ts
+
+                                    val transition = evtSnap.child("transition").getValue(String::class.java) ?: "EVENT"
+                                    val transitionName = when {
+                                        transition.contains("ENTER", ignoreCase = true) || transition.equals("IN", ignoreCase = true) -> "ENTERED"
+                                        transition.contains("DWELL", ignoreCase = true) -> "DWELLING"
+                                        else -> "EXITED"
+                                    }
+                                    val targetName = evtSnap.child("target_name").getValue(String::class.java) ?: fallbackDevName
+                                    val zoneName = evtSnap.child("zone_name").getValue(String::class.java) ?: fallbackZoneName
+
+                                    // Dormancy dedup aligned with FCMService (collision-free sanitized keys)
+                                    val targetKey = FirebaseComm.sanitizePathKey(targetCode)
+                                    val zoneIdKey = FirebaseComm.sanitizePathKey(zoneId)
+                                    val fcmKey = "FCM_ZONE_STATE_${targetKey}_${zoneIdKey}"
+                                    val lastState = prefs.getString(fcmKey, null)
+                                    if (lastState != null && lastState.equals(transitionName, ignoreCase = true)) continue
+                                    prefs.edit().putString(fcmKey, transitionName).apply()
+
+                                    AlertManager.showGeofenceNotification(
+                                        applicationContext,
+                                        zoneName,
+                                        transitionName,
+                                        targetName,
+                                        if (ts > 0L) ts else System.currentTimeMillis()
+                                    )
+                                    db.saveGeofenceLog(targetCode, targetName, zoneId, zoneName, transitionName)
                                 }
-                                val targetName = evtSnap.child("target_name").getValue(String::class.java) ?: fallbackDevName
-                                val zoneName = evtSnap.child("zone_name").getValue(String::class.java) ?: fallbackZoneName
-                                val timeStr = evtSnap.child("time").getValue(String::class.java) ?: ""
-                                val dateStr = evtSnap.child("date").getValue(String::class.java) ?: ""
-
-                                // Dormancy dedup aligned with FCMService (collision-free sanitized keys)
-                                val targetKey = FirebaseComm.sanitizePathKey(targetCode)
-                                val zoneIdKey = FirebaseComm.sanitizePathKey(zoneId)
-                                val fcmKey = "FCM_ZONE_STATE_${targetKey}_${zoneIdKey}"
-                                val lastState = prefs.getString(fcmKey, null)
-                                if (lastState != null && lastState.equals(transitionName, ignoreCase = true)) continue
-                                prefs.edit().putString(fcmKey, transitionName).apply()
-
-                                AlertManager.showGeofenceNotification(
-                                    applicationContext,
-                                    zoneName,
-                                    transitionName,
-                                    targetName,
-                                    if (ts > 0L) ts else System.currentTimeMillis()
-                                )
-                                db.saveGeofenceLog(targetCode, targetName, zoneId, zoneName, transitionName)
                             }
                         }
                     }
+                    if (maxProcessedTs > prefs.getLong("LAST_PARENT_GEOFENCE_EVT_TS", 0L)) {
+                        prefs.edit().putLong("LAST_PARENT_GEOFENCE_EVT_TS", maxProcessedTs).apply()
+                    }
                 }
-                if (maxProcessedTs > prefs.getLong("LAST_PARENT_GEOFENCE_EVT_TS", 0L)) {
-                    prefs.edit().putLong("LAST_PARENT_GEOFENCE_EVT_TS", maxProcessedTs).apply()
-                }
+                override fun onCancelled(error: DatabaseError) {}
             }
-            override fun onCancelled(error: DatabaseError) {}
+            parentGeofenceAlertListeners[creatorCode] = Pair(geofencingRef, listener)
+            geofencingRef.addValueEventListener(listener)
         }
-        geofencingRef.addValueEventListener(parentGeofenceAlertListener!!)
     }
 
     // [Variables] filter, batteryReceiver, level, isCharging, lowThresh, recoveryThresh, isSosActive, isBurstActive, isButterflyApproaching, canThrottle | [Constants] ACTION_BATTERY_CHANGED, pref_low_battery_threshold, is_sos_active | [Dependencies] IntentFilter, BroadcastReceiver, RegistryManager, ButterflyPointEngine | [Integration Points] TrackingService, applyOsPowerSavePolicy
@@ -2301,13 +2384,10 @@ class TrackingService : Service() {
                     .removeEventListener(listener)
             }
         }
-        parentGeofenceAlertListener?.let { listener ->
-            val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
-            if (FirebaseComm.isAgentIdValid(myAgentId)) {
-                FirebaseComm.getGeofencingSafeZonesRef(FirebaseComm.sanitizePathKey(myAgentId))
-                    .removeEventListener(listener)
-            }
+        parentGeofenceAlertListeners.values.forEach { (ref, listener) ->
+            ref.removeEventListener(listener)
         }
+        parentGeofenceAlertListeners.clear()
 
         // 🔊 ACOUSTIC BEACON & LOCATE CLEANUP: Remove remote command listener
         val localAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
@@ -2357,6 +2437,59 @@ class TrackingService : Service() {
         @Volatile
         var lastServiceTickEpoch: Long = 0L
 
+        @JvmStatic
+        fun processIncomingRoleSyncSnapshot(context: Context, localAgentId: String, snapshot: DataSnapshot): Boolean {
+            if (!snapshot.exists()) return false
+            val action = snapshot.child("action").getValue(String::class.java)
+                ?: snapshot.child("command").getValue(String::class.java)
+            if (action != "ROLE_SYNC") return false
+
+            val peerId = snapshot.child("peer_id").getValue(String::class.java) ?: ""
+            val myNewRole = snapshot.child("my_role").getValue(String::class.java) ?: ""
+            val peerNewRole = snapshot.child("peer_role").getValue(String::class.java) ?: ""
+            val isFriendFlag = snapshot.child("is_friend").getValue(Boolean::class.java)
+                ?: com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(myNewRole)
+            val groupId = snapshot.child("group_id").getValue(String::class.java)
+                ?: RegistryManager.getEffectiveActiveGroup(context)
+            val cmdTs = FirebaseComm.safeLong(snapshot.child("epoch_ms"))
+                ?: FirebaseComm.safeLong(snapshot.child("timestamp"))
+                ?: System.currentTimeMillis()
+            val isFreshRoleSync = (cmdTs <= 0L) || (Math.abs(System.currentTimeMillis() - cmdTs) < 300000L)
+            if (isFreshRoleSync) {
+                try {
+                    val sLocalDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
+                    if (myNewRole.isNotBlank()) {
+                        val famR = if (isFriendFlag) "None" else myNewRole
+                        val frR = if (isFriendFlag) myNewRole else "None"
+                        sLocalDb.updateCitizenRole(localAgentId, famR, frR, isFriendFlag, groupId, cmdTs)
+                        if (isFriendFlag) RegistryManager.setRoleFriend(context, myNewRole)
+                        else RegistryManager.setRoleFamily(context, myNewRole)
+                    }
+                    if (peerId.isNotBlank() && peerNewRole.isNotBlank()) {
+                        val pIsFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(peerNewRole)
+                        sLocalDb.updateCitizenRole(
+                            peerId,
+                            if (pIsFriend) "None" else peerNewRole,
+                            if (pIsFriend) peerNewRole else "None",
+                            pIsFriend,
+                            groupId,
+                            cmdTs
+                        )
+                    }
+                    val refreshIntent = android.content.Intent("com.jdroidx.jfindme.ACTION_MASTER_DATA_UPDATED").apply {
+                        setPackage(context.packageName)
+                        putExtra("category", "ROSTER")
+                        putExtra("EXTRA_CATEGORY", "ROSTER")
+                    }
+                    context.sendBroadcast(refreshIntent)
+                    SystemLogger.i(TAG, "🔄 ROLE_SYNC applied: selfRole=$myNewRole, peerId=$peerId, peerRole=$peerNewRole, ts=$cmdTs")
+                } catch (e: Exception) {
+                    SystemLogger.e(TAG, "Failed to process ROLE_SYNC: ${e.message}")
+                }
+            }
+            return true
+        }
+
         /**
          * 🛡️ SSOT DEVICE_SYNC Processor: Shared by TrackingService (real-time) and StealthAlarmSentinelEngine (scheduled wakeups)
          */
@@ -2365,6 +2498,11 @@ class TrackingService : Service() {
             if (!snapshot.exists()) return false
             val action = snapshot.child("action").getValue(String::class.java)
                 ?: snapshot.child("command").getValue(String::class.java)
+            if (action == "ROLE_SYNC") {
+                val handled = processIncomingRoleSyncSnapshot(context, localAgentId, snapshot)
+                if (handled) snapshot.ref.removeValue()
+                return handled
+            }
             if (action != "DEVICE_SYNC" && action != "DEVICE_SHARING_SYNC") return false
 
             val peerId = snapshot.child("peer_id").getValue(String::class.java) ?: ""

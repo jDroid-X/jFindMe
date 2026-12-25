@@ -33,11 +33,20 @@ public class AboutActivity extends BaseActivityJava {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(getPrimaryColor());
         root.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        // Unified Standard Header with 3D Back Triangle
+        LinearLayout header = com.jdroidx.jfindme.ui.base.UiArchitect.createStandardScreenHeader(
+                this,
+                "ABOUT jFIND-ME",
+                "Enterprise Tracking Engine • Release Architecture",
+                v -> getOnBackPressedDispatcher().onBackPressed());
+        root.addView(header);
         
+        int scrPad = com.jdroidx.jfindme.ui.base.UiArchitect.getScreenPaddingPx(this);
         ScrollView scroll = new ScrollView(this);
-        scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
         scroll.setClipToPadding(false);
-        scroll.setPadding(40, 80, 40, 80);
+        scroll.setPadding(scrPad, scrPad, scrPad, scrPad * 2);
 
         LinearLayout master = new LinearLayout(this);
         master.setOrientation(LinearLayout.VERTICAL);
@@ -47,7 +56,7 @@ public class AboutActivity extends BaseActivityJava {
         ImageView logo = new ImageView(this);
         logo.setImageResource(android.R.drawable.ic_dialog_info); 
         logo.setColorFilter(getGradientStart()); // Overridden mathematically by current Theme
-        int lSize = scale(100);
+        int lSize = com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveIconSize(this, "ICON_LARGE");
         master.addView(logo, new LinearLayout.LayoutParams(lSize, lSize));
 
         // Enterprise Title
@@ -109,15 +118,19 @@ public class AboutActivity extends BaseActivityJava {
     private View buildDetailCard(String titleStr, String descStr) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(45, 40, 45, 40);
+        int cardPad = com.jdroidx.jfindme.ui.base.UiArchitect.getCardPaddingPx(this);
+        int gapPx = com.jdroidx.jfindme.ui.base.UiArchitect.getSectionGapPx(this);
+        card.setPadding(cardPad, cardPad, cardPad, cardPad);
         
         android.graphics.drawable.GradientDrawable glass = new android.graphics.drawable.GradientDrawable();
-        glass.setCornerRadius(30f);
-        glass.setColor(getCardColor());
+        glass.setCornerRadius(com.jdroidx.jfindme.ui.base.UiArchitect.getResolvedRadius(this, 24f));
+        int surface = getCardColor();
+        glass.setColor(surface);
+        com.jdroidx.jfindme.ui.base.UiArchitect.applyUnifiedCardStroke(this, glass, getGradientStart());
         card.setBackground(glass);
         
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, 0, 0, 40);
+        lp.setMargins(0, 0, 0, gapPx);
         card.setLayoutParams(lp);
 
         TextView t = new TextView(this);
@@ -129,10 +142,10 @@ public class AboutActivity extends BaseActivityJava {
 
         TextView d = new TextView(this);
         d.setText(descStr);
-        d.setTextColor(getTextColor());
-        d.setAlpha(0.85f);
+        d.setTextColor(com.jdroidx.jfindme.ui.base.ThemeManager.getContrastTextColor(surface));
+        d.setAlpha(0.88f);
         d.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
-        d.setPadding(0, 20, 0, 0); // Spacer between title and paragraph natively
+        d.setPadding(0, scale(8), 0, 0); // Spacer between title and paragraph natively
         card.addView(d);
 
         return card;
@@ -141,13 +154,16 @@ public class AboutActivity extends BaseActivityJava {
     private View buildActionButton(String titleStr, String subStr, View.OnClickListener listener) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(40, 30, 40, 30);
+        int cardPad = com.jdroidx.jfindme.ui.base.UiArchitect.getCardPaddingPx(this);
+        int gapPx = com.jdroidx.jfindme.ui.base.UiArchitect.getSectionGapPx(this);
+        row.setPadding(cardPad, cardPad, cardPad, cardPad);
         
         android.graphics.drawable.GradientDrawable glass = new android.graphics.drawable.GradientDrawable();
-        glass.setCornerRadius(20f);
+        glass.setCornerRadius(com.jdroidx.jfindme.ui.base.UiArchitect.getResolvedRadius(this, 20f));
         // Emulate a sleek interactive tactile button array matching the Custom Global Theme mathematically!
         glass.setColor(Color.parseColor("#1A" + String.format("%06X", (0xFFFFFF & getGradientStart()))));
-        glass.setStroke(3, getGradientStart());
+        int strokePx = Math.max(2, com.jdroidx.jfindme.ui.base.UiArchitect.getSubtleBorderWidth(this));
+        glass.setStroke(strokePx, getGradientStart());
         
         row.setBackground(glass);
         row.setClickable(true);
@@ -156,7 +172,7 @@ public class AboutActivity extends BaseActivityJava {
         applyAccessibility(row, titleStr);
         
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, 0, 0, 30);
+        lp.setMargins(0, 0, 0, gapPx);
         row.setLayoutParams(lp);
 
         TextView t = new TextView(this);

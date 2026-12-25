@@ -38,32 +38,23 @@ public class HelpSupportActivity extends BaseActivityJava {
         mainRoot.setOrientation(LinearLayout.VERTICAL);
         mainRoot.setBackgroundColor(getPrimaryColor());
 
-        // Header
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header);
-
-        TextView title = new TextView(this);
-        title.setText("HELP & SUPPORT HUB");
-        title.setTextColor(getGradientOverlayText());
-        title.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_HEADER"));
-        title.setTypeface(null, Typeface.BOLD);
-        header.addView(title);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Official Documentation & 24/7 Diagnostics Line");
-        subtitle.setTextColor(getGradientOverlayText());
-        subtitle.setAlpha(0.8f);
-        subtitle.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
-        header.addView(subtitle);
+        // Header (SSOT Unified Standard Header with 3D Back Triangle)
+        LinearLayout header = com.jdroidx.jfindme.ui.base.UiArchitect.createStandardScreenHeader(
+                this,
+                "HELP & SUPPORT HUB",
+                "Official Documentation & 24/7 Diagnostics Line",
+                v -> getOnBackPressedDispatcher().onBackPressed());
 
         mainRoot.addView(header);
         
         // Body Wrapper
+        int scrPad = com.jdroidx.jfindme.ui.base.UiArchitect.getScreenPaddingPx(this);
+        int cardPad = com.jdroidx.jfindme.ui.base.UiArchitect.getCardPaddingPx(this);
+        int gapPx = com.jdroidx.jfindme.ui.base.UiArchitect.getSectionGapPx(this);
         ScrollView scrollView = new ScrollView(this);
         LinearLayout wrapper = new LinearLayout(this);
         wrapper.setOrientation(LinearLayout.VERTICAL);
-        wrapper.setPadding(40, 40, 40, 100);
+        wrapper.setPadding(scrPad, scrPad, scrPad, scrPad * 3);
 
         // 1. Search Bar
         searchBar = new EditText(this);
@@ -71,11 +62,11 @@ public class HelpSupportActivity extends BaseActivityJava {
         searchBar.setHintTextColor(getSecondaryTextColor());
         searchBar.setTextColor(getTextColor());
         searchBar.setTextSize(com.jdroidx.jfindme.ui.base.UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
-        searchBar.setPadding(40, 40, 40, 40);
-        applySolidCardGeometry(searchBar, getCardColor(), 25f);
+        searchBar.setPadding(cardPad, cardPad, cardPad, cardPad);
+        applySolidCardGeometry(searchBar, getCardColor(), com.jdroidx.jfindme.ui.base.UiArchitect.getResolvedRadius(this, 20f));
         
         LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        searchLp.setMargins(0, 0, 0, 40);
+        searchLp.setMargins(0, 0, 0, gapPx);
         wrapper.addView(searchBar, searchLp);
 
         // 🚀 QA Fix: Dynamically reads the Intent Hash to instantly surface Contextual Documentation exactly for the Screen they tapped from!
@@ -92,6 +83,11 @@ public class HelpSupportActivity extends BaseActivityJava {
             else if (autoQuery.equals("Notif")) mappedQuery = "Panic Alerts";
             else if (autoQuery.equals("Auth")) mappedQuery = "App Setup";
             else if (autoQuery.equals("Group")) mappedQuery = "Device Pairing";
+            else if (autoQuery.equals("Device Sharing") || autoQuery.equals("DeviceSharing")) mappedQuery = "Device Pairing";
+            else if (autoQuery.equals("Butterfly")) mappedQuery = "Rendezvous";
+            else if (autoQuery.equals("WatchDog")) mappedQuery = "WatchDog";
+            else if (autoQuery.equals("Device Health")) mappedQuery = "Device Health";
+            else if (autoQuery.equals("Factory Reset")) mappedQuery = "Factory Reset";
             
             searchBar.setText(mappedQuery);
         }
@@ -99,8 +95,8 @@ public class HelpSupportActivity extends BaseActivityJava {
         // 2. Enterprise Support Contact Card
         LinearLayout contactCard = new LinearLayout(this);
         contactCard.setOrientation(LinearLayout.VERTICAL);
-        contactCard.setPadding(40, 40, 40, 40);
-        applySolidCardGeometry(contactCard, getCardColor(), 20f);
+        contactCard.setPadding(cardPad, cardPad, cardPad, cardPad);
+        applySolidCardGeometry(contactCard, getCardColor(), com.jdroidx.jfindme.ui.base.UiArchitect.getResolvedRadius(this, 20f));
         
         TextView cTitle = new TextView(this);
         cTitle.setText("PRIORITY CONTACT DESK");
@@ -299,10 +295,16 @@ public class HelpSupportActivity extends BaseActivityJava {
         ));
 
         faqViews.add(createFaqCard("Global Settings & Theme Engine", 
-            "Functionality: Architecture hub for Application colors, Battery tuning, and Overrides.\n\n" +
-            "• Step 1: Access 'Settings Hub' from the Map Dashboard.\n" +
-            "• Step 2: Override the 'Tracking Resolution' interval or toggle 'Ghost Mode'.\n" +
-            "• Step 3: Enter the 'GLOBAL UI ARCHITECT' to reprogram the gradient colors physically across the entire App."
+            "Functionality: Hub for Global Aesthetic palettes, System Default Android OS colors, Light/Dark switching, and Battery tuning.\n\n" +
+            "• Step 1: Select 'System Default (ON)' to disable Global Aesthetic and follow your Android OS color scheme & Light/Dark switch.\n" +
+            "• Step 2: Select 'Global Aesthetic (ON)' to use Silver Slate (Default) or any curated dual-sphere palette while tracking OS Light/Dark mode.\n" +
+            "• Step 3: Enter the 'GLOBAL UI ARCHITECT' to customize viewport stage scaling, borders, and corner geometry."
+        ));
+
+        faqViews.add(createFaqCard("Screen: Butterfly Point Rendezvous & WatchDog", 
+            "Functionality: Coordinate live multi-node meetups and monitor self-healing background liveness.\n\n" +
+            "• Butterfly Point: Drop a shared destination pin, send invites, track distance/ETA vectors, or revoke invitations anytime.\n" +
+            "• WatchDog & Device Health: Inspect background service resurrections, Doze whitelisting, battery draw, and telemetry storage."
         ));
 
         // 🚀 QA Fix: Master Database Table Architectural Mapping (Unified 4-Node RTDB + 5-Tier SQLite)
@@ -325,11 +327,13 @@ public class HelpSupportActivity extends BaseActivityJava {
     private View createFaqCard(String titleStr, String bodyStr) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(40, 40, 40, 40);
-        applySolidCardGeometry(row, getCardColor(), 20f);
+        int cardPad = com.jdroidx.jfindme.ui.base.UiArchitect.getCardPaddingPx(this);
+        int gapPx = com.jdroidx.jfindme.ui.base.UiArchitect.getSectionGapPx(this);
+        row.setPadding(cardPad, cardPad, cardPad, cardPad);
+        applySolidCardGeometry(row, getCardColor(), com.jdroidx.jfindme.ui.base.UiArchitect.getResolvedRadius(this, 20f));
         
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, 0, 0, 30);
+        lp.setMargins(0, 0, 0, gapPx);
         row.setLayoutParams(lp);
 
         TextView tvTitle = new TextView(this);

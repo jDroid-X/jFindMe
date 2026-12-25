@@ -44,21 +44,11 @@ public class FactoryResetActivity extends BaseActivityJava {
         mainLayout.setOrientation(LinearLayout.VERTICAL);
         mainLayout.setBackgroundColor(getPrimaryColor());
 
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header);
-        
-        TextView title = new TextView(this);
-        title.setText("FACTORY RESET & UNINSTALL CONSOLE");
-        title.setTextColor(getGradientOverlayText());
-        UiArchitect.applyText(this, title, "TEXT_HEADER");
-        header.addView(title);
-        
-        TextView sub = new TextView(this);
-        sub.setText("Forensic System Reset, Teardown & Cloud Recovery");
-        sub.setTextColor(getGradientOverlayText());
-        UiArchitect.applyText(this, sub, "TEXT_SUB");
-        header.addView(sub);
+        LinearLayout header = UiArchitect.createStandardScreenHeader(
+                this,
+                "FACTORY RESET & UNINSTALL CONSOLE",
+                "Forensic System Reset, Teardown & Cloud Recovery",
+                v -> getOnBackPressedDispatcher().onBackPressed());
         mainLayout.addView(header);
 
         ScrollView scroll = new ScrollView(this);

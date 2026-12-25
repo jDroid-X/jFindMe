@@ -1189,6 +1189,7 @@ object FirebaseComm {
             updates["$livePath/timestamp"] = if (eventData.getLongTimestamp() > 0) eventData.getLongTimestamp() else nowEpoch
             updates["$livePath/is_online"] = true
             updates["$livePath/allow_dependents"] = true
+            updates["$livePath/location_status"] = "OK"
         }
 
         // 2. Hardware Telemetry Mirror (SSOT for battery, heartbeat & status — not duplicated under device/live)
@@ -1202,6 +1203,7 @@ object FirebaseComm {
             updates["$telePath/status"] = STATUS_ONLINE
             updates["$telePath/battery_pct"] = eventData.batteryLevel
             updates["$telePath/is_sos"] = eventData.isSosActive
+            updates["$telePath/location_status"] = "OK"
         }
         return updates
     }

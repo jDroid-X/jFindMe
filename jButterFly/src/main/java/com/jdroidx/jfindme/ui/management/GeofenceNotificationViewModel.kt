@@ -57,12 +57,18 @@ class GeofenceNotificationViewModel(application: Application) : AndroidViewModel
             ""
         }
 
-        // Stream 1: Relationship Notifications Node (only if active_group is configured)
+        val selfHostCode = prefs.getString("agent_id", null)
+            ?: db.resolveAgentIdLocally(com.google.firebase.auth.FirebaseAuth.getInstance().uid ?: "")
+            ?: cleanGroupId
+        val cleanSelfCode = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(selfHostCode)
+
+        // Stream 1: Relationship Notifications Node (strictly filtered to self, connected PERM_GEOFENCE peers, or locally known SafeZones)
         if (cleanGroupId.isNotEmpty()) {
             val ref = com.jdroidx.jfindme.data.remote.FirebaseComm.relationshipsRef.child(cleanGroupId).child("notifications")
         cloudListener = ref.addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 viewModelScope.launch {
+                    val connectedIds = db.getConnectedDeviceIds(cleanSelfCode)
                     var hasNewLogs = false
                     snapshot.children.forEach { node ->
                         val nodeKey = node.key ?: ""
@@ -74,7 +80,20 @@ class GeofenceNotificationViewModel(application: Application) : AndroidViewModel
                             val status = node.child("status").getValue(String::class.java) ?: "OUT"
                             val time = com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(node.child("timestamp")) ?: 0L
                             val uid = node.child("uid").getValue(String::class.java) ?: "REMOTE_NODE"
-                            
+
+                            val cleanPeerUid = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(uid)
+                            val isSelf = cleanPeerUid.equals(cleanSelfCode, ignoreCase = true)
+                            val isConnectedAllowed = connectedIds.any { it.equals(uid, ignoreCase = true) || it.equals(cleanPeerUid, ignoreCase = true) } &&
+                                com.jdroidx.jfindme.engine.security.PrivacyEngine.isCapabilityAllowedForPeer(
+                                    getApplication(),
+                                    cleanPeerUid,
+                                    com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GEOFENCE
+                                )
+                            val isKnownLocalZone = db.getSafeZoneById(zoneId) != null
+                            if (!isSelf && !isConnectedAllowed && !isKnownLocalZone) {
+                                return@forEach
+                            }
+
                             // 💾 ANALYTIC ARCHIVAL: Deduplicated safe archival to local SQLite with original timestamp
                             db.saveGeofenceLog(uid, avatar, zoneId, zone, status, 0.0, 0.0, time)
                             hasNewLogs = true
@@ -88,9 +107,6 @@ class GeofenceNotificationViewModel(application: Application) : AndroidViewModel
         }
 
         // Stream 2: Dedicated /Geofencing/{creatorDeviceCode}/safe_zones/ tree (self + co-guardian creator nodes)
-        val selfHostCode = prefs.getString("agent_id", null)
-            ?: db.resolveAgentIdLocally(com.google.firebase.auth.FirebaseAuth.getInstance().uid ?: "")
-            ?: cleanGroupId
         val hostCodes = linkedSetOf<String>()
         if (selfHostCode.isNotBlank()) hostCodes.add(com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(selfHostCode))
         db.getAllSafeZoneCreatorAgentIds().forEach { creatorId ->
@@ -109,10 +125,19 @@ class GeofenceNotificationViewModel(application: Application) : AndroidViewModel
             override fun onDataChange(snapshot: DataSnapshot) {
                 viewModelScope.launch {
                     var hasNewLogs = false
+                    val selfAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(getApplication())
                     for (zoneSnap in snapshot.children) {
                         val zoneKey = zoneSnap.key ?: ""
-                        val zoneName = zoneSnap.child("zone_name").getValue(String::class.java) ?: zoneKey.ifEmpty { "Zone" }
+                        val targetCsv = zoneSnap.child("target").getValue(String::class.java)
+                            ?: zoneSnap.child("assigned_name").getValue(String::class.java) ?: ""
                         val devicesSnap = zoneSnap.child("connected_devices")
+                        val hasSelf = selfAgentId.isNotBlank() && devicesSnap.hasChild(com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(selfAgentId))
+                        if (!com.jdroidx.jfindme.engine.security.PrivacyEngine.canAccessSafeZoneNode(
+                                getApplication(), selfAgentId, cleanHostCode, zoneKey, targetCsv, hasSelf
+                            )) {
+                            continue
+                        }
+                        val zoneName = zoneSnap.child("zone_name").getValue(String::class.java) ?: zoneKey.ifEmpty { "Zone" }
                         for (devSnap in devicesSnap.children) {
                             val devUid = devSnap.key ?: "REMOTE"
                             val devName = devSnap.child("device_name").getValue(String::class.java) ?: devUid

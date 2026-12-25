@@ -58,21 +58,37 @@ object DevicePairingTable {
         status: String = "PAIRED"
     ) {
         val now = FirebaseComm.getForensicTimestamp()
-        val v = ContentValues().apply {
-            put(COL_PAIR_ID, pairId)
-            put(COL_DEVICE_A_ID, devA)
-            put(COL_DEVICE_B_ID, devB)
+        val updateValues = ContentValues().apply {
             put(COL_PAIR_STATUS, status)
             put(COL_ROLE_A, roleA)
             put(COL_ROLE_B, roleB)
             if (pairingCode != null) put(COL_PAIRING_CODE, pairingCode)
             put(COL_UPDATED_AT, now)
         }
-        val id = db.insertWithOnConflict(TABLE_NAME, null, v, SQLiteDatabase.CONFLICT_IGNORE)
+        val updatedByPair = db.update(
+            TABLE_NAME,
+            updateValues,
+            "$COL_DEVICE_A_ID = ? AND $COL_DEVICE_B_ID = ?",
+            arrayOf(devA, devB)
+        )
+        if (updatedByPair > 0) return
+
+        val insertValues = ContentValues(updateValues).apply {
+            put(COL_PAIR_ID, pairId)
+            put(COL_DEVICE_A_ID, devA)
+            put(COL_DEVICE_B_ID, devB)
+            put(COL_CREATED_ON, now)
+            put(COL_CREATED_AT, now)
+        }
+        val id = db.insertWithOnConflict(TABLE_NAME, null, insertValues, SQLiteDatabase.CONFLICT_IGNORE)
         if (id == -1L) {
-            db.update(TABLE_NAME, v, "$COL_PAIR_ID=?", arrayOf(pairId))
-        } else {
-            db.execSQL("UPDATE $TABLE_NAME SET $COL_CREATED_ON = '$now', $COL_CREATED_AT = '$now' WHERE $COL_PAIR_ID = '$pairId'")
+            db.updateWithOnConflict(
+                TABLE_NAME,
+                updateValues,
+                "$COL_PAIR_ID = ?",
+                arrayOf(pairId),
+                SQLiteDatabase.CONFLICT_IGNORE
+            )
         }
     }
 }

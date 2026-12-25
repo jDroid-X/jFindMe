@@ -59,22 +59,12 @@ public class ForensicVaultExplorerActivity extends BaseActivityJava {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(getPrimaryColor());
 
-        // 🚀 L7 Header Geometry
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header);
-        
-        TextView title = new TextView(this);
-        title.setText(tableLabel != null ? tableLabel.toUpperCase() : "VAULT EXPLORER");
-        title.setTextColor(getGradientOverlayText());
-        UiArchitect.applyText(this, title, "TEXT_HEADER");
-        header.addView(title);
-        
-        TextView sub = new TextView(this);
-        sub.setText("Forensic Vault Explorer | " + tableName);
-        sub.setTextColor(getGradientOverlayText());
-        UiArchitect.applyText(this, sub, "TEXT_SUB");
-        header.addView(sub);
+        // 🚀 L7 Header Geometry with 3D Back Triangle
+        LinearLayout header = UiArchitect.createStandardScreenHeader(
+                this,
+                tableLabel != null ? tableLabel.toUpperCase() : "VAULT EXPLORER",
+                "Forensic Vault Explorer | " + tableName,
+                v -> getOnBackPressedDispatcher().onBackPressed());
         root.addView(header);
 
         // 🚀 Toolbar / Switcher

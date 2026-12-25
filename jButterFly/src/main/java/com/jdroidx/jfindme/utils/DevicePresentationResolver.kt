@@ -272,10 +272,25 @@ object DevicePresentationResolver {
     /**
      * Resolves avatar ID from incoming payload with SQLite fallback.
      */
-    // [Variables] context, deviceId, incomingAvatarId, dbAvatar | [Constants] DEFAULT_AVATAR | [Dependencies] DatabaseHelper, Context | [Integration Points] GeofenceActivity, MapActivity
+    // [Variables] context, deviceId, incomingAvatarId, dbAvatar, prefs, eqId, dynIdx | [Constants] DEFAULT_AVATAR | [Dependencies] DatabaseHelper, AvatarLoader, Context | [Integration Points] GeofenceActivity, MapActivity, UiArchitect, ButterflyPointActivity
     @JvmStatic
     @JvmOverloads
     fun resolveAvatarId(context: Context, deviceId: String?, incomingAvatarId: String? = null): String {
+        if (!deviceId.isNullOrBlank() && isSelfDevice(context, deviceId)) {
+            try {
+                val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                val eqId = prefs.getInt("equipped_avatar_id", 1)
+                if (eqId == -1 || eqId == 999) {
+                    val dbAvatar = DatabaseHelper.getInstance(context).getDeviceCentricAvatar(deviceId)
+                    if (!dbAvatar.isNullOrBlank()) return dbAvatar
+                    val seq = prefs.getInt("custom_avatar_seq", 1)
+                    val selfCanon = DeviceIdentityHelper.toCanonicalAgentId(DeviceIdentityHelper.getOrGenerateAgentId(context))
+                    return String.format(java.util.Locale.US, "AV_%s_%02d", selfCanon, seq)
+                }
+                val dynIdx = AvatarLoader.getResolvedAvatarIndex(eqId)
+                if (dynIdx > 0) return "avatar_custom_$dynIdx"
+            } catch (_: Exception) {}
+        }
         if (!incomingAvatarId.isNullOrBlank() && incomingAvatarId != DEFAULT_AVATAR && incomingAvatarId != "1") {
             return incomingAvatarId
         }
@@ -315,42 +330,47 @@ object DevicePresentationResolver {
             }
 
             val isHost = isCircleHost(context, deviceId) || isCircleHost(context, cleanDev)
-            val isObsHost = isCircleHost(context, cleanObs)
             val isSelf = isSelfDevice(context, deviceId)
 
             // 🧬 1. DYNAMIC RELATIVE PAIRWISE RESOLUTION (SSOT Variable Valuebase First!)
-            // Evaluated dynamically from Settings without hardcoding device IDs or roles
             val dynamicRole = RegistryManager.resolveConfiguredRelativeRole(context, cleanObs, cleanDev)
             if (!dynamicRole.isNullOrBlank()) {
-                return dynamicRole
+                return specializeGenderedRole(context, cleanDev, dynamicRole)
             }
 
-            try {
-                val db = DatabaseHelper.getInstance(context)
-                val dbRole = db.getRoleForDevice(deviceId) ?: db.getRoleForDevice(cleanDev)
-                if (!dbRole.isNullOrBlank() && !dbRole.equals("None", ignoreCase = true) && !dbRole.equals("DEFAULT", ignoreCase = true) && !dbRole.equals("Active Tracker", ignoreCase = true) && !dbRole.equals("Member", ignoreCase = true) && !dbRole.equals("Host", ignoreCase = true)) {
-                    return if ((dbRole.equals("ADMIN", true) || dbRole.equals("CO_GUARDIAN", true) || dbRole.equals("CO-GUARDIAN", true)) && !isHost) "Co-Guardian" else dbRole
+            val rawTargetRole = resolveRawStoredRole(context, deviceId, cleanDev, userLocation)
+            val rawObserverRole = if (!isSelf && cleanObs.isNotBlank() && !cleanObs.equals(cleanDev, ignoreCase = true)) {
+                resolveRawStoredRole(context, cleanObs, cleanObs, null)
+            } else ""
+
+            if (!isSelf && cleanObs.isNotBlank() && !cleanObs.equals(cleanDev, ignoreCase = true)) {
+                val reciprocal = computeReciprocalKinshipRole(
+                    context = context,
+                    observerId = cleanObs,
+                    observerRawRole = rawObserverRole,
+                    targetId = cleanDev,
+                    targetRawRole = rawTargetRole
+                )
+                if (!reciprocal.isNullOrBlank()) {
+                    return reciprocal
                 }
-                val dossier = db.getLocalDossier(deviceId)
-                val fRole = dossier["role_family"] ?: dossier["role"]
-                if (!fRole.isNullOrBlank() && !fRole.equals("None", ignoreCase = true) && !fRole.equals("DEFAULT", ignoreCase = true) && !fRole.equals("Active Tracker", ignoreCase = true) && !fRole.equals("Member", ignoreCase = true) && !fRole.equals("Host", ignoreCase = true)) {
-                    return if ((fRole.equals("ADMIN", true) || fRole.equals("CO_GUARDIAN", true) || fRole.equals("CO-GUARDIAN", true)) && !isHost) "Co-Guardian" else fRole
+            }
+
+            if (!rawTargetRole.isNullOrBlank()) {
+                if ((rawTargetRole.equals("ADMIN", true) || rawTargetRole.equals("CO_GUARDIAN", true) || rawTargetRole.equals("CO-GUARDIAN", true)) && !isHost) {
+                    return "Co-Guardian"
                 }
-                val canonDossier = db.getLocalDossier(cleanDev)
-                val cRole = canonDossier["role_family"] ?: canonDossier["role"]
-                if (!cRole.isNullOrBlank() && !cRole.equals("None", ignoreCase = true) && !cRole.equals("DEFAULT", ignoreCase = true) && !cRole.equals("Active Tracker", ignoreCase = true) && !cRole.equals("Member", ignoreCase = true) && !cRole.equals("Host", ignoreCase = true)) {
-                    return if ((cRole.equals("ADMIN", true) || cRole.equals("CO_GUARDIAN", true) || cRole.equals("CO-GUARDIAN", true)) && !isHost) "Co-Guardian" else cRole
-                }
-            } catch (ignored: Exception) {}
+                return specializeGenderedRole(context, cleanDev, rawTargetRole)
+            }
 
             if (isHost && !isSelf) {
-                return "Master Guardian"
+                return specializeGenderedRole(context, cleanDev, "Father")
             }
 
             if (isSelf) {
                 val famRole = RegistryManager.getRoleFamily(context, "")
                 if (famRole.isNotBlank() && !famRole.equals("None", ignoreCase = true) && !famRole.equals("Primary Guardian", ignoreCase = true) && !famRole.equals("Guardian", ignoreCase = true)) {
-                    return famRole
+                    return specializeGenderedRole(context, cleanDev, famRole)
                 }
                 val friendRole = RegistryManager.getRoleFriend(context, "")
                 if (friendRole.isNotBlank() && !friendRole.equals("None", ignoreCase = true)) {
@@ -365,6 +385,157 @@ object DevicePresentationResolver {
             return directRole
         }
         return "Member"
+    }
+
+    private fun resolveRawStoredRole(
+        context: Context,
+        deviceId: String,
+        cleanDev: String,
+        userLocation: UserLocation?
+    ): String {
+        try {
+            val db = DatabaseHelper.getInstance(context)
+            val dbRole = db.getRoleForDevice(deviceId) ?: db.getRoleForDevice(cleanDev)
+            if (isMeaningfulStoredRole(dbRole)) return dbRole!!.trim()
+
+            for (cand in listOf(deviceId, cleanDev).distinct()) {
+                val dossier = db.getLocalDossier(cand)
+                val fRole = dossier["role_family"] ?: dossier["role"] ?: dossier["role_type"]
+                if (isMeaningfulStoredRole(fRole)) return fRole!!.trim()
+            }
+        } catch (_: Exception) {}
+        @Suppress("DEPRECATION")
+        val locRole = resolveRoleString(userLocation)
+        if (isMeaningfulStoredRole(locRole)) return locRole.trim()
+        return ""
+    }
+
+    private fun isMeaningfulStoredRole(role: String?): Boolean {
+        if (role.isNullOrBlank()) return false
+        val t = role.trim()
+        return !t.equals("None", ignoreCase = true) &&
+                !t.equals("DEFAULT", ignoreCase = true) &&
+                !t.equals("Active Tracker", ignoreCase = true) &&
+                !t.equals("Member", ignoreCase = true) &&
+                !t.equals("Host", ignoreCase = true)
+    }
+
+    private fun resolveNodeGender(context: Context, deviceId: String, roleHint: String?): String {
+        try {
+            val db = DatabaseHelper.getInstance(context)
+            val clean = DeviceIdentityHelper.toCanonicalAgentId(deviceId)
+            for (cand in listOf(deviceId, clean).distinct()) {
+                val g = db.getLocalDossier(cand)["gender"]?.trim().orEmpty()
+                if (g.equals("Male", ignoreCase = true) || g.equals("M", ignoreCase = true)) return "M"
+                if (g.equals("Female", ignoreCase = true) || g.equals("F", ignoreCase = true)) return "F"
+            }
+        } catch (_: Exception) {}
+        val upper = (roleHint ?: "").uppercase()
+        return when {
+            upper.contains("FATHER") || upper.contains("HUSBAND") || upper.contains("SON") || upper.contains("BROTHER") -> "M"
+            upper.contains("MOTHER") || upper.contains("WIFE") || upper.contains("DAUGHTER") || upper.contains("SISTER") -> "F"
+            else -> ""
+        }
+    }
+
+    private fun pickGenderedRole(gender: String, maleLabel: String, femaleLabel: String, neutralLabel: String): String {
+        return when (gender) {
+            "M" -> maleLabel
+            "F" -> femaleLabel
+            else -> neutralLabel
+        }
+    }
+
+    private fun specializeGenderedRole(context: Context, deviceId: String, role: String): String {
+        val cleanRole = role.trim()
+        val u = cleanRole.uppercase()
+        val g = resolveNodeGender(context, deviceId, cleanRole)
+        return when {
+            u == "SPOUSE" || u == "SPOUSE / PARTNER" || u == "PARTNER" -> pickGenderedRole(g, "Husband", "Wife", "Spouse")
+            u == "CHILD" || u == "DEPENDENT CHILD" || u == "DEPENDENT CHILD / WARD" || u == "KID" -> pickGenderedRole(g, "Son", "Daughter", "Child")
+            u == "PARENT" || u == "CO-PARENT / GUARDIAN" -> pickGenderedRole(g, "Father", "Mother", "Parent")
+            else -> cleanRole
+        }
+    }
+
+    private enum class KinArchetype { HOST_PARENT, PARENT, SPOUSE, CHILD, SIBLING, GUARDIAN, FAMILY_OTHER, FRIEND, UNKNOWN }
+
+    private fun toKinArchetype(context: Context, id: String, rawRole: String?): KinArchetype {
+        val r = (rawRole ?: "").trim()
+        val u = r.uppercase()
+        val primeId = try { RegistryManager.getPrimeTargetDeviceId(context) } catch (_: Exception) { "" }
+        val isPrime = !primeId.isNullOrBlank() && (primeId.equals(id, true) || DeviceIdentityHelper.toCanonicalAgentId(primeId).equals(DeviceIdentityHelper.toCanonicalAgentId(id), true))
+        val isChildDb = try { com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context).isChildOrWard(context, id) } catch (_: Exception) { false }
+        val isHost = isCircleHost(context, id)
+
+        return when {
+            u.contains("FRIEND") || u.contains("PEER") || u.contains("COLLEAGUE") || u.contains("NEIGHBOR") -> KinArchetype.FRIEND
+            isPrime || isChildDb || u.contains("CHILD") || u.contains("SON") || u.contains("DAUGHTER") || u.contains("KID") || u.contains("WARD") -> KinArchetype.CHILD
+            u.contains("SPOUSE") || u.contains("WIFE") || u.contains("HUSBAND") || u.contains("PARTNER") -> KinArchetype.SPOUSE
+            u.contains("FATHER") || u.contains("MOTHER") || u.contains("PARENT") -> if (isHost) KinArchetype.HOST_PARENT else KinArchetype.PARENT
+            u.contains("BROTHER") || u.contains("SISTER") || u.contains("SIBLING") -> KinArchetype.SIBLING
+            u.contains("GUARDIAN") || u.contains("CO_GUARDIAN") || u.contains("CO-GUARDIAN") || u.contains("CAREGIVER") || u.contains("ADMIN") || u.contains("SUPERVISOR") ->
+                if (isHost) KinArchetype.HOST_PARENT else KinArchetype.GUARDIAN
+            u.contains("FAMILY") || u.contains("RELATIVE") -> KinArchetype.FAMILY_OTHER
+            isHost -> KinArchetype.HOST_PARENT
+            else -> KinArchetype.UNKNOWN
+        }
+    }
+
+    /**
+     * Computes reciprocal family/guardian relation from the perspective of the active observer/host device:
+     * - Observer = Child (e.g. Riddhi): Host/Parent -> Father/Mother, Host's Spouse -> Mother/Father
+     * - Observer = Spouse (e.g. Pushpa): Host/Other Spouse -> Husband/Wife, Child -> Daughter/Son
+     * - Observer = Father/Parent (e.g. Jeet2): Spouse -> Wife/Husband, Child -> Daughter/Son
+     */
+    @JvmStatic
+    fun computeReciprocalKinshipRole(
+        context: Context,
+        observerId: String,
+        observerRawRole: String?,
+        targetId: String,
+        targetRawRole: String?
+    ): String? {
+        val obsRoleFallback = if (observerRawRole.isNullOrBlank()) RegistryManager.getRoleFamily(context, "") else observerRawRole
+        val obsArch = toKinArchetype(context, observerId, obsRoleFallback)
+        val tgtArch = toKinArchetype(context, targetId, targetRawRole)
+        val tgtGender = resolveNodeGender(context, targetId, targetRawRole)
+
+        if (tgtArch == KinArchetype.FRIEND) return null
+        if (tgtArch == KinArchetype.GUARDIAN) return "Co-Guardian"
+
+        return when (obsArch) {
+            KinArchetype.CHILD -> when (tgtArch) {
+                KinArchetype.HOST_PARENT, KinArchetype.PARENT, KinArchetype.SPOUSE, KinArchetype.FAMILY_OTHER ->
+                    // Child views Host Father as "Father" and Host's Spouse/Mother as "Mother"
+                    pickGenderedRole(
+                        if (tgtGender.isNotEmpty()) tgtGender else if (tgtArch == KinArchetype.SPOUSE) "F" else "M",
+                        "Father", "Mother", "Parent"
+                    )
+                KinArchetype.CHILD, KinArchetype.SIBLING -> pickGenderedRole(tgtGender, "Brother", "Sister", "Sibling")
+                else -> null
+            }
+            KinArchetype.SPOUSE -> when (tgtArch) {
+                KinArchetype.HOST_PARENT, KinArchetype.PARENT, KinArchetype.SPOUSE ->
+                    pickGenderedRole(tgtGender, "Husband", "Wife", "Spouse")
+                KinArchetype.CHILD -> pickGenderedRole(tgtGender, "Son", "Daughter", "Child")
+                else -> null
+            }
+            KinArchetype.HOST_PARENT, KinArchetype.PARENT -> when (tgtArch) {
+                KinArchetype.SPOUSE -> pickGenderedRole(tgtGender, "Husband", "Wife", "Spouse")
+                KinArchetype.CHILD -> pickGenderedRole(tgtGender, "Son", "Daughter", "Child")
+                KinArchetype.PARENT -> pickGenderedRole(tgtGender, "Father", "Mother", "Parent")
+                KinArchetype.SIBLING -> pickGenderedRole(tgtGender, "Brother", "Sister", "Sibling")
+                else -> null
+            }
+            KinArchetype.SIBLING -> when (tgtArch) {
+                KinArchetype.HOST_PARENT, KinArchetype.PARENT, KinArchetype.SPOUSE ->
+                    pickGenderedRole(tgtGender, "Father", "Mother", "Parent")
+                KinArchetype.CHILD, KinArchetype.SIBLING -> pickGenderedRole(tgtGender, "Brother", "Sister", "Sibling")
+                else -> null
+            }
+            else -> null
+        }
     }
 
     /**

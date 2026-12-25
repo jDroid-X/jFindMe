@@ -223,28 +223,14 @@ class PersonDetailsViewModel : ViewModel() {
             } else {
                 com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context)
             }
-            // 1. Local Commit — 🔧 Dynamic Group-By Hierarchy Binding
             val localDb = DeviceRepository.getInstance(context)
-            localDb.updateCitizenRole(targetUid, famRole, frRole, isFriend, resolvedGroup)
-            
-            // 2. Cloud Commit (Reference-Based, Zero-Duplicity)
-            if (resolvedGroup.isNotEmpty()) {
-                val effectiveRole = if (isFriend) "Friends" else if (famRole != "None" && famRole.isNotBlank()) famRole else "Member"
-                val membershipMap = mapOf(
-                    "device_ref" to "${FirebaseComm.NODE_DEVICES}/$targetUid",
-                    "role" to effectiveRole,
-                    "role_family" to famRole,
-                    "role_friend" to frRole
-                )
-                FirebaseComm.relationshipsRef.child(resolvedGroup)
-                    .child("members").child(targetUid).updateChildren(membershipMap)
-                FirebaseComm.relationshipsRef.child(resolvedGroup)
-                    .child("signals").child("refresh_roster").setValue(System.currentTimeMillis())
-            }
+            com.jdroidx.jfindme.engine.sync.RoleSyncController.applyRoleChange(
+                context, resolvedGroup, targetUid, famRole, frRole, isFriend
+            )
 
             // 📝 AUDIT CHANGE LOG: Record Family & Friends role change under /devices/{targetUid}/Change_Log/Family_and_Friends
             FirebaseComm.logChange(targetUid, FirebaseComm.LOG_ITEM_FAMILY_FRIENDS, "ROLE_UPDATE", targetUid, mapOf("role_family" to famRole, "role_friend" to frRole, "isFriend" to isFriend))
-            
+
             // 3. Refresh Roster
             val scopedRoster = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.filterRosterMapsByScope(
                 context,
@@ -340,6 +326,15 @@ class PersonDetailsViewModel : ViewModel() {
         // 🚀 Zero-Duplicity SSOT Sync: Write identity metadata ONCE to devices/{id}/profile, and ONLY device_ref + role to relationships/{grp}/members/{id}
         val targetName = crossValidatedPayload["fullName"] ?: "Asset Node"
         val targetAvatar = crossValidatedPayload["avatar_id"] ?: "butterfly"
+        com.jdroidx.jfindme.utils.AvatarLoader.evictDevice(targetUid)
+        com.jdroidx.jfindme.engine.map.MultiMarkerEngine.invalidateDevice(targetUid)
+        com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.notifyMasterDataChanged(
+            context,
+            com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.CATEGORY_PROFILE,
+            com.jdroidx.jfindme.engine.sync.MasterDataSyncSentinel.TYPE_UPDATE,
+            targetUid,
+            crossValidatedPayload
+        )
         val profileSync = mapOf(
             "full_name" to targetName,
             "display_name" to targetName,

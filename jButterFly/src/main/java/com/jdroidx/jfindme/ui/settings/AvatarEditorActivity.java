@@ -70,22 +70,13 @@ public class AvatarEditorActivity extends BaseActivityJava {
         // 🚀 Premium Linear Gradient Hero Banner
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header);
+        applyUnifiedHeaderBar(header);
 
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        ImageView backBtn = new ImageView(this);
-        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
-        backBtn.setColorFilter(getGradientOverlayText());
-        int bS = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
-        int bPad = Math.max(4, bS / 6);
-        backBtn.setPadding(bPad, bPad, bPad, bPad);
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(bS, bS);
-        bLp.setMargins(0, 0, scale(20), 0);
-        backBtn.setLayoutParams(bLp);
-        backBtn.setOnClickListener(v -> finish());
+        ImageView backBtn = UiArchitect.createBackTriangleButton(this, v -> finish(), "Back");
         topRow.addView(backBtn);
         
         // 🚀 Identity Editor: Direct Nickname Modification
@@ -120,11 +111,10 @@ public class AvatarEditorActivity extends BaseActivityJava {
 
         topRow.addView(nameEntryField);
         
-        ImageView editIcon = new ImageView(this);
-        editIcon.setImageResource(com.jdroidx.jfindme.R.drawable.ic_edit);
-        editIcon.setColorFilter(getGradientOverlayText());
-        editIcon.setPadding(bPad, bPad, bPad, bPad);
-        topRow.addView(editIcon, new LinearLayout.LayoutParams(bS, bS));
+        topRow.addView(UiArchitect.createHeaderActionIcon(
+                this, com.jdroidx.jfindme.R.drawable.ic_edit, "Edit Display Alias",
+                v -> { if (nameEntryField != null) nameEntryField.requestFocus(); }));
+        UiArchitect.attachHeaderEndControls(this, topRow);
         
         header.addView(topRow);
 
@@ -465,13 +455,14 @@ public class AvatarEditorActivity extends BaseActivityJava {
             
             android.graphics.drawable.GradientDrawable modBg = new android.graphics.drawable.GradientDrawable();
             modBg.setColor(Color.TRANSPARENT);
-            modBg.setCornerRadius(100f);
-            modBg.setStroke(3, getGradientStart());
+            modBg.setCornerRadius(UiArchitect.getResolvedRadius(this, 24f));
+            UiArchitect.applyUnifiedCardStroke(this, modBg, getGradientStart());
             animBtn.setBackground(modBg);
-            animBtn.setElevation(10f);
+            animBtn.setElevation(scale(6));
             
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(120, 120);
-            p.setMargins(15, 0, 15, 0);
+            int chipSize = UiArchitect.getResponsiveIconSize(this, "ICON_SMALL");
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(chipSize, chipSize);
+            p.setMargins(scale(8), 0, scale(8), 0);
             animBtn.setLayoutParams(p);
             
             animBtn.setOnClickListener(v -> {
@@ -722,6 +713,7 @@ public class AvatarEditorActivity extends BaseActivityJava {
                             );
                             
                             com.jdroidx.jfindme.utils.AvatarLoader.clearCache();
+                            com.jdroidx.jfindme.engine.map.MultiMarkerEngine.invalidateDevice(agentId);
                             
                             if (profileViewModel != null) {
                                 profileViewModel.equipAvatar(prefs, baseId);
@@ -783,8 +775,9 @@ public class AvatarEditorActivity extends BaseActivityJava {
             td.setCornerRadius(20f);
             td.setStroke(3, Color.parseColor("#5500DDFF")); // Neon stroke frame
             thumb.setBackground(td);
-            android.widget.LinearLayout.LayoutParams p = new android.widget.LinearLayout.LayoutParams(80, 80);
-            p.setMargins(10, 10, 10, 10);
+            int swSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+            android.widget.LinearLayout.LayoutParams p = new android.widget.LinearLayout.LayoutParams(swSize, swSize);
+            p.setMargins(scale(6), scale(6), scale(6), scale(6));
             thumb.setLayoutParams(p);
         } else {
             // It's a root Avatar VRM File
@@ -934,6 +927,8 @@ public class AvatarEditorActivity extends BaseActivityJava {
         profileViewModel.getSaveSuccess().observe(this, success -> {
             if (Boolean.TRUE.equals(success)) {
                 com.jdroidx.jfindme.utils.AvatarLoader.clearCache(); // 🚀 Closed-Loop Sync: Evict bitmap cache so all screens reflect new avatar immediately
+                com.jdroidx.jfindme.engine.map.MultiMarkerEngine.invalidateDevice(
+                        com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this));
                 com.jdroidx.jfindme.utils.AngelLoader.hide(this);
                 android.widget.Toast.makeText(this, "🛡️ Identity Synchronized Successfully.", android.widget.Toast.LENGTH_LONG).show();
                 profileViewModel.resetSaveState();

@@ -217,7 +217,95 @@ object LicenseAssetReader {
 }
 
 object DiagnosticLogBundler {
-    fun compileSanitizedDiagnosticsZip(context: Context): File? = null
+    /**
+     * Compiles a sanitized, PII-free SafeZone & Sync Diagnostic ZIP for release APKs
+     * where `run-as` ADB database inspection is disabled. Zero auth tokens/IMEIs included.
+     */
+    fun compileSanitizedDiagnosticsZip(context: Context): File? {
+        return try {
+            val appContext = context.applicationContext ?: context
+            val db = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(appContext)
+            val prefs = appContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+            val readiness = com.jdroidx.jfindme.engine.location.GeofenceHelper.evaluatePreFlightReadiness(appContext)
+            val now = System.currentTimeMillis()
+
+            val root = org.json.JSONObject().apply {
+                put("generated_at_epoch_ms", now)
+                put("service_healthy", com.jdroidx.jfindme.receiver.WatchdogAlarmReceiver.isTrackingServiceHealthy(appContext))
+                put("last_service_tick_epoch_ms", com.jdroidx.jfindme.service.TrackingService.lastServiceTickEpoch)
+                put("last_online_ping_epoch_ms", prefs.getLong(com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.PREF_LAST_ONLINE_PING_EPOCH, 0L))
+                put("stealth_interval_mins", db.getStealthIntervalMins())
+                put("wifi_only_sync", com.jdroidx.jfindme.utils.RegistryManager.isSyncWifiOnly(appContext))
+                put("readiness", org.json.JSONObject().apply {
+                    put("fine_location", readiness.hasFineLocation)
+                    put("background_location", readiness.hasBackgroundLocation)
+                    put("notifications", readiness.hasNotifications)
+                    put("battery_unrestricted", readiness.isBatteryOptimizationIgnored)
+                    put("pending_sync_count", readiness.pendingSyncCount)
+                })
+
+                val creatorIds = org.json.JSONArray()
+                db.getAllSafeZoneCreatorAgentIds().forEach { creatorIds.put(it) }
+                put("creator_agent_ids", creatorIds)
+
+                val zones = db.getOfflineSafeZones(includeArchived = true)
+                val zonesArr = org.json.JSONArray()
+                zones.forEach { z ->
+                    zonesArr.put(org.json.JSONObject().apply {
+                        put("zone_id", z["zone_id"]?.toString().orEmpty())
+                        put("radius_m", (z["radius"] as? Number)?.toDouble() ?: 0.0)
+                        put("alerts_enabled", ((z["flag_a"] as? Number)?.toInt() ?: 1) == 1)
+                        put("is_active", ((z["flag_b"] as? Number)?.toInt() ?: 1) == 1)
+                        put("dwell_minutes", (z["dwell_minutes"] as? Number)?.toInt() ?: 0)
+                    })
+                }
+                put("safe_zones", zonesArr)
+
+                val queueItems = db.getPendingSyncQueue(limit = 100)
+                val queueCounts = org.json.JSONObject()
+                val typeMap = mutableMapOf<String, Int>()
+                var oldestTs = Long.MAX_VALUE
+                var newestTs = 0L
+                queueItems.forEach { item ->
+                    val type = item["payload_type"]?.toString() ?: "UNKNOWN"
+                    typeMap[type] = (typeMap[type] ?: 0) + 1
+                    val ts = (item["timestamp"] as? Number)?.toLong() ?: 0L
+                    if (ts > 0L && ts < oldestTs) oldestTs = ts
+                    if (ts > newestTs) newestTs = ts
+                }
+                typeMap.forEach { (k, v) -> queueCounts.put(k, v) }
+                put("pending_queue_sample", org.json.JSONObject().apply {
+                    put("total_pending", db.getPendingSyncCount())
+                    put("sampled", queueItems.size)
+                    put("by_type", queueCounts)
+                    put("oldest_ts_ms", if (oldestTs == Long.MAX_VALUE) 0L else oldestTs)
+                    put("newest_ts_ms", newestTs)
+                })
+
+                val logs = db.getGeofenceLogs(null, null).take(100)
+                val logsArr = org.json.JSONArray()
+                logs.forEach { log ->
+                    logsArr.put(org.json.JSONObject().apply {
+                        put("zone_id", log["zone_id"]?.toString().orEmpty())
+                        put("zone_name", log["zone_name"]?.toString().orEmpty())
+                        put("event_type", log["event_type"]?.toString() ?: log["status"]?.toString().orEmpty())
+                        put("timestamp", log["timestamp"]?.toString().orEmpty())
+                    })
+                }
+                put("recent_geofence_logs", logsArr)
+            }
+
+            val outFile = File(appContext.cacheDir, "jfindme_safezone_diagnostics_${now}.zip")
+            java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(outFile))).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("safezone_diagnostics.json"))
+                zos.write(root.toString(2).toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+            outFile
+        } catch (_: Exception) {
+            null
+        }
+    }
 }
 
 object UpdateSourceController {

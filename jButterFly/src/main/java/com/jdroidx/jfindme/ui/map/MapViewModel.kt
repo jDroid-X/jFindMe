@@ -134,42 +134,71 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             
             val localAgentId = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(getApplication())
             if (localAgentId.isBlank()) return@launch
+            val cleanSelf = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(localAgentId)
+            val creatorIds = linkedSetOf(cleanSelf).apply {
+                db.getAllSafeZoneCreatorAgentIds().forEach { id ->
+                    if (id.isNotBlank()) add(com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(id))
+                }
+            }
+            val mergedByZoneId = java.util.concurrent.ConcurrentHashMap<String, com.jdroidx.jfindme.data.model.SafeZoneModel>()
+            localZones.forEach { z -> if (z.zoneId.isNotBlank()) mergedByZoneId[z.zoneId] = z }
 
-            com.jdroidx.jfindme.data.remote.FirebaseComm.getGeofencingSafeZonesRef(localAgentId)
-                .addListenerForSingleValueEvent(object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        viewModelScope.launch(Dispatchers.IO) {
-                            val cloudZones = mutableListOf<com.jdroidx.jfindme.data.model.SafeZoneModel>()
-                            for (child in snapshot.children) {
-                                try {
-                                    val model = child.getValue(com.jdroidx.jfindme.data.model.SafeZoneModel::class.java)
-                                    if (model != null && (model.lat != 0.0 || model.lng != 0.0 || model.isPolygon)) {
-                                        if (model.zoneId.isEmpty()) model.zoneId = child.key ?: ""
-                                        if (model.polygonPointsJson.isBlank()) {
-                                            val polyRaw = child.child("polygon_points").value?.toString() ?: ""
-                                            if (polyRaw.isNotBlank()) model.polygonPointsJson = polyRaw
+            for (creatorId in creatorIds) {
+                com.jdroidx.jfindme.data.remote.FirebaseComm.getGeofencingSafeZonesRef(creatorId)
+                    .addListenerForSingleValueEvent(object : ValueEventListener {
+                        override fun onDataChange(snapshot: DataSnapshot) {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                for (child in snapshot.children) {
+                                    try {
+                                        val model = child.getValue(com.jdroidx.jfindme.data.model.SafeZoneModel::class.java)
+                                        if (model != null && (model.lat != 0.0 || model.lng != 0.0 || model.isPolygon)) {
+                                            if (model.zoneId.isEmpty()) model.zoneId = child.key ?: ""
+                                            val targetCsv = child.child("target").getValue(String::class.java)
+                                                ?: child.child("assigned_name").getValue(String::class.java)
+                                                ?: model.assignedName
+                                            val hasSelf = child.child("connected_devices").hasChild(cleanSelf)
+                                            if (!com.jdroidx.jfindme.engine.security.PrivacyEngine.canAccessSafeZoneNode(
+                                                    getApplication(), cleanSelf, creatorId, model.zoneId, targetCsv, hasSelf
+                                                )) {
+                                                continue
+                                            }
+                                            if (model.polygonPointsJson.isBlank()) {
+                                                val polyRaw = child.child("polygon_points").value?.toString() ?: ""
+                                                if (polyRaw.isNotBlank()) model.polygonPointsJson = polyRaw
+                                            }
+                                            if (model.dwellThresholdMinutes == 0) {
+                                                val dwellRaw = child.child("dwell_minutes").value?.toString()?.toIntOrNull() ?: 0
+                                                model.dwellThresholdMinutes = dwellRaw
+                                            }
+                                            mergedByZoneId[model.zoneId] = model
+                                            val cv = android.content.ContentValues().apply {
+                                                put("zone_id", model.zoneId)
+                                                put("name", model.name)
+                                                put("lat", model.lat)
+                                                put("lng", model.lng)
+                                                put("radius", model.radius.toDouble())
+                                                put("target", targetCsv)
+                                                put("created_by", creatorId)
+                                                put("start_time", model.startTime)
+                                                put("end_time", model.endTime)
+                                                put("active_days", model.activeDays)
+                                                put("polygon_points", model.polygonPointsJson)
+                                                put("dwell_minutes", model.dwellThresholdMinutes)
+                                                put("flag_a", if (model.alertsEnabled) 1 else 0)
+                                                put("flag_b", if (model.isZoneActive) 1 else 0)
+                                            }
+                                            db.saveSafeZone(cv)
                                         }
-                                        if (model.dwellThresholdMinutes == 0) {
-                                            val dwellRaw = child.child("dwell_minutes").value?.toString()?.toIntOrNull() ?: 0
-                                            model.dwellThresholdMinutes = dwellRaw
-                                        }
-                                        cloudZones.add(model)
-                                        db.saveSafeZoneDirect(
-                                            model.zoneId, model.name, model.lat, model.lng,
-                                            model.radius.toDouble(), null, model.assignedName,
-                                            model.alertsEnabled, model.isZoneActive,
-                                            false, model.polygonPointsJson, model.dwellThresholdMinutes
-                                        )
-                                    }
-                                } catch (e: Exception) {}
-                            }
-                            if (cloudZones.isNotEmpty()) {
-                                _safeZones.postValue(cloudZones)
+                                    } catch (e: Exception) {}
+                                }
+                                if (mergedByZoneId.isNotEmpty()) {
+                                    _safeZones.postValue(mergedByZoneId.values.toList())
+                                }
                             }
                         }
-                    }
-                    override fun onCancelled(error: DatabaseError) {}
-                })
+                        override fun onCancelled(error: DatabaseError) {}
+                    })
+            }
         }
     }
 

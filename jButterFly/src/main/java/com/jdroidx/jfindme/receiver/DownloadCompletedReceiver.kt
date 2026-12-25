@@ -67,6 +67,7 @@ class DownloadCompletedReceiver : BroadcastReceiver() {
 
                         if (downloadedFile != null && downloadedFile.exists() && ApkInstallerHelper.isValidApkFile(context, downloadedFile)) {
                             SystemLogger.i(TAG, "✅ Downloaded APK verified: ${downloadedFile.absolutePath} (${downloadedFile.length()} bytes)")
+                            ApkInstallerHelper.cleanupOldApks(context, downloadedFile.name)
 
                             // Post single authoritative Ready-to-Install notification
                             ApkInstallerHelper.notifyUpdateReadyToInstall(context, downloadedFile, title)

@@ -57,23 +57,12 @@ public class SystemLogActivity extends BaseActivityJava {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(getPrimaryColor());
 
-        // ─── HEADER ───────────────────────────────────────────────────────────
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header);
-
-        TextView title = new TextView(this);
-        title.setText("SYSTEM AUDIT LOGS");
-        title.setTextColor(getGradientOverlayText());
-        UiArchitect.applyText(this, title, "TEXT_HEADER");
-        header.addView(title);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText("7-Day Forensic Log Matrix | Tap Share to Export");
-        subtitle.setTextColor(getGradientOverlayText());
-        subtitle.setAlpha(0.8f);
-        UiArchitect.applyText(this, subtitle, "TEXT_SUB");
-        header.addView(subtitle);
+        // ─── HEADER (SSOT Unified Standard Header with 3D Back Triangle) ───────
+        LinearLayout header = UiArchitect.createStandardScreenHeader(
+                this,
+                "SYSTEM AUDIT LOGS",
+                "7-Day Forensic Log Matrix | Tap Share to Export",
+                v -> getOnBackPressedDispatcher().onBackPressed());
         root.addView(header);
 
         // ─── FILTER PILLS ─────────────────────────────────────────────────────

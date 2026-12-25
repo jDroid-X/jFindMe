@@ -63,20 +63,14 @@ public class HealthActivity extends BaseActivityJava {
         // 🚀 Premium Linear Gradient Hero Banner
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header);
+        applyUnifiedHeaderBar(header);
 
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
         
-        android.widget.ImageView backBtn = new android.widget.ImageView(this);
-        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
-        backBtn.setColorFilter(getGradientOverlayText());
-        int bSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
-        int bPad = Math.max(4, bSize / 6);
-        backBtn.setPadding(bPad, bPad, bPad, bPad);
-        backBtn.setOnClickListener(v -> finish());
-        topRow.addView(backBtn, new LinearLayout.LayoutParams(bSize, bSize));
+        android.widget.ImageView backBtn = UiArchitect.createBackTriangleButton(this, v -> finish(), "Back");
+        topRow.addView(backBtn);
 
         TextView title = new TextView(this);
         title.setText("DEVICE HEALTH");
@@ -85,6 +79,7 @@ public class HealthActivity extends BaseActivityJava {
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         topRow.addView(title);
+        UiArchitect.attachHeaderEndControls(this, topRow);
         header.addView(topRow);
 
         TextView subtitle = new TextView(this);
@@ -116,8 +111,11 @@ public class HealthActivity extends BaseActivityJava {
         containerActionableFix.setVisibility(View.GONE);
 
         tvActionableFixMessage = new TextView(this);
-        tvActionableFixMessage.setTextColor(Color.parseColor("#FFCDD2"));
-        tvActionableFixMessage.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SMALL"));
+        int fixAlertColor = com.jdroidx.jfindme.ui.base.ThemeManager.isLightColor(getCardColor())
+                ? Color.parseColor("#B91C1C")
+                : Color.parseColor("#FFCDD2");
+        tvActionableFixMessage.setTextColor(fixAlertColor);
+        tvActionableFixMessage.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_LABEL"));
         tvActionableFixMessage.setTypeface(null, android.graphics.Typeface.BOLD);
         containerActionableFix.addView(tvActionableFixMessage);
 

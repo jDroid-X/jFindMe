@@ -313,8 +313,6 @@ public final class DeviceSharingOrchestrator {
         String famRoleC = isFamily ? roleC : "None";
         String frRoleC = isFamily ? "None" : roleC;
 
-        repoLocal.updateCitizenRole(devBUid, famRoleB, frRoleB, !isFamily, myGrp);
-        repoLocal.updateCitizenRole(devCUid, famRoleC, frRoleC, !isFamily, myGrp);
         repoLocal.saveRosterNode(devBUid, devBName, roleB, "LIVE", false, !isFamily);
         repoLocal.saveRosterNode(devCUid, devCName, roleC, "LIVE", false, !isFamily);
 
@@ -322,22 +320,8 @@ public final class DeviceSharingOrchestrator {
         repoLocal.upsertDeviceSharing(shareId, devBUid, devCUid, selfDevId, roleB, permMask, isAckedNow ? "ACTIVE" : "TIMED_OUT", isAckedNow);
         repoLocal.updateMemberPermissionsMask(devCUid, permMask);
 
-        Map<String, Object> profUpdateB = new HashMap<>();
-        profUpdateB.put("role_family", famRoleB);
-        profUpdateB.put("role_friend", frRoleB);
-        profUpdateB.put("role_title", roleB);
-        profUpdateB.put("is_friend", !isFamily);
-        FirebaseComm.getProfileRef(devBUid).updateChildren(profUpdateB);
-
-        Map<String, Object> profUpdateC = new HashMap<>();
-        profUpdateC.put("role_family", famRoleC);
-        profUpdateC.put("role_friend", frRoleC);
-        profUpdateC.put("role_title", roleC);
-        profUpdateC.put("is_friend", !isFamily);
-        FirebaseComm.getProfileRef(devCUid).updateChildren(profUpdateC);
-
-        FirebaseComm.getRelationshipsRef().child(myGrp).child("signals").child("refresh_roster").setValue(System.currentTimeMillis());
-        MasterDataSyncSentinel.notifyMasterDataChanged(ctx, MasterDataSyncSentinel.CATEGORY_ROSTER, MasterDataSyncSentinel.TYPE_UPSERT, shareId);
+        com.jdroidx.jfindme.engine.sync.RoleSyncController.applyRoleChange(ctx, myGrp, devBUid, famRoleB, frRoleB, !isFamily);
+        com.jdroidx.jfindme.engine.sync.RoleSyncController.applyRoleChange(ctx, myGrp, devCUid, famRoleC, frRoleC, !isFamily);
         if (onRefresh != null) onRefresh.run();
     }
 

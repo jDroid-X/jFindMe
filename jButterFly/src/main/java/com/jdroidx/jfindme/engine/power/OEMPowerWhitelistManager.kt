@@ -127,8 +127,9 @@ object OEMPowerWhitelistManager {
         if (isIgnored && isAutoRevokeOk && !isAggressiveOem()) return
 
         // Respect human-in-the-loop choice: if user only granted foreground location ("while using app")
-        // and never granted background location before, do not block their map with background autostart prompts
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasBgLoc && !wasBgGranted) {
+        // and never granted background location or battery exemption before, do not block their map.
+        // If battery exemption survived an OEM data_cleared wipe, still allow recovery guidance.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasBgLoc && !wasBgGranted && !isIgnored) {
             return
         }
 

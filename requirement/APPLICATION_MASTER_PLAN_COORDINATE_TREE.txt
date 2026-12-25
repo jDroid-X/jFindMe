@@ -678,3 +678,31 @@ ROOT: APPLICATION MASTER PLAN
 1. **Gap Resolution Proof:** Gaps 1 through 16 across Android OS Settings hierarchy, Guardian PIN security, split-brain preferences, FCM notification decoupling, and low-precision location safety are fully resolved in `:jButterFly`.
 2. **On-Device Proof:** Physical Xiaomi Redmi Note 5 Pro (`whyred`, serial `6ab190d3`) running Android 9 / SDK 28 verified with cold-boot launch, Level 0 ➔ Level 1 ➔ Level 2 ➔ Level 3 navigation, and zero regressions.
 3. **Static Hygiene:** 19/19 Pre-flight invariant tests and 8/8 XML/JSON resource hygiene tests pass cleanly.
+
+---
+
+## 5. Extension Branch: `[BR]₁₃` — And2Io APK → IPA Activity Parity & Migration (iOS 2010 → Current 2026)
+
+> **Full Coordinate Tree & ROCAS Spec:** [AND2IO_COORDINATE_TREE.md](../requirements/AND2IO_COORDINATE_TREE.md)  
+> **Screen Contract:** [and2io_activity_parity.txt](./and2io_activity_parity.txt)  
+> **Web Workbench (OOPS MVC):** [tools/and2io/index.html](../tools/and2io/index.html) (`model.js` | `controller.js` | `styles.css` | `index.html`)
+
+```text
+├── 💼 [BR]₁₃: And2Io — APK → IPA Activity Parity & Multi-OS Migration (iOS 2010 → Current 2026)
+│    ├── 🖱️ [EL]₁₃․₁: Column 1 — Sync Android (`jButterFly` 52-Node Baseline + Manifest XML Import)
+│    │    └── 🖥️ [FE]₁₃․₁․₁: `tools/and2io/index.html` `#btn-sync-android` & `#manifest-dialog`
+│    │         └── ⚙️ [BE]₁₃․₁․₁․₁: `And2IoController.syncAndroid()` & `And2IoRegistryModel.parseManifestXml()` (FNV-1a checksum)
+│    │              └── 🗄️ [DB]₁₃․₁․₁․₁․₁: `localStorage["and2io_master_v2"].android` (3-Tier And2IoStorageAdapter, 51 Manifest + `data_processor.py`, migrates v2/v1)
+│    ├── 🖱️ [EL]₁₃․₂: Column 2 — Refresh Col 2 (iOS Applicability & Blocker Verification 2010–2026)
+│    │    └── 🖥️ [FE]₁₃․₂․₁: `#era-select` (6 Eras: iOS 4–6 ... iOS 18–26) & `#btn-refresh-col2`
+│    │         └── ⚙️ [BE]₁₃․₂․₁․₁: `And2IoRegistryModel.classifyAll()` (HARD_BLOCK / DEGRADED / ERA_GATED)
+│    │              └── 🗄️ [DB]₁₃․₂․₁․₁․₁: `localStorage["and2io_tx_v2"].col2`
+│    ├── 🖱️ [EL]₁₃․₃: Column 3 — Refresh Col 3 (Balance Promotion to `<app>.ipa` + Closed-Loop Sync)
+│    │    └── 🖥️ [FE]₁₃․₃․₁: `#btn-refresh-col3` & HITL Sign-Off Toggles
+│    │         └── ⚙️ [BE]₁₃․₃․₁․₁: `And2IoController.refreshCol3()` (`Col1 == Col2 + Col3`, `Unclassified == 0`, Start → End → Start)
+│    │              └── 🗄️ [DB]₁₃․₃․₁․₁․₁: `localStorage["and2io_tx_v2"].col3` + Drift-Guarded JSON/CSV/Info.plist Export
+│    ├── 🖱️ [EL]₁₃․₄: Non-Destructive Deduplication Audit (ROCAS-R)
+│    │    └── 🖥️ [FE]₁₃․₄․₁: `#view-dedupe` (Flags `MapActivity2`, quarantined `LiveMapDashboardActivity`/`GroupActivity`, `org.apache.http.legacy`, dual `ACTIVITY_RECOGNITION`, Chaquopy `data_processor.py`)
+│    └── 🖱️ [EL]₁₃․₅: Scenario-Based Ordered HITL SOP (8 Steps)
+│         └── 🖥️ [FE]₁₃․₅․₁: `#view-sop` (Sequential gates from Baseline Freeze → Era Check → Col 2 → Dedupe → Col 3 → Entitlements → Export → Closed-Loop Confirm)
+```

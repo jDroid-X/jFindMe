@@ -218,19 +218,21 @@ public class UiArchitect {
             android.graphics.drawable.GradientDrawable gd = (android.graphics.drawable.GradientDrawable) background;
             if (isSelected) {
                 int strokePx = (int) UiScalingMatrixTable.scaleSelectionStroke(stage);
-                gd.setStroke(strokePx, themeColor); 
-                gd.setColors(new int[]{ activity.getCardColor(), activity.getGradientEnd() });
-                gd.setOrientation(android.graphics.drawable.GradientDrawable.Orientation.BR_TL);
+                gd.setStroke(strokePx, themeColor);
+                gd.setColors(new int[]{ activity.getGradientStart(), activity.getGradientEnd() });
+                gd.setOrientation(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT);
                 view.setAlpha(1.0f);
             } else {
-                // 🚀 QA Fix: Global Border Toggle (System Registry)
+                // Reset gradient shader cleanly to opaque card surface for high-contrast unselected tabs
+                int cardSurface = activity.getCardColor();
                 boolean bordersEnabled = activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE).getBoolean("borders_enabled", true);
-                float borderStroke = bordersEnabled ? UiScalingMatrixTable.scaleBorderStroke(stage) : 0f;
-                gd.setStroke((int)borderStroke, themeColor);
-                gd.setColor(activity.getCardColor());
-                view.setAlpha(0.6f);
+                float borderStroke = bordersEnabled ? Math.max(1f, UiScalingMatrixTable.scaleBorderStroke(stage) * 0.5f) : 0f;
+                gd.setColors(new int[]{ cardSurface, cardSurface });
+                gd.setStroke((int) borderStroke, activity.getSecondaryTextColor());
+                view.setAlpha(1.0f);
             }
         }
+        int unselectedText = ThemeManager.getContrastTextColor(activity.getCardColor());
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {
@@ -241,7 +243,7 @@ public class UiArchitect {
                 }
                 if (child instanceof TextView) {
                     TextView tv = (TextView) child;
-                    tv.setTextColor(isSelected ? activity.getGradientOverlayText() : activity.getSecondaryTextColor());
+                    tv.setTextColor(isSelected ? activity.getGradientOverlayText() : unselectedText);
                     tv.setTypeface(null, isSelected ? Typeface.BOLD : Typeface.NORMAL);
                 }
             }
@@ -569,15 +571,13 @@ public class UiArchitect {
         String selfAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(activity);
         if (includeHost) {
             String myNick = com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(activity);
-            String selfLabel = (myNick != null && !myNick.trim().isEmpty()) ? myNick : "My Device (Host)";
-            int avIdx = com.jdroidx.jfindme.utils.AvatarLoader.getResolvedAvatarIndex(
-                    activity.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
-                            .getInt("equipped_avatar_id", 1));
-            String selfAvatarId = "avatar_custom_" + avIdx;
-            entries.add(new String[]{selfAgentId, selfLabel, "Host", selfAvatarId});
+            String selfLabel = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(activity, selfAgentId, myNick, false);
+            String selfRole = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveRoleString(activity, selfAgentId);
+            String selfAvatarId = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveAvatarId(activity, selfAgentId, null);
+            entries.add(new String[]{selfAgentId, selfLabel, selfRole, selfAvatarId});
             optionList.add(new OptionItem(
                     "👤 " + selfLabel,
-                    "Role: Host • Node: " + selfAgentId,
+                    "Role: " + selfRole + " • Node: " + selfAgentId,
                     android.R.drawable.ic_menu_myplaces));
         }
 
@@ -648,7 +648,8 @@ public class UiArchitect {
                 ImageView icon = new ImageView(activity);
                 icon.setImageResource(item.iconRes);
                 icon.setColorFilter(indicatorColor);
-                LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(activity.scale(24), activity.scale(24));
+                int tinyIconSize = getResponsiveIconSize(activity, "ICON_TINY");
+                LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(tinyIconSize, tinyIconSize);
                 iconParams.rightMargin = activity.scale(12);
                 card.addView(icon, iconParams);
             }
@@ -955,7 +956,8 @@ public class UiArchitect {
                     ImageView icon = new ImageView(activity);
                     icon.setImageResource(item.iconRes);
                     icon.setColorFilter(indicatorColor);
-                    LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(activity.scale(22), activity.scale(22));
+                    int tinyIconSize = getResponsiveIconSize(activity, "ICON_TINY");
+                    LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(tinyIconSize, tinyIconSize);
                     iconParams.rightMargin = activity.scale(12);
                     card.addView(icon, iconParams);
                 }
@@ -3064,24 +3066,443 @@ public class UiArchitect {
 
         android.widget.LinearLayout card = new android.widget.LinearLayout(context);
         card.setOrientation(android.widget.LinearLayout.VERTICAL);
-        int pad = (int) (16 * context.getResources().getDisplayMetrics().density);
+        if (context instanceof BaseActivityJava) {
+            applyCard((BaseActivityJava) context, card, "CARD_STANDARD");
+        } else {
+            card.setBackgroundColor(surfaceColor);
+        }
+        int pad = getCardPaddingPx(context);
         card.setPadding(pad, pad, pad, pad);
-        card.setBackgroundColor(surfaceColor);
 
         android.widget.TextView tv = new android.widget.TextView(context);
         tv.setText(title);
-        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f);
+        applyText(context, tv, "TEXT_LABEL");
         tv.setTextColor(textColor);
-        tv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         card.addView(tv);
 
         android.widget.EditText et = new android.widget.EditText(context);
         et.setHint(hint);
         et.setText(defaultValue);
+        applyText(context, et, "TEXT_BODY");
         et.setTextColor(textColor);
         et.setHintTextColor(hintColor);
         card.addView(et);
 
         return card;
+    }
+
+    // ============================================================================================
+    // VIII. GLOBAL AESTHETIC BASELINE SSOT (3D Back Triangle, 3D Help ?, Spacing, Borders, Help)
+    // ============================================================================================
+
+    public static int getScreenPaddingPx(Context context) {
+        return UiScalingMatrixTable.scalePadding(getStage(context), 16);
+    }
+
+    public static int getCardPaddingPx(Context context) {
+        return UiScalingMatrixTable.scalePadding(getStage(context), 14);
+    }
+
+    public static int getSectionGapPx(Context context) {
+        return UiScalingMatrixTable.scalePadding(getStage(context), 12);
+    }
+
+    public static int getUnifiedBorderWidth(Context context) {
+        if (context == null) return 2;
+        boolean bordersEnabled = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                .getBoolean("borders_enabled", true);
+        if (!bordersEnabled) return 0;
+        return Math.max(1, Math.round(UiScalingMatrixTable.scaleBorderStroke(getStage(context))));
+    }
+
+    public static int getSubtleBorderWidth(Context context) {
+        int full = getUnifiedBorderWidth(context);
+        return full <= 0 ? 0 : Math.max(1, Math.round(full * 0.45f));
+    }
+
+    public static void applyUnifiedCardStroke(Context context, GradientDrawable gd, int strokeColor) {
+        if (gd == null) return;
+        int strokePx = getSubtleBorderWidth(context);
+        if (strokePx > 0) {
+            gd.setStroke(strokePx, strokeColor);
+        }
+    }
+
+    public static void applyHighContrastText(TextView tv, int surfaceColor, boolean secondary) {
+        if (tv == null) return;
+        tv.setTextColor(secondary
+                ? ThemeManager.getContrastSecondaryColor(surfaceColor)
+                : ThemeManager.getContrastTextColor(surfaceColor));
+    }
+
+    public static final String TAG_INLINE_HEADER_HELP = "INLINE_HEADER_HELP_ATTACHED";
+
+    public static int getHeaderIconSize(Context context) {
+        return getResponsiveIconSize(context, "ICON_SMALL");
+    }
+
+    public static boolean hasInlineHeaderHelp(View root) {
+        return root != null && root.findViewWithTag(TAG_INLINE_HEADER_HELP) != null;
+    }
+
+    /**
+     * Builds the Global SSOT pointing 3D Orange/Red Back Triangle navigation button.
+     * Preserves caller-specific OnClickListener while guaranteeing unified icon size, alignment, and 3D depth.
+     */
+    public static ImageView createBackTriangleButton(BaseActivityJava activity, View.OnClickListener listener, String contentDesc) {
+        ImageView backBtn = new ImageView(activity);
+        backBtn.setImageResource(com.jdroidx.jfindme.R.drawable.ic_back_triangle_3d);
+        backBtn.clearColorFilter();
+        backBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        backBtn.setBackground(null);
+
+        int iconSize = getHeaderIconSize(activity);
+        int pad = Math.max(4, iconSize / 8);
+        backBtn.setPadding(pad, pad, pad, pad);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(iconSize, iconSize);
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        lp.setMargins(0, 0, activity.scale(10), 0);
+        backBtn.setLayoutParams(lp);
+
+        if (listener != null) {
+            backBtn.setOnClickListener(listener);
+        } else {
+            backBtn.setOnClickListener(v -> activity.getOnBackPressedDispatcher().onBackPressed());
+        }
+        activity.applyAccessibility(backBtn, (contentDesc != null && !contentDesc.isEmpty()) ? contentDesc : "Back");
+        return backBtn;
+    }
+
+    /**
+     * Creates a uniform-size, vertically aligned header toolbar action icon (Sync, Privacy, Add, Export, etc.).
+     */
+    public static ImageView createHeaderActionIcon(BaseActivityJava activity, int iconRes, String contentDesc,
+            View.OnClickListener listener) {
+        ImageView btn = new ImageView(activity);
+        btn.setImageResource(iconRes);
+        btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        btn.setColorFilter(activity.getGradientOverlayText());
+        int size = getHeaderIconSize(activity);
+        int pad = Math.max(4, size / 5);
+        btn.setPadding(pad, pad, pad, pad);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        lp.setMargins(activity.scale(4), 0, 0, 0);
+        btn.setLayoutParams(lp);
+
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        if (listener != null) btn.setOnClickListener(listener);
+        activity.applyAccessibility(btn, contentDesc != null ? contentDesc : "Action");
+        return btn;
+    }
+
+    /**
+     * Creates the aligned inline 3D '?' medallion button matching getHeaderIconSize(activity) identically.
+     */
+    public static ImageView createInline3DHelpButton(BaseActivityJava activity, View.OnClickListener listener) {
+        ImageView btn = new ImageView(activity);
+        btn.setImageResource(com.jdroidx.jfindme.R.drawable.ic_help_3d);
+        btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        btn.setColorFilter(ThemeManager.getContrastTextColor(activity.getGradientStart()));
+        btn.setBackground(create3DMedallionBackground(activity));
+
+        int size = getHeaderIconSize(activity);
+        int pad = Math.max(4, size / 5);
+        btn.setPadding(pad, pad, pad, pad);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        lp.setMargins(activity.scale(6), 0, 0, 0);
+        btn.setLayoutParams(lp);
+
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        btn.setTag(TAG_INLINE_HEADER_HELP);
+        applyNeutralShadow(activity, btn, UiScalingMatrixTable.scaleElevation(getStage(activity), 12f));
+        btn.setClipToOutline(true);
+        btn.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        btn.setOnClickListener(listener != null ? listener : v -> activity.openContextualHelpDialog());
+        activity.applyAccessibility(btn, "Help & Screen Guide");
+        return btn;
+    }
+
+    /**
+     * Appends standard rightmost header utility icons (optional landscape Settings gear + single 3D '?' Help)
+     * in exact horizontal alignment with the header row and suppresses duplicate floating overlays.
+     */
+    public static void attachHeaderEndControls(BaseActivityJava activity, LinearLayout row) {
+        if (activity == null || row == null || !activity.isFloatingControlsEnabled()) return;
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        if (activity.isLandscapeSettingsControlEnabled()) {
+            row.addView(createHeaderActionIcon(
+                    activity,
+                    android.R.drawable.ic_menu_preferences,
+                    "Screen Settings & Config",
+                    v -> activity.launchScreenFilteredSettings()));
+        }
+        row.addView(createInline3DHelpButton(activity, v -> activity.openContextualHelpDialog()));
+    }
+
+    /**
+     * Creates a 3D circular medallion drawable for single header utility controls (3D '?' Help, Settings).
+     */
+    public static android.graphics.drawable.Drawable create3DMedallionBackground(BaseActivityJava activity) {
+        DesignStage stage = getStage(activity);
+        int lipInset = Math.max(3, activity.scale(3));
+        int strokePx = Math.max(2, getSubtleBorderWidth(activity));
+        int gStart = activity.getGradientStart();
+        int gEnd = activity.getGradientEnd();
+
+        GradientDrawable shadowLayer = new GradientDrawable();
+        shadowLayer.setShape(GradientDrawable.OVAL);
+        shadowLayer.setColor(0x55000000);
+
+        GradientDrawable bevelLayer = new GradientDrawable();
+        bevelLayer.setShape(GradientDrawable.OVAL);
+        int deepRim = Color.rgb(
+                Math.max(0, (int) (Color.red(gEnd) * 0.65f)),
+                Math.max(0, (int) (Color.green(gEnd) * 0.65f)),
+                Math.max(0, (int) (Color.blue(gEnd) * 0.65f)));
+        bevelLayer.setColor(deepRim);
+
+        GradientDrawable faceLayer = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{gStart, gEnd});
+        faceLayer.setShape(GradientDrawable.OVAL);
+        faceLayer.setStroke(strokePx, activity.getGradientOverlayText());
+
+        android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{shadowLayer, bevelLayer, faceLayer});
+        layers.setLayerInset(0, lipInset / 2, lipInset, 0, 0);
+        layers.setLayerInset(1, 0, Math.max(1, lipInset / 2), lipInset / 2, 0);
+        layers.setLayerInset(2, 0, 0, lipInset / 2, lipInset);
+        return layers;
+    }
+
+    /**
+     * Baseline Standard Screen Header Factory for future & unified sub-screens.
+     * Enforces: HEADER_MAIN geometry + 3D Back Triangle + Title/Subtitle hierarchy + aligned inline 3D '?' help.
+     */
+    public static LinearLayout createStandardScreenHeader(BaseActivityJava activity, String titleText,
+            String subtitleText, View.OnClickListener backListener) {
+        LinearLayout header = new LinearLayout(activity);
+        header.setOrientation(LinearLayout.VERTICAL);
+        activity.applyUnifiedHeaderBar(header);
+
+        LinearLayout topRow = new LinearLayout(activity);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageView backBtn = createBackTriangleButton(activity, backListener, "Back");
+        topRow.addView(backBtn);
+
+        LinearLayout textCol = new LinearLayout(activity);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        textCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+
+        TextView title = new TextView(activity);
+        title.setText(titleText != null ? titleText : "");
+        title.setTextColor(activity.getGradientOverlayText());
+        applyText(activity, title, "TEXT_HEADER");
+        textCol.addView(title);
+
+        if (subtitleText != null && !subtitleText.isEmpty()) {
+            TextView sub = new TextView(activity);
+            sub.setText(subtitleText);
+            sub.setTextColor(activity.getGradientOverlayText());
+            sub.setAlpha(0.85f);
+            applyText(activity, sub, "TEXT_SUB");
+            sub.setPadding(0, activity.scale(4), 0, 0);
+            textCol.addView(sub);
+        }
+
+        topRow.addView(textCol);
+        attachHeaderEndControls(activity, topRow);
+        header.addView(topRow);
+        return header;
+    }
+
+    public static class HelpContextEntry {
+        public final String title;
+        public final String body;
+        public final String searchQuery;
+
+        public HelpContextEntry(String title, String body, String searchQuery) {
+            this.title = title;
+            this.body = body;
+            this.searchQuery = searchQuery;
+        }
+    }
+
+    /**
+     * SSOT Contextual Help Registry synced to latest app workflows across every screen.
+     */
+    public static HelpContextEntry getScreenHelpContent(Context context, String screenClass) {
+        if (screenClass == null) screenClass = "";
+        switch (screenClass) {
+            case "SettingsActivity":
+                return new HelpContextEntry(
+                        "⚙️ SETTINGS & CONTROL HUB GUIDE",
+                        "🎛️ HIERARCHICAL CATEGORIES:\n• Browse 11 master categories or use live search to jump straight to any control.\n\n"
+                                + "🎨 SYSTEM DEFAULT VS GLOBAL AESTHETIC:\n• Select 'System Default' (Global Aesthetic OFF) to adopt Android OS Dynamic colors + Light/Dark switch.\n"
+                                + "• Select 'Global Aesthetic' (System Default OFF) for Silver Slate (Default) or any curated dual-sphere palette.\n\n"
+                                + "🔄 HEADER SHORTCUTS:\n• Use the Rotate icon to restore recommended defaults, or the Mode icon to cycle themes live.",
+                        "Theme Engine");
+            case "UiConfigActivity":
+                return new HelpContextEntry(
+                        "🎨 GLOBAL UI ARCHITECT GUIDE",
+                        "🌗 MUTUALLY EXCLUSIVE THEME ENGINE:\n• System Default ON: Disables Global Aesthetic and tracks Android OS Dynamic Colors + OS Light/Dark mode.\n"
+                                + "• Global Aesthetic ON: Activates Silver Slate (Default) or any of the 12 curated palettes while honoring Android Light/Dark mode.\n\n"
+                                + "📐 5-STAGE VIEWPORT SCALING:\n• Automatically calibrates fonts, icons, borders, padding, and elevation across LIBERAL through ULTRA_SLIM.",
+                        "Theme Engine");
+            case "UiGalleryActivity":
+                return new HelpContextEntry(
+                        "🧩 LIVE COMPONENT GALLERY GUIDE",
+                        "🧱 GLOBAL BASELINE AUDIT:\n• Preview stage-scaled Buttons, Cards, Headers, Tiles, Inputs, and Marquee tickers.\n\n"
+                                + "🔍 CONTRAST & GEOMETRY:\n• Verify foreground-to-surface contrast, border toggles, and 3D shadows across all DesignStages.",
+                        "Theme Engine");
+            case "FamilyFriendsActivity":
+                return new HelpContextEntry(
+                        "👥 FAMILY & FRIENDS GUIDE",
+                        "👑 HIERARCHY TREE:\n• Top card represents your host anchor; branches organize Co-Guardians, Spouses, Children, and MeetMyFriend peers.\n\n"
+                                + "🟢 ONLINE / 🔴 OFFLINE / ⚪ GREY MODE:\n• Live GPS & battery vitals update dynamically; offline members render cleanly in Grey Mode.\n\n"
+                                + "⚡ HEADER ACTIONS:\n• Tap Eye for Privacy Tiers, Sync to refresh mesh state, or (+) to pair/invite members.",
+                        "Friends Roster");
+            case "NetworkGatewayActivity":
+                return new HelpContextEntry(
+                        "🌐 NETWORK GATEWAY & PAIRING GUIDE",
+                        "🔗 ACTIVE ROSTER:\n• Inspect paired devices, view trust levels, or remove stale links.\n\n"
+                                + "☁️ REMOTE CLOUD & QR:\n• Generate 6-digit Cloud PINs or scan QR matrices for instant encrypted pairing.\n\n"
+                                + "📶 NEARBY P2P & RECOVERY:\n• Exchange 8-digit local tokens offline or tap Recovery to restore lost roster devices.",
+                        "Device Pairing");
+            case "DeviceSharingActivity":
+                return new HelpContextEntry(
+                        "📱 DEVICE SHARING HUB GUIDE",
+                        "🌳 EXPLORER TREE & TABS:\n• Switch between Active Shares, Shared With Me, and History Ledger.\n\n"
+                                + "🔗 NEW DIRECT SHARE:\n• Grant scoped live telemetry access to Family or Friends and press SYNC to confirm cloud ACKs.",
+                        "Device Pairing");
+            case "ButterflyPointActivity":
+                return new HelpContextEntry(
+                        "🦋 BUTTERFLY RENDEZVOUS GUIDE",
+                        "📍 SHARED MEETING POINTS:\n• Coordinate live multi-node meetups with distance vectors and quorum tracking.\n\n"
+                                + "✉️ INVITATION LIFECYCLE:\n• Approve incoming rendezvous pins or revoke expired invites with one tap.",
+                        "Butterfly");
+            case "GeofenceActivity":
+                return new HelpContextEntry(
+                        "🛡️ SAFE ZONES & GEOFENCING GUIDE",
+                        "🔎 SEARCH & MAP ANCHOR:\n• Use the top search bar to geocode an address or tap directly on the map to set a perimeter center.\n\n"
+                                + "⭕ PERIMETER & SCHEDULES:\n• Tune radius (50m–5000m), switch Circle/Polygon shapes, assign target devices, and set active hours.\n\n"
+                                + "✉️ TRANSITION LEDGER:\n• Tap the Envelope icon in the header to review ingress/egress breach alerts.",
+                        "Safe Zones");
+            case "GeofenceNotificationActivity":
+                return new HelpContextEntry(
+                        "📋 MISSION NOTIFICATIONS GUIDE",
+                        "🛰️ FORENSIC TRANSITION LEDGER:\n• Filter Safe Zone entry/exit events by device, zone, or severity.\n\n"
+                                + "📤 EXPORT & PURGE:\n• Use header actions to export audit logs or clear archived transition history.",
+                        "Safe Zones");
+            case "NotifActivity":
+                return new HelpContextEntry(
+                        "🔔 SYSTEM ALERTS & POLICIES GUIDE",
+                        "🚨 HARDWARE & SOS TRIGGERS:\n• Review Safe Zone alerts, low-battery pings, and emergency siren triggers.\n\n"
+                                + "⚙️ POLICY SHORTCUT:\n• Tap the Gear icon in the header to configure per-channel notification policies and thresholds.",
+                        "Panic Alerts");
+            case "InboxActivity":
+                return new HelpContextEntry(
+                        "📥 UNIFIED INBOX GUIDE",
+                        "🏷️ SMART FILTERS:\n• Filter messages by ALL, MEETING_POINT, SOS, GEOFENCE, or SYSTEM.\n\n"
+                                + "✅ READ TRACKING:\n• Unread messages highlight automatically; tap 'Mark All Read' to clear unread badges.",
+                        "Panic Alerts");
+            case "HistoryActivity":
+                return new HelpContextEntry(
+                        "📜 LOCATION HISTORY GUIDE",
+                        "📅 TIMELINE AUDIT:\n• Filter breadcrumb trails by time window to review speeds, coordinates, and battery states.\n\n"
+                                + "▶️ PATH REPLAY:\n• Replay movement polylines across the map at 1x, 2x, or 5x speed.",
+                        "Location History");
+            case "ProfileActivity":
+                return new HelpContextEntry(
+                        "👤 IDENTITY PROFILE GUIDE",
+                        "🖼️ AVATAR & NICKNAME:\n• Pick from 50 HD avatars or crop a custom photo and sync your nickname across the circle.\n\n"
+                                + "🔄 CLOUD SYNC & MEDICAL:\n• Keep emergency notes, demographics, and phone/email synced with Firebase RTDB.",
+                        "Custom Avatars");
+            case "PersonDetailsActivity":
+                return new HelpContextEntry(
+                        "🧾 MEMBER DOSSIER & ACL GUIDE",
+                        "🔐 ACCESS CONTROL:\n• Customize alert permissions, geofence eligibility, and display role per paired node.\n\n"
+                                + "📡 TELEMETRY ACTIONS:\n• Trigger direct map focus, call, or emergency siren from the member action deck.",
+                        "Friends Roster");
+            case "AvatarEditorActivity":
+                return new HelpContextEntry(
+                        "🎭 3D AVATAR STUDIO GUIDE",
+                        "✏️ INLINE NAME & MESHES:\n• Edit your display nickname directly in the header bar and preview 3D VRM presets.\n\n"
+                                + "🎬 BEHAVIOR PREVIEW:\n• Test IDLE, WALK, RUN, EMOTE, and JUMP states before equipping your avatar.",
+                        "Custom Avatars");
+            case "OrgActivity":
+                return new HelpContextEntry(
+                        "🏢 ENTERPRISE ORGANIZATION GUIDE",
+                        "🏛️ MULTI-TENANT HIERARCHY:\n• Bind your device identity to a corporate organization, department, and operational address.",
+                        "App Setup");
+            case "HealthActivity":
+                return new HelpContextEntry(
+                        "❤️ DEVICE HEALTH & VITALS GUIDE",
+                        "🔋 BATTERY & DOZE TELEMETRY:\n• Inspect background optimization, Doze whitelist, GPS fix accuracy, RAM, and network stability.\n\n"
+                                + "🛠️ ACTIONABLE FIXES:\n• Any detected system blocker displays a direct 'Resolve Blocker in Settings' shortcut.",
+                        "Device Health");
+            case "PrivacyActivity":
+                return new HelpContextEntry(
+                        "🔒 IDENTITY SECURITY PROTOCOL GUIDE",
+                        "👻 GHOST MODE & THROTTLING:\n• Control background telemetry frequency and stealth privacy locks.\n\n"
+                                + "🩺 SECURITY SWEEP:\n• Run diagnostics to inspect root integrity, OS patch state, and active hardware permissions.",
+                        "Privacy Locks");
+            case "WatchDogAuditActivity":
+                return new HelpContextEntry(
+                        "🐕 WATCHDOG SENTINEL AUDIT GUIDE",
+                        "💓 LIVENESS HEARTBEATS:\n• Inspect persistent service uptime, AlarmManager resurrection cycles, and self-healing logs.",
+                        "WatchDog");
+            case "SystemLogActivity":
+                return new HelpContextEntry(
+                        "🧾 SYSTEM AUDIT LOGS GUIDE",
+                        "🔎 SEVERITY FILTERS:\n• Filter rolling 7-day forensic logs across ALL, INFO, WARN, and ERROR levels and export traces.",
+                        "System Audit Logs");
+            case "SystemUpdateActivity":
+                return new HelpContextEntry(
+                        "⬆️ SYSTEM UPDATE CENTER GUIDE",
+                        "🚀 OTA CHANNELS:\n• Scan GitHub/Drive release feeds, review differential deltas, and stage verified builds safely.",
+                        "System Update");
+            case "DatabaseManagementActivity":
+                return new HelpContextEntry(
+                        "🗄️ DATABASE MANAGEMENT GUIDE",
+                        "📊 NORMALIZED SQLITE VAULT:\n• Inspect all relational tables, inspect record counts, vacuum fragmentation, and explore rows.",
+                        "Database");
+            case "FirebaseCloudMatrixActivity":
+                return new HelpContextEntry(
+                        "☁️ FIREBASE CLOUD MATRIX GUIDE",
+                        "🌐 REALTIME SYNC INSPECTOR:\n• Inspect encrypted Firebase RTDB collections, verify node connectivity, and monitor cloud latency.",
+                        "Cloud");
+            case "ForensicVaultExplorerActivity":
+                return new HelpContextEntry(
+                        "🔐 FORENSIC VAULT EXPLORER GUIDE",
+                        "📋 TABLE & GRID VIEWS:\n• Switch between Grid and List layouts or press REFRESH to sync raw offline/cloud table rows.",
+                        "Vault");
+            case "FactoryResetActivity":
+                return new HelpContextEntry(
+                        "⚠️ FACTORY RESET CONSOLE GUIDE",
+                        "🧹 SELECTIVE VS FULL WIPE:\n• Run selective table purges, Pre-Uninstall graceful teardown (token & service cleanup), or full factory wipe.",
+                        "Factory Reset");
+            case "AboutActivity":
+                return new HelpContextEntry(
+                        "ℹ️ ABOUT JFINDME GUIDE",
+                        "📜 ENGINE & LICENSING:\n• Review build signature, AES-256 cryptography architecture, EULA, Privacy Policy, and update check shortcut.",
+                        "App Setup");
+            default:
+                return new HelpContextEntry(
+                        "💡 SENTINEL HELP & GUIDANCE",
+                        "🛡️ jFindMe Butterfly Sentinel secures your circle with AES-256 encrypted telemetry.\n\n"
+                                + "• Tap the orange/red 3D Back Triangle in any header to return.\n"
+                                + "• Visit Settings > Help & Support Center for searchable step-by-step guides.",
+                        "");
+        }
     }
 }

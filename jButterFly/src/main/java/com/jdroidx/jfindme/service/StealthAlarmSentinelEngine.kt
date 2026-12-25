@@ -63,7 +63,29 @@ object StealthAlarmSentinelEngine {
     const val PREF_LAST_ONLINE_PING_EPOCH = "pref_last_online_ping_epoch"
 
     /**
-     * Checks if the last online telemetry ping is older than the configured stealth interval (default 60 min).
+     * SSOT effective stealth interval resolver:
+     * - ChildWardMode or PowerSave -> getStealthChildPowerSaveMins() (default 15m)
+     * - TrackingService dead/stale -> caps interval at getStealthChildPowerSaveMins() (15m)
+     *   so Android 14+ FGS kills never regress into a 60-minute blind spot.
+     * - Otherwise -> configured stealth interval (DB/RegistryManager).
+     */
+    @JvmStatic
+    private fun resolveEffectiveIntervalMins(context: Context): Long {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val isPowerSave = pm?.isPowerSaveMode ?: false
+        val isChildMode = RegistryManager.isChildWardMode(context)
+        val fastGuardMins = RegistryManager.getStealthChildPowerSaveMins(context)
+            .takeIf { it > 0L } ?: 15L
+        if (isChildMode || isPowerSave) return fastGuardMins
+
+        val configuredMins = RegistryManager.getStealthIntervalMins(context)
+            .takeIf { it > 0L } ?: BackgroundJobManager.DEFAULT_STEALTH_DORMANT_MINS
+        val isServiceHealthy = com.jdroidx.jfindme.receiver.WatchdogAlarmReceiver.isTrackingServiceHealthy(context)
+        return if (!isServiceHealthy) minOf(configuredMins, fastGuardMins) else configuredMins
+    }
+
+    /**
+     * Checks if the last online telemetry ping is older than the effective stealth interval.
      * If overdue (e.g., device slept 3-4+ hours or days and just woke up with connectivity), fires immediately.
      * Otherwise skips to prevent duplicate wakeups and OEM battery-killer flags.
      */
@@ -76,16 +98,7 @@ object StealthAlarmSentinelEngine {
             !RegistryManager.isWakeupCatchupEnabled(appContext)) {
             return
         }
-        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val isPowerSave = pm?.isPowerSaveMode ?: false
-        val isChildMode = RegistryManager.isChildWardMode(appContext)
-        // Keep catch-up threshold aligned with scheduleNextStealthPulse() (15m Child/PowerSave vs configured default).
-        val intervalMins = if (isChildMode || isPowerSave) {
-            RegistryManager.getStealthChildPowerSaveMins(appContext)
-        } else {
-            RegistryManager.getStealthIntervalMins(appContext)
-                .takeIf { it > 0 } ?: BackgroundJobManager.DEFAULT_STEALTH_DORMANT_MINS
-        }
+        val intervalMins = resolveEffectiveIntervalMins(appContext)
         val intervalMs = intervalMins * 60_000L
         val lastPingEpoch = prefs.getLong(PREF_LAST_ONLINE_PING_EPOCH, 0L)
         val now = System.currentTimeMillis()
@@ -113,18 +126,11 @@ object StealthAlarmSentinelEngine {
             }
         } catch (_: Exception) { }
 
-        val repo = DeviceRepository.getInstance(appContext)
-        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val isPowerSave = pm?.isPowerSaveMode ?: false
-        val isChildMode = RegistryManager.isChildWardMode(appContext)
-
-        // 🧸 PRIME OBJECTIVE: When app is off or in battery saver mode, guarantee 15-minute stealth cadence for child protection
+        // 🧸 PRIME OBJECTIVE: When app is off/stale or in battery saver mode, cap cadence via SSOT resolver
         val intervalMins = if (customIntervalMins > 0) {
             customIntervalMins
-        } else if (isChildMode || isPowerSave) {
-            RegistryManager.getStealthChildPowerSaveMins(appContext)
         } else {
-            repo.getStealthIntervalMins().takeIf { it > 0 } ?: BackgroundJobManager.DEFAULT_STEALTH_DORMANT_MINS
+            resolveEffectiveIntervalMins(appContext)
         }
 
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager

@@ -53,26 +53,12 @@ class WatchDogAuditActivity : BaseActivityJava() {
             setBackgroundColor(primaryColor)
         }
 
-        // --- GLOBAL HEADER ---
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            applyGlobalHeaderGeometry(this)
-        }
-
-        val title = TextView(this).apply {
-            text = "FORENSIC MATRIX AUDIT"
-            setTextColor(gradientOverlayText)
-            UiArchitect.applyText(this@WatchDogAuditActivity, this, "TEXT_HEADER")
-        }
-        header.addView(title)
-
-        val subtitle = TextView(this).apply {
-            text = "Enterprise 37-Table Normalized Relational Verifier"
-            setTextColor(gradientOverlayText)
-            alpha = 0.8f
-            UiArchitect.applyText(this@WatchDogAuditActivity, this, "TEXT_SUB")
-        }
-        header.addView(subtitle)
+        // --- GLOBAL HEADER (SSOT Unified Standard Header with 3D Back Triangle) ---
+        val header = UiArchitect.createStandardScreenHeader(
+            this,
+            "FORENSIC MATRIX AUDIT",
+            "Enterprise 37-Table Normalized Relational Verifier"
+        ) { onBackPressedDispatcher.onBackPressed() }
         root.addView(header)
 
         val scroll = ScrollView(this).apply {

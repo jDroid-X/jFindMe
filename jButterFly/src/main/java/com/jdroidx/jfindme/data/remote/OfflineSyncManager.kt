@@ -171,7 +171,13 @@ class OfflineSyncManager private constructor(context: Context) {
             if (isNetworkAvailable) {
                 try {
                     val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
-                    user?.getIdToken(false)
+                    if (user != null) {
+                        com.google.android.gms.tasks.Tasks.await(
+                            user.getIdToken(false),
+                            5L,
+                            java.util.concurrent.TimeUnit.SECONDS
+                        )
+                    }
                 } catch (_: Exception) {}
                 SystemLogger.i(TAG, "Network Restored ($reason, 3000ms). Processing Sync Queue: ${syncQueue.size} items.")
                 processQueue()
@@ -395,7 +401,8 @@ class OfflineSyncManager private constructor(context: Context) {
             val batchUpdates = mutableMapOf<String, Any>()
             val candidates = mutableListOf<Long>()
 
-            // Only push the latest queued location per targetUid to device/live so stale history doesn't overwrite live cursor
+            // Push non-live history paths for ALL queued points (zero 2-day history loss),
+            // and push /device/live ONLY for the newest point per targetUid whose ts >= lastDispatchedTs.
             val latestByTarget = mutableMapOf<String, Pair<Long, UserLocation>>()
             for (item in deltaList) {
                 val id = (item["id"] as? Long) ?: continue
@@ -413,23 +420,27 @@ class OfflineSyncManager private constructor(context: Context) {
                 val motionState = (item["motion_state"] as? String) ?: "UNKNOWN"
 
                 if (targetUid.isNotBlank() && (lat != 0.0 || lng != 0.0)) {
+                    val ul = UserLocation(
+                        userId = targetUid,
+                        latitude = lat,
+                        longitude = lng,
+                        bearing = bearing,
+                        speed = speed,
+                        accuracy = accuracy,
+                        altitude = altitude,
+                        motion_state = motionState,
+                        batteryLevel = battery,
+                        isSosActive = isSos,
+                        timestamp = FirebaseComm.getForensicTimestamp(ts)
+                    )
+                    val updates = FirebaseComm.buildLocationUpdates(targetUid, ul)
+                    // Always preserve history trail entries in RTDB
+                    updates.filterKeys { !it.contains("/device/live") }.forEach { (k, v) -> batchUpdates[k] = v }
                     candidates.add(id)
+
                     if (lastDispatchedTs <= 0L || ts >= lastDispatchedTs) {
                         val prev = latestByTarget[targetUid]
                         if (prev == null || ts >= prev.first) {
-                            val ul = UserLocation(
-                                userId = targetUid,
-                                latitude = lat,
-                                longitude = lng,
-                                bearing = bearing,
-                                speed = speed,
-                                accuracy = accuracy,
-                                altitude = altitude,
-                                motion_state = motionState,
-                                batteryLevel = battery,
-                                isSosActive = isSos,
-                                timestamp = FirebaseComm.getForensicTimestamp(ts)
-                            )
                             latestByTarget[targetUid] = ts to ul
                         }
                     }
@@ -437,7 +448,7 @@ class OfflineSyncManager private constructor(context: Context) {
             }
             for ((targetUid, pair) in latestByTarget) {
                 val updates = FirebaseComm.buildLocationUpdates(targetUid, pair.second)
-                batchUpdates.putAll(updates)
+                updates.filterKeys { it.contains("/device/live") }.forEach { (k, v) -> batchUpdates[k] = v }
             }
 
             if (batchUpdates.isNotEmpty()) {
@@ -477,9 +488,11 @@ class OfflineSyncManager private constructor(context: Context) {
         // [Constants] None
         // [Dependencies] DatabaseHelper, FirebaseAtomicGateway, FirebaseComm, UserLocation, AtomicBoolean
         // [Integration Points] TrackingService, LocationRepository, OfflineSyncWorker
-        if (RegistryManager.isSyncWifiOnly(context) && !isUnmeteredWifiConnected() && syncQueue.none { it.isSosActive }) {
-            SystemLogger.d(TAG, "processQueue deferred: Wi-Fi Only Replay is ON and active network is metered cellular (no urgent SOS).")
-            return
+        val wifiOnlyBlocked = RegistryManager.isSyncWifiOnly(context) &&
+            !isUnmeteredWifiConnected() &&
+            syncQueue.none { it.isSosActive }
+        if (wifiOnlyBlocked) {
+            SystemLogger.d(TAG, "processQueue: Wi-Fi Only Replay is ON on metered cellular; only urgent GEOFENCE_ALERT / SOS items will replay.")
         }
         if (!isFlushing.compareAndSet(false, true)) {
             SystemLogger.d(TAG, "processQueue skipped: flush already in progress.")
@@ -495,7 +508,7 @@ class OfflineSyncManager private constructor(context: Context) {
             val latestLiveTsByAgent = mutableMapOf<String, Long>()
 
             // 🚀 Latest Data First Priority: Drain newest memory queued pings first into atomic batch without letting older pings overwrite live cursor
-            while (syncQueue.isNotEmpty() && isNetworkAvailable) {
+            while (!wifiOnlyBlocked && syncQueue.isNotEmpty() && isNetworkAvailable) {
                 val location = syncQueue.pollFirst()
                 if (location != null) {
                     val agentId = location.getResolvedUserId()
@@ -558,19 +571,34 @@ class OfflineSyncManager private constructor(context: Context) {
                                     val k = keys.next()
                                     alertMap[k] = json.get(k)
                                 }
-                                // Deduplicate in-flight GEOFENCE_ALERT replays across overlapping flushes
+                                // Deduplicate in-flight GEOFENCE_ALERT replays and delete ONLY after BOTH RTDB & FCM succeed
                                 if (inFlightGeofenceAlertIds.add(id)) {
-                                    com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher
-                                        .replayRtdbTransitionFromPayload(alertMap)
-                                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                        .collection("fcm_queue").add(alertMap)
-                                        .addOnSuccessListener {
+                                    val rtdbDone = java.util.concurrent.atomic.AtomicBoolean(false)
+                                    val fcmDone = java.util.concurrent.atomic.AtomicBoolean(false)
+                                    val maybeDelete = {
+                                        if (rtdbDone.get() && fcmDone.get()) {
                                             inFlightGeofenceAlertIds.remove(id)
                                             try {
                                                 val localDb = DatabaseHelper.getInstance(context)
                                                 localDb.deletePendingSyncItems(listOf(id))
                                                 pendingQueueCountLiveData.postValue(syncQueue.size + localDb.getPendingSyncCount())
                                             } catch (_: Exception) {}
+                                        }
+                                    }
+                                    com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher
+                                        .replayRtdbTransitionFromPayload(alertMap) { rtdbOk ->
+                                            if (rtdbOk) {
+                                                rtdbDone.set(true)
+                                                maybeDelete()
+                                            } else {
+                                                inFlightGeofenceAlertIds.remove(id)
+                                            }
+                                        }
+                                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                        .collection("fcm_queue").add(alertMap)
+                                        .addOnSuccessListener {
+                                            fcmDone.set(true)
+                                            maybeDelete()
                                         }
                                         .addOnFailureListener {
                                             inFlightGeofenceAlertIds.remove(id)
@@ -586,6 +614,9 @@ class OfflineSyncManager private constructor(context: Context) {
                         continue
                     }
 
+                    if (wifiOnlyBlocked && !isSos) {
+                        continue
+                    }
                     if (targetUid.isNotBlank() && (lat != 0.0 || lng != 0.0)) {
                         val ul = UserLocation(
                             userId = targetUid,

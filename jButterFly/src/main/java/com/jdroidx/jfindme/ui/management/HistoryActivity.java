@@ -98,46 +98,12 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(getPrimaryColor());
 
-        // --- HEADER ---
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header);
-
-        // Header Title Row (with back navigation & title)
-        // [Variables] titleRow, backBtn, tvTitle, hTop, bPad | [Constants] None | [Dependencies] UiArchitect, ImageView | [Integration Points] Header Navigation SSOT
-        LinearLayout titleRow = new LinearLayout(this);
-        titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        
-        int hTop = getResponsiveHeaderTopQuota();
-        ImageView backBtn = new ImageView(this);
-        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
-        backBtn.setColorFilter(getGradientOverlayText());
-        int bPad = scale(12);
-        backBtn.setPadding(0, hTop + bPad / 2, bPad * 2, bPad / 2);
-        backBtn.setContentDescription("Back");
-        backBtn.setClickable(true);
-        backBtn.setFocusable(true);
-        backBtn.setOnClickListener(v -> finish());
-        titleRow.addView(backBtn);
-
-        TextView tvTitle = new TextView(this);
-        tvTitle.setText("LOCATION LOGS");
-        tvTitle.setTextColor(getGradientOverlayText());
-        UiArchitect.applyText(this, tvTitle, "TEXT_HEADER");
-        tvTitle.setPadding(0, hTop, 0, 0);
-        titleRow.addView(tvTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        
-        header.addView(titleRow);
-        
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Historical GPS Breadcrumbs & Action Replay");
-        subtitle.setTextColor(getGradientOverlayText());
-        subtitle.setAlpha(0.8f);
-        UiArchitect.applyText(this, subtitle, "TEXT_SUB");
-        subtitle.setPadding(0, scale(10), 0, 0);
-        header.addView(subtitle);
-        
+        // --- HEADER (SSOT Unified Standard Header with 3D Back Triangle) ---
+        LinearLayout header = UiArchitect.createStandardScreenHeader(
+                this,
+                "LOCATION LOGS",
+                "Historical GPS Breadcrumbs & Action Replay",
+                v -> finish());
         root.addView(header);
 
         // --- CONTENT ---
@@ -494,7 +460,8 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
         icon.setColorFilter(getGradientStart());
-        tile.addView(icon, new LinearLayout.LayoutParams(scale(55), scale(55)));
+        int tileIconSz = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        tile.addView(icon, new LinearLayout.LayoutParams(tileIconSz, tileIconSz));
 
         TextView tv = new TextView(this);
         tv.setText(text);
@@ -647,15 +614,14 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
 
     private com.google.android.gms.maps.model.BitmapDescriptor getSelectedTargetAvatarDescriptor(int sizeDp) {
         try {
-            String myUid = FirebaseAuth.getInstance().getUid();
-            String selfAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
-            boolean isSelf = (currentTargetUid == null || currentTargetUid.equals(selfAgentId) || (myUid != null && currentTargetUid.equals(myUid)));
+            // [Variables] currentTargetUid, currentTargetAvatarId, isSelf | [Constants] None | [Dependencies] DevicePresentationResolver, AvatarLoader | [Integration Points] HistoryActivity Map Pin
+            boolean isSelf = (currentTargetUid == null || com.jdroidx.jfindme.utils.DevicePresentationResolver.isSelfDevice(this, currentTargetUid));
             
             android.graphics.Bitmap rawBmp;
             if (isSelf) {
                 rawBmp = com.jdroidx.jfindme.utils.AvatarLoader.getCurrentUserAvatarBitmap(this, sizeDp);
             } else {
-                rawBmp = com.jdroidx.jfindme.utils.AvatarLoader.getRemoteAvatarBitmap(this, currentTargetAvatarId, sizeDp);
+                rawBmp = com.jdroidx.jfindme.utils.AvatarLoader.getRemoteAvatarBitmap(this, currentTargetUid, currentTargetAvatarId, sizeDp);
             }
             
             if (rawBmp != null) {
@@ -1044,7 +1010,8 @@ public class HistoryActivity extends BaseActivityJava implements OnMapReadyCallb
         ImageView icTarget = new ImageView(this);
         icTarget.setImageResource(android.R.drawable.ic_menu_mylocation);
         icTarget.setColorFilter(getGradientStart());
-        row1.addView(icTarget, new LinearLayout.LayoutParams(scale(55), scale(55)));
+        int tgtIconSz = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        row1.addView(icTarget, new LinearLayout.LayoutParams(tgtIconSz, tgtIconSz));
 
         outer.addView(row1);
 

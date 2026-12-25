@@ -39,23 +39,12 @@ public class UiGalleryActivity extends BaseActivityJava {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(getPrimaryColor());
 
-        // Header matrix
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header);
-
-        TextView title = new TextView(this);
-        title.setText("LIVE COMPONENT GALLERY");
-        title.setTextColor(getGradientOverlayText());
-        UiArchitect.applyText(this, title, "TEXT_HEADER");
-        header.addView(title);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Architectural Audit: All L7 Assets at [Stage: " + UiArchitect.getStage(this) + "]");
-        subtitle.setTextColor(getGradientOverlayText());
-        subtitle.setAlpha(0.75f);
-        UiArchitect.applyText(this, subtitle, "TEXT_SUB");
-        header.addView(subtitle);
+        // Header matrix (SSOT Unified Standard Header with 3D Back Triangle)
+        LinearLayout header = UiArchitect.createStandardScreenHeader(
+                this,
+                "LIVE COMPONENT GALLERY",
+                "Architectural Audit: All L7 Assets at [Stage: " + UiArchitect.getStage(this) + "]",
+                v -> getOnBackPressedDispatcher().onBackPressed());
 
         root.addView(header);
 
@@ -281,7 +270,8 @@ public class UiGalleryActivity extends BaseActivityJava {
         android.widget.ImageView sIcon = new android.widget.ImageView(this);
         sIcon.setImageResource(android.R.drawable.ic_menu_sort_by_size);
         sIcon.setColorFilter(getGradientStart());
-        spinRow.addView(sIcon, new LinearLayout.LayoutParams(55, 55));
+        int spinIconSz = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        spinRow.addView(sIcon, new LinearLayout.LayoutParams(spinIconSz, spinIconSz));
         spinRow.addView(sampleSpinner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         
         spinnerPanel.addView(spinRow);

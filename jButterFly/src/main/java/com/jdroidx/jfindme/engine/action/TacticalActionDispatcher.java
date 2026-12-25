@@ -92,9 +92,11 @@ public class TacticalActionDispatcher {
         public static TacticalTarget fromUserLocation(Context context, UserLocation loc) {
             if (loc == null) return null;
             String uid = loc.getResolvedUserId();
+            // [Variables] uid, name, role, roleTag, avatarId | [Constants] None | [Dependencies] DevicePresentationResolver | [Integration Points] MapActivity, FamilyFriendsActivity
             String name = DevicePresentationResolver.resolveDisplayName(context, uid, loc.getUserName());
-            String role = DevicePresentationResolver.resolveRoleString(loc);
-            String roleTag = DevicePresentationResolver.resolveRoleTag(loc);
+            String role = DevicePresentationResolver.resolveRoleString(context, uid, loc);
+            String roleTag = DevicePresentationResolver.resolveRoleTag(context, uid, loc);
+            String avatarId = DevicePresentationResolver.resolveAvatarId(context, uid, loc.getAvatar_id());
             boolean online = (loc.getLatitude() != 0.0 || loc.getLongitude() != 0.0);
             return new TacticalTarget(
                 uid,
@@ -107,7 +109,7 @@ public class TacticalActionDispatcher {
                 roleTag,
                 online,
                 loc.getBatteryLevel(),
-                loc.getAvatar_id(),
+                avatarId,
                 loc.getLongTimestamp(),
                 loc.getAddress()
             );

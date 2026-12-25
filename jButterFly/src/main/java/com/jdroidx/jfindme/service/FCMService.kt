@@ -43,10 +43,21 @@ class FCMService : FirebaseMessagingService() {
 
                 when (type) {
                     "GEOFENCE_EXIT", "GEOFENCE_ENTER", "GEOFENCE_DWELL", "GEOFENCE_ALERT" -> {
-                        // 🛑 FCM DORMANCY CHECK: Mute repeated pushes for the same state (keyed by target_uid + zone_id when present)
+                        // 🛑 FCM DORMANCY CHECK & ROLE ISOLATION: Keyed by sanitized target_uid + zone_id matching TrackingService & Dispatcher
                         val prefs = getSharedPreferences("system_registry", MODE_PRIVATE)
-                        val targetKey = data["target_uid"]?.takeIf { it.isNotBlank() } ?: avatarName
-                        val zoneIdKey = data["zone_id"]?.takeIf { it.isNotBlank() } ?: zoneName
+                        val rawTarget = data["target_uid"]?.takeIf { it.isNotBlank() } ?: avatarName
+                        val rawZoneId = data["zone_id"]?.takeIf { it.isNotBlank() } ?: zoneName
+                        val targetKey = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(rawTarget)
+                        val zoneIdKey = com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(rawZoneId)
+                        val selfId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
+                        val isSelfPush = targetKey.equals(com.jdroidx.jfindme.data.remote.FirebaseComm.sanitizePathKey(selfId), ignoreCase = true)
+                        if (!isSelfPush && rawTarget != avatarName &&
+                            !com.jdroidx.jfindme.engine.security.PrivacyEngine.isCapabilityAllowedForPeer(
+                                applicationContext, targetKey, com.jdroidx.jfindme.engine.security.PrivacyEngine.PERM_GEOFENCE
+                            )) {
+                            SystemLogger.w(TAG, "FCM_GEOFENCE_BLOCKED: $targetKey lacks PERM_GEOFENCE.")
+                            return
+                        }
                         val fcmKey = "FCM_ZONE_STATE_${targetKey}_${zoneIdKey}"
                         val lastFcmState = prefs.getString(fcmKey, null)
                         val currentFcmState = when (type) {
@@ -63,17 +74,19 @@ class FCMService : FirebaseMessagingService() {
                                 }
                             }
                         }
-                        
+
+                        val evtTs = data["timestamp"]?.toLongOrNull() ?: System.currentTimeMillis()
                         if (lastFcmState != null && lastFcmState.equals(currentFcmState, ignoreCase = true)) {
                             SystemLogger.i(TAG, "FCM_GEOFENCE_DORMANT: Zone '$zoneName' already in state '$currentFcmState'. Muting notification.")
                         } else {
                             prefs.edit().putString(fcmKey, currentFcmState).apply()
-                            val evtTs = data["timestamp"]?.toLongOrNull() ?: System.currentTimeMillis()
                             if (zoneName.isNotBlank() && avatarName.isNotBlank()) {
                                 AlertManager.showGeofenceNotification(applicationContext, zoneName, currentFcmState, avatarName, evtTs)
                             } else {
                                 AlertManager.showGeofenceNotification(applicationContext, body)
                             }
+                            com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(applicationContext)
+                                .saveGeofenceLog(rawTarget, avatarName.ifBlank { rawTarget }, rawZoneId, zoneName.ifBlank { rawZoneId }, currentFcmState, 0.0, 0.0, evtTs)
                         }
                     }
                     "GEOFENCE_ASSIGNMENT" -> {

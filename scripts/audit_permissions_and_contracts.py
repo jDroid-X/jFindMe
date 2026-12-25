@@ -17,6 +17,12 @@ import os
 import sys
 import filecmp
 
+# [Variables] sys.stdout, sys.stderr | [Constants] "utf-8", "replace" | [Dependencies] sys | [Integration Points] Android Studio Gradle Daemon (cp1252)
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 MANIFEST_PATH = os.path.join(ROOT, "jButterFly", "src", "main", "AndroidManifest.xml")
 PERM_MGR_PATH = os.path.join(ROOT, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "engine", "permission", "ProfilePermissionsManager.kt")
@@ -648,6 +654,59 @@ def audit_scale_security_and_race_invariants():
     return passed
 
 
+def audit_role_sync_and_mvc_invariants():
+    print("\n--- Stage 22: RoleSyncController OOPS MVC, ts_modified & Family-First Alignment ---")
+    passed = True
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    jfindme_root = os.path.join(repo_root, "jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme")
+    required_checks = [
+        (os.path.join(jfindme_root, "engine", "sync", "RoleSyncController.kt"), "fun applyRoleChange(", "RoleSyncController.applyRoleChange"),
+        (os.path.join(jfindme_root, "engine", "sync", "RoleSyncController.kt"), "fun authorizeProtectedRoleChange(", "RoleSyncController.authorizeProtectedRoleChange"),
+        (os.path.join(jfindme_root, "data", "model", "DeviceRoleCatalog.kt"), "fun getPrioritizedRoles(", "DeviceRoleCatalog.getPrioritizedRoles"),
+        (os.path.join(jfindme_root, "data", "local", "DatabaseHelper.kt"), "getLatestRoleTimestampByIdentityId", "DatabaseHelper.getLatestRoleTimestampByIdentityId"),
+        (os.path.join(jfindme_root, "data", "local", "DatabaseHelper.kt"), "reconcileLegacyRoleAndNameHygiene", "DatabaseHelper.reconcileLegacyRoleAndNameHygiene"),
+        (os.path.join(jfindme_root, "ui", "group", "FamilyFriendsActivity.java"), "RoleSyncController.applyRoleChange", "FamilyFriendsActivity -> RoleSyncController"),
+        (os.path.join(jfindme_root, "ui", "group", "PersonDetailsViewModel.kt"), "RoleSyncController.applyRoleChange", "PersonDetailsViewModel -> RoleSyncController"),
+        (os.path.join(jfindme_root, "engine", "action", "DeviceSharingOrchestrator.java"), "RoleSyncController.applyRoleChange", "DeviceSharingOrchestrator -> RoleSyncController"),
+        (os.path.join(jfindme_root, "ui", "group", "NetworkGatewayActivity.java"), "RoleSyncController.applyRoleChange", "NetworkGatewayActivity -> RoleSyncController"),
+        (os.path.join(jfindme_root, "service", "TrackingService.kt"), "processIncomingRoleSyncSnapshot", "TrackingService offline+online ROLE_SYNC parity"),
+        (os.path.join(jfindme_root, "engine", "security", "PrivacyEngine.kt"), "fun isWildcardSafeZoneTarget(", "PrivacyEngine.isWildcardSafeZoneTarget SSOT"),
+        (os.path.join(jfindme_root, "engine", "security", "PrivacyEngine.kt"), "fun canAccessSafeZoneNode(", "PrivacyEngine.canAccessSafeZoneNode SSOT"),
+        (os.path.join(jfindme_root, "service", "TrackingService.kt"), "parentGeofenceAlertListeners", "TrackingService multi-creator SafeZone RTDB listeners"),
+        (os.path.join(jfindme_root, "data", "local", "DatabaseHelper.kt"), "SafeZoneTable.COL_ASSIGNED_AGENT_ID", "DatabaseHelper.getAllSafeZoneCreatorAgentIds direct fallback"),
+        (os.path.join(jfindme_root, "ui", "management", "NotifViewModel.kt"), "geofencingTreeListeners", "NotifViewModel multi-creator SafeZone listener lifecycle"),
+        (os.path.join(jfindme_root, "ui", "management", "GeofenceNotificationViewModel.kt"), "canAccessSafeZoneNode", "GeofenceNotificationViewModel Strict Role Mask check"),
+        (os.path.join(jfindme_root, "ui", "management", "GeofenceViewModel.kt"), "wildcardPermittedCodes", "GeofenceViewModel PERM_GEOFENCE wildcard exclusion"),
+        (os.path.join(jfindme_root, "ui", "map", "MapViewModel.kt"), "getAllSafeZoneCreatorAgentIds", "MapViewModel multi-creator SafeZone overlay sync"),
+        (os.path.join(jfindme_root, "service", "TrackingService.kt"), "zoneAlertsEnabled", "TrackingService mute/pause SafeZone alert guard"),
+        (os.path.join(jfindme_root, "service", "FCMService.kt"), "saveGeofenceLog", "FCMService background Inbox persistence"),
+        (os.path.join(jfindme_root, "engine", "security", "PrivacyEngine.kt"), "trimmedTarget.isBlank()", "PrivacyEngine revoked target cache guard"),
+    ]
+    for path, token, label in required_checks:
+        if not os.path.exists(path):
+            print(f"[FAIL] Missing file for Stage 22 invariant: {path}")
+            passed = False
+            continue
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            if token not in f.read():
+                print(f"[FAIL] Missing Stage 22 contract '{token}' in {label}")
+                passed = False
+
+    forbidden_checks = [
+        (os.path.join(jfindme_root, "ui", "group", "PersonDetailsActivity.java"), "FirebaseComm.getProfileRef(canonId).updateChildren", "PersonDetailsActivity direct View RTDB write"),
+    ]
+    for path, bad_token, label in forbidden_checks:
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                if bad_token in f.read():
+                    print(f"[FAIL] Forbidden Stage 22 regression pattern '{bad_token}' found in {label}")
+                    passed = False
+
+    if passed:
+        print("[PASS] Stage 22 RoleSyncController OOPS MVC, ts_modified & Family-First Alignment verified.")
+    return passed
+
+
 def run_all():
     print("=" * 60)
     print("🛡️ RUNNING PRE-FLIGHT PERMISSION & CONTRACT AUDIT")
@@ -682,10 +741,11 @@ def run_all():
         all_ok &= audit_wakeup_catchup_and_butterfly_invariants()
         all_ok &= audit_roster_isolation_and_ssot_invariants()
         all_ok &= audit_scale_security_and_race_invariants()
+        all_ok &= audit_role_sync_and_mvc_invariants()
     
     print("=" * 60)
     if all_ok:
-        print("🎉 ALL 21-STAGE INVARIANTS PASS: REGRESSION FREE")
+        print("🎉 ALL 22-STAGE INVARIANTS PASS: REGRESSION FREE")
         sys.exit(0)
     else:
         print("🚨 AUDIT FAILED: ARCHITECTURAL CONTRACT DRIFT DETECTED")

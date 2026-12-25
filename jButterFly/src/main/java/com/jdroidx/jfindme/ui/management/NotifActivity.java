@@ -69,22 +69,14 @@ public class NotifActivity extends BaseActivityJava {
         // 🚀 Premium Linear Gradient Hero Banner
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header);
+        applyUnifiedHeaderBar(header);
 
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
         
-        // [Variables] backBtn, bPad | [Constants] None | [Dependencies] ImageView, UiArchitect | [Integration Points] Notif Header Navigation SSOT
-        ImageView backBtn = new ImageView(this);
-        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
-        backBtn.setColorFilter(getGradientOverlayText());
-        int bPad = scale(10);
-        backBtn.setPadding(0, bPad, bPad * 2, bPad);
-        backBtn.setContentDescription("Back");
-        backBtn.setClickable(true);
-        backBtn.setFocusable(true);
-        backBtn.setOnClickListener(v -> finish());
+        // [Variables] backBtn, settingsGearBtn | [Constants] None | [Dependencies] ImageView, UiArchitect | [Integration Points] Notif Header Navigation SSOT (Unified Inline Controls)
+        ImageView backBtn = UiArchitect.createBackTriangleButton(this, v -> finish(), "Back");
         topRow.addView(backBtn);
 
         TextView title = new TextView(this);
@@ -95,36 +87,12 @@ public class NotifActivity extends BaseActivityJava {
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         topRow.addView(title);
 
-        // ⚙️ NOTIFICATION POLICIES DEEP-LINK GEAR
-        ImageView settingsGearBtn = new ImageView(this);
-        settingsGearBtn.setImageResource(com.jdroidx.jfindme.R.drawable.ic_settings_gears);
-        settingsGearBtn.setColorFilter(getGradientOverlayText());
-        int gSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
-        int gPad = Math.max(4, gSize / 6);
-        settingsGearBtn.setPadding(gPad, gPad, gPad, gPad);
-        settingsGearBtn.setContentDescription("Notification Policies");
-        settingsGearBtn.setOnClickListener(v -> openNotificationSettingsTree());
-        LinearLayout.LayoutParams gearLp = new LinearLayout.LayoutParams(gSize, gSize);
-        gearLp.setMargins(0, 0, scale(10), 0);
-        topRow.addView(settingsGearBtn, gearLp);
+        // Unified Header Icons: Policies -> Help (?)
+        topRow.addView(UiArchitect.createHeaderActionIcon(
+                this, com.jdroidx.jfindme.R.drawable.ic_settings_gears, "Notification Policies",
+                v -> openNotificationSettingsTree()));
 
-        // 🚀 HELP HUB (?) Restored
-        TextView helpBtn = new TextView(this);
-        helpBtn.setText("?");
-        helpBtn.setTextColor(getGradientOverlayText());
-        helpBtn.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
-        helpBtn.setGravity(Gravity.CENTER);
-        helpBtn.setTypeface(null, Typeface.BOLD);
-        android.graphics.drawable.GradientDrawable qBg = new android.graphics.drawable.GradientDrawable();
-        qBg.setColor(getGradientStart());
-        qBg.setCornerRadius(scale(10));
-        helpBtn.setBackground(qBg);
-        int hP = scale(15);
-        helpBtn.setPadding(hP, hP/2, hP, hP/2);
-        helpBtn.setClickable(true);
-        helpBtn.setFocusable(true);
-        helpBtn.setOnClickListener(v -> triggerHelpDialog());
-        topRow.addView(helpBtn);
+        UiArchitect.attachHeaderEndControls(this, topRow);
 
         header.addView(topRow);
 

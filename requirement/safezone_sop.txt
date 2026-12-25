@@ -82,3 +82,23 @@ PHASE 6: PARENT INBOX DELIVERY & LIVE MAP ON-DEMAND REFRESH
 6.3 On Live Map avatar tap, TacticalActionDispatcher displays Last Sync metadata and an online
     Refresh button (refreshTargetOnlineSnapshot) to pull fresh RTDB coordinates/address on demand.
 ================================================================================
+
+
+---
+
+## PHASE 7: DATA-BREACH ISOLATION & CANONICAL PARITY GATES (SSOT)
+1. **Strict Recipient Scoping (Zero Group-Wide Leak)**:
+   - SafeZone assignments MUST only dispatch `geofence_sync_requests` to explicitly selected `targetCodes` (or `ConnectedDeviceCatalog.getScopedConnectedDevices` when `"ALL CONNECTED DEVICES"` is selected), excluding the creator self-device.
+   - `GeofenceViewModel` and `TrackingService.setupGroupGeofenceLifecycleListener` MUST filter `relationships/{group}/geofences` so unassigned third-party devices do NOT cache or render coordinates of zones where they are neither creator (`created_by` / `creator_agent_id`) nor assigned target.
+   - `GeofenceNotificationViewModel` Stream 1 (`relationships/{group}/notifications`) MUST verify the event's `uid` is self or a directly connected peer (`getConnectedDeviceIds`) with `PrivacyEngine.PERM_GEOFENCE`, or belongs to a locally known SafeZone.
+2. **Canonical Schema Parity**:
+   - `polygon_points`, `dwell_minutes`, and `creator_agent_id` MUST be written and read using identical canonical keys across `GeofenceViewModel` and `TrackingService`.
+   - `GeofenceViewModel.toggleBellAlertState` MUST update `/Geofencing/{cleanHostCode}/safe_zones/{zoneId}/alerts_enabled` via `updateMatrixSafeZoneState(...)` (never using `grp`).
+
+## PHASE 8: MULTI-DEVICE ROLE ISOLATION, WILDCARD SSOT & HYBRID IN/OUT INBOX FAN-OUT
+1. **SSOT Role & Wildcard Target Gate (`PrivacyEngine`)**:
+   - `PrivacyEngine.isWildcardSafeZoneTarget(raw)` is the Single Source of Truth for `*`, `ALL CONNECTED DEVICES`, `ALL FAMILY SAFEZONE DEVICES`, and `ALL PAIRED DEVICES`.
+   - `PrivacyEngine.canAccessSafeZoneNode(...)` enforces Strict Role Mask across `TrackingService`, `GeofenceNotificationViewModel`, `NotifViewModel`, and `MapViewModel`: Creator/Host (`isOwner`) retains full edit control; Co-Guardians/assigned targets receive read-only monitoring and alerts; `Friend`/`Guest`/`Temp` roles are excluded from wildcard (`ALL CONNECTED DEVICES`) and RTDB listeners unless `PERM_GEOFENCE` is explicitly granted on their pairing mask.
+2. **Hybrid Multi-Creator IN/OUT Delivery**:
+   - `DatabaseHelper.getAllSafeZoneCreatorAgentIds()` returns both `UserIdentityTable.COL_UID_1` joins and `SafeZoneTable.COL_ASSIGNED_AGENT_ID` so Device2 and Device3 always discover Device1's `/Geofencing/{creatorId}/safe_zones/` tree.
+   - `TrackingService.parentGeofenceAlertListeners` watches `self` + all synced `creatorIds` via `canAccessSafeZoneNode(...)`, while `GeofenceTransitionDispatcher` syncs `FCM_ZONE_STATE_{targetKey}_{zoneIdKey}` on self transitions so Device2 receives its own confirmation and Device1 + Device3 receive background OS alerts + Inbox logs without duplicates.

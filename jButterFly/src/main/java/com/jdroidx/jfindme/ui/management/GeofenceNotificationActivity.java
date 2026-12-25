@@ -50,22 +50,18 @@ public class GeofenceNotificationActivity extends com.jdroidx.jfindme.ui.base.Ba
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(getPrimaryColor());
 
-        // 🚀 L7 MASTER HEADER: High-Density Mission Reporting Hub (V49)
+        // 🚀 L7 MASTER HEADER: High-Density Mission Reporting Hub (Unified Aligned Header Icons)
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        applyGlobalHeaderGeometry(header);
+        applyUnifiedHeaderBar(header);
 
-        ImageButton btnBack = new ImageButton(this);
-        btnBack.setImageResource(android.R.drawable.ic_menu_revert);
-        btnBack.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-        btnBack.setColorFilter(getGradientOverlayText());
-        btnBack.setOnClickListener(v -> finish());
+        ImageView btnBack = UiArchitect.createBackTriangleButton(this, v -> finish(), "Back");
         header.addView(btnBack);
 
         LinearLayout titleBundle = new LinearLayout(this);
         titleBundle.setOrientation(LinearLayout.VERTICAL);
-        titleBundle.setPadding(scale(20), 0, 0, 0);
+        titleBundle.setPadding(scale(12), 0, 0, 0);
         titleBundle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
         TextView title = new TextView(this);
@@ -83,30 +79,21 @@ public class GeofenceNotificationActivity extends com.jdroidx.jfindme.ui.base.Ba
 
         header.addView(titleBundle);
 
-        // 📤 Export / Share Logs Action Button
-        int btnSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
-        int btnPad = Math.max(4, btnSize / 6);
-        ImageView btnExport = new ImageView(this);
-        btnExport.setImageResource(android.R.drawable.ic_menu_share);
-        btnExport.setColorFilter(getGradientOverlayText());
-        btnExport.setPadding(btnPad, btnPad, btnPad, btnPad);
-        btnExport.setOnClickListener(v -> exportAuditLogs());
-        header.addView(btnExport, new LinearLayout.LayoutParams(btnSize, btnSize));
+        // Unified Header Icons: Export -> Clear -> Help (?)
+        header.addView(UiArchitect.createHeaderActionIcon(
+                this, android.R.drawable.ic_menu_share, "Export Audit Logs", v -> exportAuditLogs()));
 
-        // 🗑️ Clear All Logs Action Button
-        ImageView btnClear = new ImageView(this);
-        btnClear.setImageResource(android.R.drawable.ic_menu_delete);
-        btnClear.setColorFilter(getGradientOverlayText());
-        btnClear.setPadding(btnPad, btnPad, btnPad, btnPad);
-        btnClear.setOnClickListener(v -> {
-            UiArchitect.showConfirmationDialog(this,
-                "PURGE AUDIT LOGS?",
-                "Are you sure you want to clear all forensic transition logs from the local ledger?",
-                "CLEAR", "ABORT",
-                () -> viewModel.clearAllLogs(targetAvatar, targetZoneId),
-                null);
-        });
-        header.addView(btnClear, new LinearLayout.LayoutParams(btnSize, btnSize));
+        header.addView(UiArchitect.createHeaderActionIcon(
+                this, android.R.drawable.ic_menu_delete, "Clear Audit Logs", v -> {
+                    UiArchitect.showConfirmationDialog(this,
+                            "PURGE AUDIT LOGS?",
+                            "Are you sure you want to clear all forensic transition logs from the local ledger?",
+                            "CLEAR", "ABORT",
+                            () -> viewModel.clearAllLogs(targetAvatar, targetZoneId),
+                            null);
+                }));
+
+        UiArchitect.attachHeaderEndControls(this, header);
 
         root.addView(header);
 
@@ -125,32 +112,6 @@ public class GeofenceNotificationActivity extends com.jdroidx.jfindme.ui.base.Ba
         root.addView(scroll, new LinearLayout.LayoutParams(-1, -1));
 
         return root;
-    }
-
-    private View createHeader(String title, View.OnClickListener backListener) {
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        int p = getResponsivePaddingQuota();
-        header.setPadding(p, scale(70), p, p/2); // Final calibration for L7 viewport
-        header.setBackgroundColor(getPrimaryColor());
-
-        ImageButton back = new ImageButton(this);
-        back.setImageResource(android.R.drawable.ic_menu_revert);
-        back.setBackgroundColor(Color.TRANSPARENT);
-        back.setColorFilter(Color.WHITE);
-        back.setOnClickListener(backListener);
-        header.addView(back, new LinearLayout.LayoutParams(scale(60), scale(60)));
-
-        TextView tv = new TextView(this);
-        tv.setText(title);
-        tv.setTextColor(Color.WHITE);
-        tv.setTypeface(null, Typeface.BOLD);
-        tv.setPadding(p, 0, 0, 0);
-        UiArchitect.applyText(this, tv, "TEXT_HEAD");
-        header.addView(tv);
-
-        return header;
     }
 
     private View createFilterBarWrapper() {
@@ -283,15 +244,9 @@ public class GeofenceNotificationActivity extends com.jdroidx.jfindme.ui.base.Ba
 
         // 2. Identity & Message (Dynamic Color Gradient Matrix - V49.2)
         TextView tvMsg = new TextView(this);
-        // [Variables] agentName, n | [Constants] "MISSION ASSET", "Unknown" | [Dependencies] DatabaseHelper | [Integration Points] SSOT Geofence Notification Identity
-        String agentName = n.getAvatarName();
-        if (agentName == null || agentName.isEmpty() || agentName.equalsIgnoreCase("Unknown") || agentName.startsWith("Agent_")) {
-            String ssot = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this).getDeviceCentricName(n.getAgentId());
-            if (ssot != null && !ssot.trim().isEmpty() && !ssot.startsWith("Agent_")) {
-                agentName = ssot;
-            }
-        }
-        if (agentName == null || agentName.isEmpty() || agentName.equalsIgnoreCase("Unknown")) {
+        // [Variables] agentName, n | [Constants] "MISSION ASSET" | [Dependencies] DevicePresentationResolver | [Integration Points] SSOT Geofence Notification Identity
+        String agentName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, n.getAgentId(), n.getAvatarName());
+        if (agentName.isEmpty() || "Device".equalsIgnoreCase(agentName)) {
             agentName = "MISSION ASSET";
         } else {
             agentName = agentName.toUpperCase();
@@ -394,8 +349,9 @@ public class GeofenceNotificationActivity extends com.jdroidx.jfindme.ui.base.Ba
         statusBadge.addView(tvStatus);
         root.addView(statusBadge);
 
+        String resolvedAssetName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, n.getAgentId(), n.getAvatarName());
         // Key details
-        root.addView(createDetailRow("👤 Tracked Asset", n.getAvatarName()));
+        root.addView(createDetailRow("👤 Tracked Asset", resolvedAssetName));
         root.addView(createDetailRow("📍 Safe Zone", n.getZoneName()));
         root.addView(createDetailRow("🕒 Timestamp", n.getReadableTime()));
         root.addView(createDetailRow("🆔 Forensic Event ID", n.getId()));
@@ -409,8 +365,8 @@ public class GeofenceNotificationActivity extends com.jdroidx.jfindme.ui.base.Ba
             if (n.getAgentId() != null && !n.getAgentId().isEmpty()) {
                 mapIntent.putExtra("TARGET_UID", n.getAgentId());
             }
-            if (n.getAvatarName() != null && !n.getAvatarName().isEmpty()) {
-                mapIntent.putExtra("TARGET_NAME", n.getAvatarName());
+            if (resolvedAssetName != null && !resolvedAssetName.isEmpty()) {
+                mapIntent.putExtra("TARGET_NAME", resolvedAssetName);
             }
             startActivity(mapIntent);
         });

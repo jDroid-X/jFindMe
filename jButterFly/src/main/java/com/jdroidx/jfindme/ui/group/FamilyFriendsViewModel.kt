@@ -59,6 +59,9 @@ class FamilyFriendsViewModel : ViewModel() {
     fun initializeCloudSync(context: android.content.Context) {
         rosterUnifiedMap.clear()
         viewModelScope.launch(Dispatchers.IO) {
+            if (hasRunHygieneMigration.compareAndSet(false, true)) {
+                com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).reconcileLegacyRoleAndNameHygiene()
+            }
             val localDb = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(context)
             val offlineNodes = localDb.getOfflineRoster()
             val prefs = context.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
@@ -505,9 +508,44 @@ class FamilyFriendsViewModel : ViewModel() {
                 ?: nodeSnap.child("role").getValue(String::class.java)
                 ?: profileSnap.child("role_title").getValue(String::class.java)
                 ?: "Member"
+            val cloudTs = maxOf(
+                com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(nodeSnap.child("membership").child("ts_modified")) ?: 0L,
+                com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(nodeSnap.child("ts_modified")) ?: 0L,
+                com.jdroidx.jfindme.data.remote.FirebaseComm.safeLong(profileSnap.child("ts_modified")) ?: 0L
+            )
+            val rawDb = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
+            val localTs = rawDb.getLatestRoleTimestamp(canonicalAgentId)
             val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
             val ssotRole = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveRoleString(context, canonicalAgentId, null, myAgentId)
-            val roleTitle = if (!ssotRole.isNullOrBlank() && ssotRole != "Member" && ssotRole != "Device" && ssotRole != "Host") ssotRole else rawCloudRole
+            val hasMeaningfulCloudRole = rawCloudRole.isNotBlank() &&
+                !rawCloudRole.equals("Member", ignoreCase = true) &&
+                !rawCloudRole.equals("Device", ignoreCase = true) &&
+                !rawCloudRole.equals("Host", ignoreCase = true)
+
+            // 🛡️ Latest-Data-Wins Timestamp Rule:
+            // 1) When cloudTs is newer/equal to localTs, Cloud wins (including explicit Unassign/'Member').
+            // 2) When localTs is strictly newer than cloudTs (>0), Local wins.
+            // 3) Legacy fallback (cloudTs == 0): prefer meaningful non-'Member' cloud role over stale local.
+            val cloudWins = (cloudTs > 0L && cloudTs >= localTs) || (cloudTs == 0L && hasMeaningfulCloudRole)
+            val roleTitle = if (cloudWins) {
+                if (!rawCloudRole.equals(ssotRole, ignoreCase = true)) {
+                    val cloudIsFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(rawCloudRole) ||
+                        nodeSnap.child("is_friend").getValue(Boolean::class.java) == true
+                    rawDb.updateCitizenRole(
+                        canonicalAgentId,
+                        if (cloudIsFriend) "None" else rawCloudRole,
+                        if (cloudIsFriend) rawCloudRole else "None",
+                        cloudIsFriend,
+                        activeGroupId ?: "",
+                        if (cloudTs > 0L) cloudTs else System.currentTimeMillis()
+                    )
+                }
+                rawCloudRole
+            } else if (!ssotRole.isNullOrBlank() && ssotRole != "Device" && ssotRole != "Host") {
+                ssotRole
+            } else {
+                rawCloudRole
+            }
 
             val rawAvatar = profileSnap.child("avatar_id").getValue(String::class.java)
                 ?: profileSnap.child("equipped_avatar_id").getValue(String::class.java)
@@ -594,10 +632,11 @@ class FamilyFriendsViewModel : ViewModel() {
             val statusLabel = rag.statusText
 
             val upper = roleTitle.uppercase()
+            val isParentKin = upper.contains("FATHER") || upper.contains("MOTHER") || upper.contains("PARENT")
             val isSpouse = upper.contains("SPOUSE") || upper.contains("WIFE") || upper.contains("HUSBAND") || upper.contains("PARTNER")
             val isChild = isChildOrPrimeTarget(canonicalAgentId, roleTitle, name)
-            val isAdmin = !isSpouse && !isChild && (upper.contains("MOTHER") || upper.contains("FATHER") || upper.contains("GUARDIAN") || upper.contains("ADMIN"))
-            val isFriend = !isSpouse && !isChild && !isAdmin && (
+            val isAdmin = !isSpouse && !isChild && !isParentKin && (upper.contains("GUARDIAN") || upper.contains("ADMIN") || upper.contains("CAREGIVER") || upper.contains("SUPERVISOR"))
+            val isFriend = !isSpouse && !isChild && !isParentKin && !isAdmin && (
                 nodeScope.equals("DIRECT_PAIR_ONLY", true) ||
                 com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(roleTitle) ||
                 nodeSnap.child("circle_type").getValue(String::class.java)?.contains("FRIEND", true) == true
@@ -882,7 +921,9 @@ class FamilyFriendsViewModel : ViewModel() {
                         continue
                     }
                     seenAgentIds.add(cleanPeer)
-                    val rRole = peerRelSnap.child("role").getValue(String::class.java) ?: "Member"
+                    val rawRRole = peerRelSnap.child("role").getValue(String::class.java) ?: "Member"
+                    val resolvedRRole = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveRoleString(context, cleanPeer, null, myAgentForRel)
+                    val rRole = if (!resolvedRRole.isNullOrBlank() && resolvedRRole != "Member" && resolvedRRole != "Device" && resolvedRRole != "Host") resolvedRRole else rawRRole
                     val rScope = peerRelSnap.child("scope").getValue(String::class.java) ?: ""
                     val rName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(
                         context, cleanPeer, peerRelSnap.child("name").getValue(String::class.java)
@@ -890,7 +931,9 @@ class FamilyFriendsViewModel : ViewModel() {
                     val isFr = rScope.equals("DIRECT_PAIR_ONLY", true) ||
                         com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(rRole)
                     val rUpper = rRole.uppercase()
-                    val isAdm = !isFr && (rUpper.contains("GUARDIAN") || rUpper.contains("ADMIN") || rUpper.contains("MOTHER") || rUpper.contains("FATHER") || rUpper.contains("PARENT"))
+                    val isParentKin = rUpper.contains("FATHER") || rUpper.contains("MOTHER") || rUpper.contains("PARENT")
+                    val isSpouseKin = rUpper.contains("SPOUSE") || rUpper.contains("WIFE") || rUpper.contains("HUSBAND") || rUpper.contains("PARTNER")
+                    val isAdm = !isFr && !isParentKin && !isSpouseKin && (rUpper.contains("GUARDIAN") || rUpper.contains("ADMIN") || rUpper.contains("CAREGIVER"))
                     val rMask = com.jdroidx.jfindme.engine.security.PrivacyEngine.parsePermissionsMask(
                         peerRelSnap.child("permissions_mask").getValue(String::class.java), rRole
                     )
@@ -993,6 +1036,8 @@ class FamilyFriendsViewModel : ViewModel() {
     }
 
     companion object {
+        private val hasRunHygieneMigration = java.util.concurrent.atomic.AtomicBoolean(false)
+
         fun classifyCategory(role: String, isAdmin: Boolean, isFriend: Boolean): String =
             com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.classifyCategory(role, isAdmin, isFriend)
     }

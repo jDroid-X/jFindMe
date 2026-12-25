@@ -232,22 +232,14 @@ public class SettingsActivity extends BaseActivityJava {
         // ─── 1. MASTER HEADER MATRIX (Breadcrumb-Aware) ───────────────────────
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        applyGlobalHeaderGeometry(header);
+        applyUnifiedHeaderBar(header);
 
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        headerBackBtn = new ImageView(this);
-        headerBackBtn.setImageResource(android.R.drawable.ic_menu_revert);
-        headerBackBtn.setColorFilter(getGradientOverlayText());
-        int bSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
-        int hdrIconPad = Math.max(4, bSize / 6);
-        headerBackBtn.setPadding(hdrIconPad, hdrIconPad, hdrIconPad, hdrIconPad);
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(bSize, bSize);
-        bLp.setMargins(0, 0, scale(20), 0);
-        headerBackBtn.setLayoutParams(bLp);
-        headerBackBtn.setOnClickListener(v -> getOnBackPressedDispatcher().onBackPressed());
+        headerBackBtn = UiArchitect.createBackTriangleButton(
+                this, v -> getOnBackPressedDispatcher().onBackPressed(), "Back");
         titleRow.addView(headerBackBtn);
 
         tvHeaderTitle = new TextView(this);
@@ -258,26 +250,25 @@ public class SettingsActivity extends BaseActivityJava {
         tvHeaderTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         titleRow.addView(tvHeaderTitle);
 
-        ImageView resetDefaultsBtn = new ImageView(this);
-        resetDefaultsBtn.setImageResource(android.R.drawable.ic_menu_rotate);
-        resetDefaultsBtn.setColorFilter(getGradientOverlayText());
-        resetDefaultsBtn.setPadding(hdrIconPad, hdrIconPad, hdrIconPad, hdrIconPad);
-        resetDefaultsBtn.setContentDescription("Restore Recommended Defaults");
-        resetDefaultsBtn.setOnClickListener(v -> promptRestoreDefaults());
-        titleRow.addView(resetDefaultsBtn, new LinearLayout.LayoutParams(bSize, bSize));
+        // Unified Header Icons: same size, aligned, logical order: Theme -> Reset -> Help (?)
+        titleRow.addView(UiArchitect.createHeaderActionIcon(
+                this,
+                isDarkTheme() ? android.R.drawable.ic_menu_day : android.R.drawable.ic_menu_recent_history,
+                "Toggle Theme",
+                v -> {
+                    ThemeManager.cycleNextAestheticTheme(this);
+                    onPreferenceUpdated(RegistryManager.KEY_SYSTEM_DEFAULT_THEME);
+                    onPreferenceUpdated(RegistryManager.KEY_THEME_ID);
+                    safeRecreate();
+                }));
 
-        ImageView themeToggle = new ImageView(this);
-        themeToggle.setImageResource(isDarkTheme() ? android.R.drawable.ic_menu_day : android.R.drawable.ic_menu_recent_history);
-        themeToggle.setColorFilter(getGradientOverlayText());
-        themeToggle.setPadding(hdrIconPad, hdrIconPad, hdrIconPad, hdrIconPad);
-        themeToggle.setContentDescription("Toggle Theme");
-        themeToggle.setOnClickListener(v -> {
-            ThemeManager.cycleNextAestheticTheme(this);
-            onPreferenceUpdated(RegistryManager.KEY_SYSTEM_DEFAULT_THEME);
-            onPreferenceUpdated(RegistryManager.KEY_THEME_ID);
-            safeRecreate();
-        });
-        titleRow.addView(themeToggle, new LinearLayout.LayoutParams(bSize, bSize));
+        titleRow.addView(UiArchitect.createHeaderActionIcon(
+                this,
+                android.R.drawable.ic_menu_rotate,
+                "Restore Recommended Defaults",
+                v -> promptRestoreDefaults()));
+
+        UiArchitect.attachHeaderEndControls(this, titleRow);
 
         header.addView(titleRow);
 
@@ -558,7 +549,8 @@ public class SettingsActivity extends BaseActivityJava {
         ImageView searchIcon = new ImageView(this);
         searchIcon.setImageResource(android.R.drawable.ic_menu_search);
         searchIcon.setColorFilter(getSecondaryTextColor());
-        searchBox.addView(searchIcon, new LinearLayout.LayoutParams(scale(44), scale(44)));
+        int searchBoxIconSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        searchBox.addView(searchIcon, new LinearLayout.LayoutParams(searchBoxIconSize, searchBoxIconSize));
 
         rootSearchEt = new EditText(this);
         rootSearchEt.setHint("Search settings, permissions, notifications, jobs...");
@@ -577,7 +569,8 @@ public class SettingsActivity extends BaseActivityJava {
         clearBtn.setVisibility(View.GONE);
         clearBtn.setOnClickListener(v -> rootSearchEt.setText(""));
         rootClearSearchBtn = clearBtn;
-        searchBox.addView(clearBtn, new LinearLayout.LayoutParams(scale(42), scale(42)));
+        int clearIconSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        searchBox.addView(clearBtn, new LinearLayout.LayoutParams(clearIconSize, clearIconSize));
 
         content.addView(searchBox);
 

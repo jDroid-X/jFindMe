@@ -130,18 +130,9 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        applyGlobalHeaderGeometry(header);
+        applyUnifiedHeaderBar(header);
 
-        // [Variables] backBtn, bPad | [Constants] None | [Dependencies] ImageView, UiArchitect | [Integration Points] FamilyFriends Header Navigation SSOT
-        ImageView backBtn = new ImageView(this);
-        backBtn.setImageResource(android.R.drawable.ic_menu_revert);
-        backBtn.setColorFilter(getGradientOverlayText());
-        int bPad = scale(10);
-        backBtn.setPadding(0, bPad, bPad * 2, bPad);
-        backBtn.setContentDescription("Back to Map");
-        backBtn.setClickable(true);
-        backBtn.setFocusable(true);
-        backBtn.setOnClickListener(v -> finish());
+        ImageView backBtn = UiArchitect.createBackTriangleButton(this, v -> finish(), "Back to Map");
         header.addView(backBtn);
 
         LinearLayout titleCluster = new LinearLayout(this);
@@ -162,65 +153,40 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         titleCluster.addView(tvHeaderSubtitle);
 
         // Apply contextual titles and initial branch focus
+        collapsedBranches.put("👨‍👩‍👧 PARENTS (FATHER & MOTHER)", false);
+        collapsedBranches.put("💍 SPOUSE (HUSBAND / WIFE)", false);
+        collapsedBranches.put("🧸 CHILDREN (SON / DAUGHTER)", false);
+        collapsedBranches.put("👨‍👩‍👧‍👦 FAMILY MEMBERS", false);
+        collapsedBranches.put("🛡️ CO-GUARDIANS & CAREGIVERS", false);
         if ("CHILD".equalsIgnoreCase(requestedFocusCategory)) {
             tvHeaderTitle.setText("CHILDREN DEVICES");
             tvHeaderSubtitle.setText("Monitored Dependents & Kids Roster");
-            collapsedBranches.put("👑 CO-GUARDIANS & PARENTS", false);
-            collapsedBranches.put("💍 SPOUSE ENTITIES", false);
-            collapsedBranches.put("🧸 DEPENDENT TARGETS (CHILDREN)", false);
         } else if ("GUARDIAN".equalsIgnoreCase(requestedFocusCategory)) {
             tvHeaderTitle.setText("GUARDIANS & FAMILY");
             tvHeaderSubtitle.setText("Primary Caregivers & Family Roster");
-            collapsedBranches.put("👑 CO-GUARDIANS & PARENTS", false);
-            collapsedBranches.put("💍 SPOUSE ENTITIES", false);
-            collapsedBranches.put("🧸 DEPENDENT TARGETS (CHILDREN)", false);
         } else if ("FRIEND".equalsIgnoreCase(requestedFocusCategory) || activeTab == TAB_FRIENDS) {
             tvHeaderTitle.setText("MEETMYFRIEND GROUPS");
             tvHeaderSubtitle.setText("Social Circles & Peer Network");
             activeTab = TAB_FRIENDS;
-        } else {
-            collapsedBranches.put("👑 CO-GUARDIANS & PARENTS", false);
-            collapsedBranches.put("💍 SPOUSE ENTITIES", false);
-            collapsedBranches.put("🧸 DEPENDENT TARGETS (CHILDREN)", false);
         }
 
         header.addView(titleCluster);
 
-        int hdrActSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
-        int hdrPad = Math.max(4, hdrActSize / 6);
+        // Unified Header Icons: same size (getHeaderIconSize), vertically centered, logical order:
+        // Privacy -> Sync -> Add -> Help (?)
+        header.addView(UiArchitect.createHeaderActionIcon(
+                this, android.R.drawable.ic_menu_view, "Privacy Tier Mode", v -> showPrivacyTierDialog()));
 
-        // Header Action 0: Privacy Mode Selector
-        ImageView btnPrivacy = new ImageView(this);
-        btnPrivacy.setImageResource(android.R.drawable.ic_menu_view);
-        btnPrivacy.setColorFilter(getGradientOverlayText());
-        btnPrivacy.setPadding(hdrPad, hdrPad, hdrPad, hdrPad);
-        btnPrivacy.setClickable(true);
-        btnPrivacy.setFocusable(true);
-        btnPrivacy.setOnClickListener(v -> showPrivacyTierDialog());
-        header.addView(btnPrivacy, new LinearLayout.LayoutParams(hdrActSize, hdrActSize));
+        header.addView(UiArchitect.createHeaderActionIcon(
+                this, android.R.drawable.ic_popup_sync, "Synchronize Circle Roster", v -> {
+                    Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_familyfriends_synchronizing_relational_matrix), Toast.LENGTH_SHORT).show();
+                    if (viewModel != null) viewModel.initializeCloudSync(this);
+                }));
 
-        // Header Action 1: Refresh / Re-Sync Socket Button
-        ImageView btnSync = new ImageView(this);
-        btnSync.setImageResource(android.R.drawable.ic_popup_sync);
-        btnSync.setColorFilter(getGradientOverlayText());
-        btnSync.setPadding(hdrPad, hdrPad, hdrPad, hdrPad);
-        btnSync.setClickable(true);
-        btnSync.setFocusable(true);
-        btnSync.setOnClickListener(v -> {
-            Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_familyfriends_synchronizing_relational_matrix), Toast.LENGTH_SHORT).show();
-            if (viewModel != null) viewModel.initializeCloudSync(this);
-        });
-        header.addView(btnSync, new LinearLayout.LayoutParams(hdrActSize, hdrActSize));
+        header.addView(UiArchitect.createHeaderActionIcon(
+                this, android.R.drawable.ic_input_add, "Pair or Invite Member", v -> showAddMemberOptionsDialog()));
 
-        // Header Action 2: Add / Pair Member FAB
-        ImageView btnAdd = new ImageView(this);
-        btnAdd.setImageResource(android.R.drawable.ic_input_add);
-        btnAdd.setColorFilter(getGradientOverlayText());
-        btnAdd.setPadding(hdrPad, hdrPad, hdrPad, hdrPad);
-        btnAdd.setClickable(true);
-        btnAdd.setFocusable(true);
-        btnAdd.setOnClickListener(v -> showAddMemberOptionsDialog());
-        header.addView(btnAdd, new LinearLayout.LayoutParams(hdrActSize, hdrActSize));
+        UiArchitect.attachHeaderEndControls(this, header);
 
         mainRoot.addView(header);
 
@@ -295,6 +261,7 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         btnPairUnified.setTypeface(null, Typeface.BOLD);
         btnPairUnified.setTextSize(UiArchitect.getResponsiveTextSize(this, "BUTTON_TEXT"));
         UiArchitect.applyCardWithOverride(this, btnPairUnified, "CARD_CAPSULE_BUTTON");
+        btnPairUnified.setTextColor(getGradientOverlayText());
         btnPairUnified.setOnClickListener(v -> startActivity(new Intent(this, NetworkGatewayActivity.class)));
         bottomActionDock.addView(btnPairUnified, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -404,10 +371,11 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             return;
         }
 
-        List<RosterNode> admins = new ArrayList<>();
+        List<RosterNode> parents = new ArrayList<>();
         List<RosterNode> spouses = new ArrayList<>();
         List<RosterNode> children = new ArrayList<>();
         List<RosterNode> familyMembers = new ArrayList<>();
+        List<RosterNode> guardians = new ArrayList<>();
 
         String myUid = FirebaseAuth.getInstance().getUid();
         String finalAgentId = RegistryManager.getAgentId(this);
@@ -417,7 +385,6 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         String resolvedLocalAgentId = (myUid != null) ? repoLocal.resolveAgentIdLocally(myUid) : null;
         String focalAgent = (finalAgentId != null && !finalAgentId.isEmpty()) ? finalAgentId : (resolvedLocalAgentId != null ? resolvedLocalAgentId : myUid);
         java.util.Set<String> scopedIds = (focalAgent != null && !focalAgent.isEmpty()) ? repoLocal.getConnectedDeviceIds(focalAgent) : java.util.Collections.emptySet();
-        boolean isHost = com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(this, focalAgent);
 
         for (RosterNode n : currentRoster) {
             String uid = n.getUid();
@@ -428,46 +395,100 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             if (scopedIds == null || (!scopedIds.contains(uid) && !scopedIds.contains(cleanNodeUid))) {
                 continue;
             }
-            // [Variables] cat, roleTitle, primeWardId, n, uid | [Constants] "GUARDIAN", "SPOUSE", "CHILD", "DEPENDENT_CHILD", "FAMILY_MEMBER", "FRIEND" | [Dependencies] RosterNode, RegistryManager, PrivacyEngine | [Integration Points] Family Tab Tree Branching Dynamic SSOT
-            boolean isFriendRole = n.isFriend() || "FRIEND".equalsIgnoreCase(n.getCategory()) || com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(n.getRoleTitle());
-            if (matchesSearch(n) && !isFriendRole) {
-                String cat = n.getCategory();
-                String roleTitle = n.getRoleTitle() != null ? n.getRoleTitle() : "";
-                String upperRole = roleTitle.toUpperCase();
-                String primeWardId = com.jdroidx.jfindme.utils.RegistryManager.getPrimeTargetDeviceId(this);
-                com.jdroidx.jfindme.data.repository.DeviceRepository devRepo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
-                if ("SPOUSE".equalsIgnoreCase(cat) || "Spouse".equalsIgnoreCase(roleTitle) || "Wife".equalsIgnoreCase(roleTitle) || "Husband".equalsIgnoreCase(roleTitle) || "Partner".equalsIgnoreCase(roleTitle)) {
-                    spouses.add(n);
-                } else if ("CHILD".equalsIgnoreCase(cat) || "DEPENDENT_CHILD".equalsIgnoreCase(cat) || devRepo.isChildOrWard(this, uid) || (primeWardId != null && !primeWardId.isEmpty() && primeWardId.equalsIgnoreCase(uid))) {
-                    children.add(n);
-                } else if ("GUARDIAN".equalsIgnoreCase(cat) || devRepo.isGuardianOrParent(this, uid, roleTitle) || n.isAdministrator()) {
-                    admins.add(n);
-                } else if ("FAMILY_MEMBER".equalsIgnoreCase(cat) || upperRole.contains("FAMILY") || upperRole.contains("RELATIVE") || upperRole.contains("SIBLING") || upperRole.contains("BROTHER") || upperRole.contains("SISTER")) {
-                    familyMembers.add(n);
+            String effectiveRole = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveRoleString(this, uid, null, focalAgent);
+            if (effectiveRole == null || effectiveRole.trim().isEmpty() || "Member".equalsIgnoreCase(effectiveRole) || "Host".equalsIgnoreCase(effectiveRole)) {
+                effectiveRole = n.getRoleTitle() != null ? n.getRoleTitle() : "";
+            }
+            RosterNode perspectiveNode = !effectiveRole.equals(n.getRoleTitle()) ? n.copy(
+                    n.getUid(), n.getDisplayName(), effectiveRole, n.getStatusText(),
+                    n.isAdministrator(), n.isFriend(), n.getAvatarId(),
+                    com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.classifyCategory(effectiveRole, n.isAdministrator(), n.isFriend()),
+                    n.getBatteryPercent(), n.isOnline(), n.getLastSeenTime(), n.getLastSeenTimestamp(),
+                    n.getSafeZoneName(), n.getSafeZoneAddress(), n.getSafeZoneId(), n.getPermissionsMask()
+            ) : n;
+
+            boolean isFriendRole = perspectiveNode.isFriend()
+                    || "FRIEND".equalsIgnoreCase(perspectiveNode.getCategory())
+                    || com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(effectiveRole);
+            if (matchesSearch(perspectiveNode) && !isFriendRole) {
+                String cat = com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.classifyCategory(
+                        effectiveRole, perspectiveNode.isAdministrator(), false);
+                if (com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.CAT_PARENTS.equals(cat)) {
+                    parents.add(perspectiveNode);
+                } else if (com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.CAT_SPOUSE.equals(cat)) {
+                    spouses.add(perspectiveNode);
+                } else if (com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.CAT_CHILD.equals(cat)) {
+                    children.add(perspectiveNode);
+                } else if (com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.CAT_GUARDIAN.equals(cat)) {
+                    guardians.add(perspectiveNode);
+                } else {
+                    familyMembers.add(perspectiveNode);
                 }
             }
         }
 
-        applySorting(admins);
+        applySorting(parents);
+        // Generational Parent order: Father before Mother before generic Parent
+        java.util.Collections.sort(parents, (a, b) -> {
+            int rA = a.getRoleTitle() != null && a.getRoleTitle().toUpperCase().contains("FATHER") ? 0
+                    : (a.getRoleTitle() != null && a.getRoleTitle().toUpperCase().contains("MOTHER") ? 1 : 2);
+            int rB = b.getRoleTitle() != null && b.getRoleTitle().toUpperCase().contains("FATHER") ? 0
+                    : (b.getRoleTitle() != null && b.getRoleTitle().toUpperCase().contains("MOTHER") ? 1 : 2);
+            return Integer.compare(rA, rB);
+        });
         applySorting(spouses);
         applySorting(children);
         applySorting(familyMembers);
+        applySorting(guardians);
 
-        if (admins.isEmpty() && spouses.isEmpty() && children.isEmpty() && familyMembers.isEmpty()) {
+        boolean hasDirectFamily = !parents.isEmpty() || !spouses.isEmpty() || !familyMembers.isEmpty() || !children.isEmpty();
+        boolean hasGuardians = !guardians.isEmpty();
+
+        if (!hasDirectFamily && !hasGuardians) {
             rosterContainer.addView(buildEmptyRosterView(true, !searchFilter.isEmpty()));
         } else {
-            // 🧸 PRIME OBJECTIVE: Dependent Children (Riddhi) rendered FIRST at the very top of Roster!
-            if (!children.isEmpty() || searchFilter.isEmpty()) {
-                renderCollapsibleTreeBranch("🧸 DEPENDENT TARGETS (CHILDREN)", children, "Child");
+            // ═══ STRUCTURE 1: DIRECT FAMILY TREE (Strict Hierarchy: Parents -> Spouse -> Family -> Children; hide empty headers) ═══
+            if (hasDirectFamily) {
+                TextView tvFamilySection = new TextView(this);
+                tvFamilySection.setText("👨‍👩‍👧‍👦 DIRECT FAMILY STRUCTURE");
+                tvFamilySection.setTextColor(getTextColor());
+                UiArchitect.applyText(this, tvFamilySection, "TEXT_LABEL");
+                tvFamilySection.setPadding(scale(6), scale(8), 0, scale(4));
+                rosterContainer.addView(tvFamilySection);
+
+                if (!parents.isEmpty()) {
+                    renderCollapsibleTreeBranch("👨‍👩‍👧 PARENTS (FATHER & MOTHER)", parents, "Parent");
+                }
+                if (!spouses.isEmpty()) {
+                    renderCollapsibleTreeBranch("💍 SPOUSE (HUSBAND / WIFE)", spouses, "Spouse");
+                }
+                if (!familyMembers.isEmpty()) {
+                    renderCollapsibleTreeBranch("👨‍👩‍👧‍👦 FAMILY MEMBERS", familyMembers, "Family Member");
+                }
+                if (!children.isEmpty()) {
+                    renderCollapsibleTreeBranch("🧸 CHILDREN (SON / DAUGHTER)", children, "Child");
+                }
             }
-            if (!admins.isEmpty() || searchFilter.isEmpty()) {
-                renderCollapsibleTreeBranch("👑 CO-GUARDIANS & PARENTS", admins, "Guardian");
-            }
-            if (!spouses.isEmpty() || searchFilter.isEmpty()) {
-                renderCollapsibleTreeBranch("💍 SPOUSE ENTITIES", spouses, "Spouse");
-            }
-            if (!familyMembers.isEmpty()) {
-                renderCollapsibleTreeBranch("👨\u200D👩\u200D👧\u200D👦 FAMILY MEMBERS", familyMembers, "Family Member");
+
+            // ═══ STRUCTURE 2: GUARDIAN STRUCTURE (Shown ONLY when Guardians/Caregivers exist) ═══
+            if (hasGuardians) {
+                if (hasDirectFamily) {
+                    View sectionDivider = new View(this);
+                    sectionDivider.setBackgroundColor(getSecondaryTextColor());
+                    sectionDivider.setAlpha(0.25f);
+                    LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, scale(1)));
+                    divLp.setMargins(0, scale(12), 0, scale(8));
+                    rosterContainer.addView(sectionDivider, divLp);
+                }
+
+                TextView tvGuardianSection = new TextView(this);
+                tvGuardianSection.setText("🛡️ GUARDIAN STRUCTURE");
+                tvGuardianSection.setTextColor(getTextColor());
+                UiArchitect.applyText(this, tvGuardianSection, "TEXT_LABEL");
+                tvGuardianSection.setPadding(scale(6), scale(4), 0, scale(4));
+                rosterContainer.addView(tvGuardianSection);
+
+                renderCollapsibleTreeBranch("🛡️ CO-GUARDIANS & CAREGIVERS", guardians, "Guardian");
             }
         }
     }
@@ -682,7 +703,9 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         ImageView searchIcon = new ImageView(this);
         searchIcon.setImageResource(android.R.drawable.ic_menu_search);
         searchIcon.setColorFilter(getSecondaryTextColor());
-        int sIconSize = scaleIcon(24);
+        int sIconSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int sPad = Math.max(4, sIconSize / 6);
+        searchIcon.setPadding(sPad, sPad, sPad, sPad);
         searchBar.addView(searchIcon, new LinearLayout.LayoutParams(sIconSize, sIconSize));
 
         etSearchInput = new EditText(this);
@@ -725,13 +748,15 @@ public class FamilyFriendsActivity extends BaseActivityJava {
             etSearchInput.setText("");
             searchFilter = "";
         });
-        int searchActSize = scaleIcon(36);
+        int searchActSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int saPad = Math.max(4, searchActSize / 6);
+        ivClearSearch.setPadding(saPad, saPad, saPad, saPad);
         searchBar.addView(ivClearSearch, new LinearLayout.LayoutParams(searchActSize, searchActSize));
 
         ImageView sortIcon = new ImageView(this);
         sortIcon.setImageResource(android.R.drawable.ic_menu_sort_by_size);
         sortIcon.setColorFilter(getGradientStart());
-        sortIcon.setPadding(scale(8), scale(8), scale(8), scale(8));
+        sortIcon.setPadding(saPad, saPad, saPad, saPad);
         sortIcon.setClickable(true);
         sortIcon.setFocusable(true);
         sortIcon.setOnClickListener(v -> showSortOptionsDialog());
@@ -810,7 +835,10 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         TextView tvSub = new TextView(this);
 
         if (isHost) {
-            userRole = "Primary Guardian";
+            userRole = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveRoleString(this, myAgentId);
+            if (userRole == null || userRole.trim().isEmpty() || "Member".equalsIgnoreCase(userRole)) {
+                userRole = "Master Guardian";
+            }
             tvTitle.setText(myName);
             tvSub.setText("👑 " + userRole + "  •  🟢 Active Network Anchor");
         } else {
@@ -834,7 +862,9 @@ public class FamilyFriendsActivity extends BaseActivityJava {
         ImageView arrow = new ImageView(this);
         arrow.setImageResource(android.R.drawable.ic_media_play);
         arrow.setColorFilter(getGradientStart());
-        int arrowSize = scaleIcon(24);
+        int arrowSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
+        int arrowPad = Math.max(4, arrowSize / 6);
+        arrow.setPadding(arrowPad, arrowPad, arrowPad, arrowPad);
         rootCard.addView(arrow, new LinearLayout.LayoutParams(arrowSize, arrowSize));
 
         return rootCard;
@@ -1265,24 +1295,33 @@ public class FamilyFriendsActivity extends BaseActivityJava {
     }
 
     private void showRoleChangeDialog(RosterNode node) {
-        UiArchitect.OptionItem[] roles = new UiArchitect.OptionItem[]{
-            new UiArchitect.OptionItem("👑 Primary Guardian / Parent", "Full administrative oversight and geofence controls", com.jdroidx.jfindme.R.drawable.ic_user_profile),
-            new UiArchitect.OptionItem("💍 Spouse / Co-Guardian", "Equal co-management of dependent members", com.jdroidx.jfindme.R.drawable.ic_family_friends),
-            new UiArchitect.OptionItem("🧸 Dependent Child / Ward", "Monitored asset with geofence breach tracking", com.jdroidx.jfindme.R.drawable.ic_people),
-            new UiArchitect.OptionItem("🌐 Friend / Colleague (Peer)", "Mutual peer tracking without administrative control", com.jdroidx.jfindme.R.drawable.ic_family_friends)
-        };
+        // Strict Priority Order: 1. Family -> 2. Friends -> 3. Guardian (last, only when needed) + Unassign
+        java.util.List<com.jdroidx.jfindme.data.model.DeviceRoleEntry> catalog =
+            com.jdroidx.jfindme.data.model.DeviceRoleCatalog.getPrioritizedRoles(true);
+        UiArchitect.OptionItem[] roles = new UiArchitect.OptionItem[catalog.size() + 1];
+        for (int i = 0; i < catalog.size(); i++) {
+            com.jdroidx.jfindme.data.model.DeviceRoleEntry entry = catalog.get(i);
+            int iconRes = entry.isFamily()
+                ? (entry.getId().contains("GUARDIAN") || entry.getId().contains("CO_PARENT")
+                    ? com.jdroidx.jfindme.R.drawable.ic_privacy_lock
+                    : (entry.getId().contains("CHILD") ? com.jdroidx.jfindme.R.drawable.ic_people : com.jdroidx.jfindme.R.drawable.ic_family_friends))
+                : com.jdroidx.jfindme.R.drawable.ic_family_friends;
+            roles[i] = new UiArchitect.OptionItem(entry.getIcon() + " " + entry.getTitle(), entry.getDescription(), iconRes);
+        }
+        roles[catalog.size()] = new UiArchitect.OptionItem(
+            "🚫 " + com.jdroidx.jfindme.data.model.DeviceRoleCatalog.UNASSIGN_ROLE_LABEL,
+            "Reset to neutral Member without elevated permissions",
+            com.jdroidx.jfindme.R.drawable.ic_people
+        );
 
         UiArchitect.showRichOptionsDialog(this, "Change Role: " + node.getDisplayName(), roles, (which, label) -> {
-            String newRole;
-            boolean isFriend = false;
-            switch (which) {
-                case 0: newRole = "Guardian"; break;
-                case 1: newRole = "Spouse"; break;
-                case 2: newRole = "Child"; break;
-                default: newRole = "Friend"; isFriend = true; break;
+            if (which >= catalog.size()) {
+                updateTargetRole(node.getUid(), com.jdroidx.jfindme.engine.sync.RoleSyncController.ROLE_UNASSIGN, true);
+                return;
             }
-            updateTargetRole(node.getUid(), newRole, !isFriend);
-            if ("Child".equals(newRole)) {
+            com.jdroidx.jfindme.data.model.DeviceRoleEntry picked = catalog.get(which);
+            updateTargetRole(node.getUid(), picked.getTitle(), picked.isFamily());
+            if ("DEPENDENT_CHILD".equals(picked.getId())) {
                 promptAddOtherParentDialog(node);
             }
         });
@@ -1506,37 +1545,22 @@ public class FamilyFriendsActivity extends BaseActivityJava {
     }
 
     private void updateTargetRole(String uid, String role, boolean isFamily) {
-        String famRole = isFamily ? role : "None";
-        String frRole = isFamily ? "None" : role;
-
+        boolean isUnassign = com.jdroidx.jfindme.engine.sync.RoleSyncController.ROLE_UNASSIGN.equalsIgnoreCase(role);
+        String famRole = isUnassign ? "None" : (isFamily ? role : "None");
+        String frRole = isUnassign ? "None" : (isFamily ? "None" : role);
         String myGrp = com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(this);
-        // [Variables] famRole, frRole, myGrp, updates, memberUpdates | [Constants] None | [Dependencies] DeviceRepository, FirebaseComm | [Integration Points] SSOT multi-table role update
-        com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this)
-                .updateCitizenRole(uid, famRole, frRole, !isFamily, myGrp);
-
-        Map<String, Object> updates = new HashMap<>();
-        updates.put("role_family", famRole);
-        updates.put("role_friend", frRole);
-        updates.put("role_title", role);
-        updates.put("category", isFamily ? "FAMILY" : "FRIEND");
-        updates.put("is_friend", !isFamily);
-        updates.put("ts_modified", System.currentTimeMillis());
-
-        FirebaseComm.getProfileRef(uid).updateChildren(updates);
-
-        if (myGrp != null) {
-            Map<String, Object> memberUpdates = new HashMap<>();
-            memberUpdates.put("role", role);
-            memberUpdates.put("circle_type", isFamily ? "FAMILY" : "FRIEND");
-            memberUpdates.put("is_friend", !isFamily);
-            com.jdroidx.jfindme.data.repository.DeviceRepository devRepo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
-            memberUpdates.put("is_admin", devRepo.isGuardianOrParent(this, uid, role) || "Spouse".equalsIgnoreCase(role));
-            FirebaseComm.getRelationshipsRef().child(myGrp).child("members").child(uid).updateChildren(memberUpdates);
-            FirebaseComm.getRelationshipsRef().child(myGrp).child("signals").child("refresh_roster").setValue(System.currentTimeMillis());
-        }
-
-        Toast.makeText(this, "✅ Role updated to " + role + " successfully!", Toast.LENGTH_SHORT).show();
-        if (viewModel != null) viewModel.initializeCloudSync(this);
+        com.jdroidx.jfindme.engine.sync.RoleSyncController.authorizeProtectedRoleChange(
+            this,
+            uid,
+            com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, uid, null),
+            () -> {
+                com.jdroidx.jfindme.engine.sync.RoleSyncController.applyRoleChange(
+                    this, myGrp, uid, famRole, frRole, !isFamily
+                );
+                Toast.makeText(this, "✅ Role updated to " + role + " successfully!", Toast.LENGTH_SHORT).show();
+                if (viewModel != null) viewModel.initializeCloudSync(this);
+            }
+        );
     }
 
     private void triggerRosterReclamation() {

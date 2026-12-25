@@ -11,6 +11,7 @@ import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -74,19 +75,13 @@ public class DeviceSharingActivity extends BaseActivityJava {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(getPrimaryColor());
 
-        // 1. Header Bar
+        // 1. Header Bar (SSOT Unified Aligned Header + 3D Back Triangle + Sync + 3D '?')
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(scale(14), scale(12), scale(14), scale(10));
-        header.setBackgroundColor(getCardColor());
+        applyUnifiedHeaderBar(header);
 
-        TextView btnBack = new TextView(this);
-        btnBack.setText("◀");
-        btnBack.setTextSize(18f);
-        btnBack.setTextColor(getTextColor());
-        btnBack.setPadding(scale(8), scale(6), scale(14), scale(6));
-        btnBack.setOnClickListener(v -> finish());
+        ImageView btnBack = UiArchitect.createBackTriangleButton(this, v -> finish(), "Back");
         header.addView(btnBack);
 
         LinearLayout titleCol = new LinearLayout(this);
@@ -95,24 +90,26 @@ public class DeviceSharingActivity extends BaseActivityJava {
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText("📱 DEVICE SHARING HUB");
-        tvTitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_TITLE"));
+        tvTitle.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_HEADER"));
         tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        tvTitle.setTextColor(getTextColor());
+        tvTitle.setTextColor(getGradientOverlayText());
         titleCol.addView(tvTitle);
 
         tvSummary = new TextView(this);
         tvSummary.setText("Explorer Tree • Handshake Status • Audit History");
-        tvSummary.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
-        tvSummary.setTextColor(getSecondaryTextColor());
+        tvSummary.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_SUB"));
+        tvSummary.setTextColor(getGradientOverlayText());
+        tvSummary.setAlpha(0.85f);
         titleCol.addView(tvSummary);
         header.addView(titleCol);
 
-        TextView btnRefresh = createPillButton("🔄 SYNC", getGradientStart(), Color.WHITE, v -> {
+        TextView btnRefresh = createPillButton("🔄 SYNC", getCardColor(),
+                com.jdroidx.jfindme.ui.base.ThemeManager.getContrastTextColor(getCardColor()), v -> {
             Toast.makeText(this, "Syncing cloud ACKs & sharing status...", Toast.LENGTH_SHORT).show();
             DeviceSharingOrchestrator.syncCloudAcksAndRefresh(this, this::loadAndRender);
         });
         header.addView(btnRefresh);
-        applyFloatingHeaderEndPadding(header);
+        UiArchitect.attachHeaderEndControls(this, header);
         root.addView(header);
 
         // 2. Primary Action Bar (New Share A/B -> C)
@@ -218,11 +215,14 @@ public class DeviceSharingActivity extends BaseActivityJava {
             if (tabPills[i] == null) continue;
             boolean sel = (i == activeTab);
             GradientDrawable gd = new GradientDrawable();
-            gd.setColor(sel ? getGradientStart() : getCardColor());
-            gd.setCornerRadius(scale(12));
-            if (!sel) gd.setStroke(scale(1), getSecondaryTextColor());
+            int bgCol = sel ? getGradientStart() : getCardColor();
+            gd.setColor(bgCol);
+            gd.setCornerRadius(UiArchitect.getResolvedRadius(this, 12f));
+            if (!sel) {
+                UiArchitect.applyUnifiedCardStroke(this, gd, getSecondaryTextColor());
+            }
             tabPills[i].setBackground(gd);
-            tabPills[i].setTextColor(sel ? Color.WHITE : getTextColor());
+            tabPills[i].setTextColor(com.jdroidx.jfindme.ui.base.ThemeManager.getContrastTextColor(bgCol));
         }
     }
 

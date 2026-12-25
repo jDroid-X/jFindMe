@@ -38,17 +38,11 @@ public class DatabaseManagementActivity extends BaseActivityJava {
         LinearLayout menuHeader = new LinearLayout(this);
         menuHeader.setOrientation(LinearLayout.HORIZONTAL);
         menuHeader.setGravity(Gravity.CENTER_VERTICAL);
-        applyGlobalHeaderGeometry(menuHeader);
+        applyUnifiedHeaderBar(menuHeader);
         
-        // 🚀 NAVIGATION FIX: Back Button Integration
-        ImageView backBtn = new ImageView(this);
-        backBtn.setImageResource(android.R.drawable.ic_menu_revert); 
-        backBtn.setColorFilter(getGradientOverlayText());
-        int bSize = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
-        int bPad = Math.max(4, bSize / 6);
-        backBtn.setPadding(bPad, bPad, bPad, bPad);
-        backBtn.setOnClickListener(v -> finish());
-        menuHeader.addView(backBtn, new LinearLayout.LayoutParams(bSize, bSize));
+        // 🚀 NAVIGATION FIX: SSOT 3D Orange/Red Back Triangle
+        ImageView backBtn = UiArchitect.createBackTriangleButton(this, v -> finish(), "Back");
+        menuHeader.addView(backBtn);
 
         LinearLayout textLayout = new LinearLayout(this);
         textLayout.setOrientation(LinearLayout.VERTICAL);
@@ -68,6 +62,7 @@ public class DatabaseManagementActivity extends BaseActivityJava {
         textLayout.addView(menuSub);
         
         menuHeader.addView(textLayout, new LinearLayout.LayoutParams(0, -2, 1.0f));
+        UiArchitect.attachHeaderEndControls(this, menuHeader);
         menuState.addView(menuHeader);
 
         ScrollView menuScroll = new ScrollView(this);

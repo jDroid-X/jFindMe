@@ -315,14 +315,21 @@ object GeofenceTransitionDispatcher {
             AlertManager.showGeofenceNotification(appContext, zoneName, transitionName, userName, now)
         }
 
+        // Sync FCM_ZONE_STATE so RTDB/FCM listeners never duplicate this self-transition
+        val cleanSelfKey = FirebaseComm.sanitizePathKey(myAgentId)
+        val cleanZoneKey = FirebaseComm.sanitizePathKey(cleanZoneId)
+        appContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+            .edit().putString("FCM_ZONE_STATE_${cleanSelfKey}_${cleanZoneKey}", transitionName).apply()
+
         // 🚀 MASTER-CHILD CLUSTER SYNC: Local Analytic Archival (V50.0)
         val fallbackOwner = RegistryManager.getOwnerAgentId(appContext)
         val activeUid = prefs.getString("user_uid", fallbackOwner) ?: fallbackOwner
         db.saveGeofenceLog(activeUid, userName, rawRequestId, zoneName, transitionName)
     }
 
+    @JvmOverloads
     @JvmStatic
-    fun replayRtdbTransitionFromPayload(alertMap: Map<String, Any>) {
+    fun replayRtdbTransitionFromPayload(alertMap: Map<String, Any>, onComplete: ((Boolean) -> Unit)? = null) {
         try {
             val rawGroupId = (alertMap["targetGroupId"] as? String).orEmpty()
             val cleanGroupId = if (rawGroupId.isNotBlank() && !rawGroupId.startsWith("LOCAL_SANDBOX")) {
@@ -331,7 +338,10 @@ object GeofenceTransitionDispatcher {
             val cleanHostCode = FirebaseComm.sanitizePathKey((alertMap["creator_uid"] as? String).orEmpty())
             val cleanTargetCode = FirebaseComm.sanitizePathKey((alertMap["target_uid"] as? String).orEmpty())
             val cleanZoneId = FirebaseComm.sanitizePathKey((alertMap["zone_id"] as? String).orEmpty())
-            if (cleanHostCode.isBlank() || cleanTargetCode.isBlank() || cleanZoneId.isBlank()) return
+            if (cleanHostCode.isBlank() || cleanTargetCode.isBlank() || cleanZoneId.isBlank()) {
+                onComplete?.invoke(false)
+                return
+            }
 
             val zoneName = (alertMap["zone_name"] as? String) ?: cleanZoneId
             val userName = (alertMap["avatar_name"] as? String) ?: cleanTargetCode
@@ -365,10 +375,12 @@ object GeofenceTransitionDispatcher {
                 dateFormatted = dateFormatted,
                 timeFormatted = timeFormatted,
                 dateTimeFormatted = dateTimeFormatted,
-                shortDateTime = shortDateTime
+                shortDateTime = shortDateTime,
+                onComplete = onComplete
             )
         } catch (ex: Exception) {
             SystemLogger.w(TAG, "RTDB replay skipped: ${ex.message}")
+            onComplete?.invoke(false)
         }
     }
 
@@ -388,7 +400,8 @@ object GeofenceTransitionDispatcher {
         dateTimeFormatted: String,
         shortDateTime: String,
         snapLat: Double? = null,
-        snapLng: Double? = null
+        snapLng: Double? = null,
+        onComplete: ((Boolean) -> Unit)? = null
     ) {
         val treeNotificationPacket = mapOf(
             "event_id" to eventId,
@@ -414,7 +427,12 @@ object GeofenceTransitionDispatcher {
 
         // 📜 GEOFENCING NODE (REGULAR HISTORY & NOTIFICATIONS)
         val targetDeviceRef = FirebaseComm.getGeofencingTargetDeviceRef(cleanHostCode, cleanZoneId, cleanTargetCode)
-        targetDeviceRef.child("notifications").child(dateFormatted).child(eventId).setValue(treeNotificationPacket)
+        val historyTask = targetDeviceRef.child("notifications").child(dateFormatted).child(eventId).setValue(treeNotificationPacket)
+        if (onComplete != null) {
+            historyTask
+                .addOnSuccessListener { onComplete.invoke(true) }
+                .addOnFailureListener { onComplete.invoke(false) }
+        }
         if (cleanGroupId.isNotBlank() && !cleanGroupId.startsWith("LOCAL_SANDBOX")) {
             FirebaseComm.relationshipsRef.child(cleanGroupId).child("notifications").child(eventId).setValue(
                 mapOf(

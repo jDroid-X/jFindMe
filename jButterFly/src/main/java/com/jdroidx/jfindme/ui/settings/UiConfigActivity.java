@@ -15,6 +15,7 @@ import com.jdroidx.jfindme.ui.base.DashboardTileTable;
 import com.jdroidx.jfindme.ui.base.EnterpriseCardTable;
 import com.jdroidx.jfindme.ui.base.HeaderTable;
 import com.jdroidx.jfindme.ui.base.IconTable;
+import com.jdroidx.jfindme.ui.base.ThemeManager;
 import com.jdroidx.jfindme.ui.base.UiArchitect;
 import com.jdroidx.jfindme.ui.base.UiScalingMatrixTable;
 import com.jdroidx.jfindme.ui.base.AngelLoad;
@@ -45,24 +46,12 @@ public class UiConfigActivity extends BaseActivityJava {
         mainRoot.setClipChildren(false);
         mainRoot.setClipToPadding(false);
 
-        // 1. Header (Delegated to HeaderTable)
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        UiArchitect.applyHeader(this, header, "HEADER_MAIN");
-        
-        TextView title = new TextView(this);
-        title.setText("GLOBAL UI ARCHITECT");
-        title.setTextColor(getGradientOverlayText());
-        UiArchitect.applyText(this, title, "TEXT_HEADER");
-        header.addView(title);
-        
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Waterfall MVVM Registry Diagnostics");
-        subtitle.setTextColor(getGradientOverlayText());
-        subtitle.setAlpha(0.8f);
-        UiArchitect.applyText(this, subtitle, "TEXT_SUB");
-        header.addView(subtitle);
-        applyGlobalHeaderGeometry(header);
+        // 1. Header (SSOT Unified Standard Header with 3D Back Triangle)
+        LinearLayout header = UiArchitect.createStandardScreenHeader(
+                this,
+                "GLOBAL UI ARCHITECT",
+                "Waterfall MVVM Registry Diagnostics",
+                v -> getOnBackPressedDispatcher().onBackPressed());
         
         mainRoot.addView(header);
 
@@ -785,9 +774,8 @@ public class UiConfigActivity extends BaseActivityJava {
         TextView label = new TextView(this);
         label.setText("SELECT GLOBAL AESTHETIC");
         label.setTextColor(getTextColor());
-        label.setTypeface(null, Typeface.BOLD);
-        label.setTextSize(14f);
-        label.setPadding(0, 0, 0, 16);
+        UiArchitect.applyText(this, label, "TEXT_LABEL");
+        label.setPadding(0, 0, 0, scale(8));
         container.addView(label);
 
         // --- 🌓 MUTUALLY EXCLUSIVE THEME MODE SELECTOR (SYSTEM DEFAULT VS GLOBAL AESTHETIC) ---
@@ -811,7 +799,7 @@ public class UiConfigActivity extends BaseActivityJava {
             gaName = gaName + " (Default)";
         }
 
-        int stPad = Math.max(scale(3), 12);
+        int stPad = UiArchitect.getCardPaddingPx(this);
         int swSz = UiArchitect.getResponsiveIconSize(this, "ICON_TINY");
 
         // OPTION 1: System Default (ON => Global Aesthetic OFF -> Android OS Color Schema + Light/Dark)
@@ -822,8 +810,9 @@ public class UiConfigActivity extends BaseActivityJava {
 
         android.graphics.drawable.GradientDrawable stBg = new android.graphics.drawable.GradientDrawable();
         stBg.setColor(isSystemThemeActive ? Color.argb(40, Color.red(osStartColor), Color.green(osStartColor), Color.blue(osStartColor)) : Color.argb(20, 128, 128, 128));
-        stBg.setCornerRadius(16f);
-        stBg.setStroke(isSystemThemeActive ? 3 : 1, isSystemThemeActive ? osStartColor : Color.argb(60, 128, 128, 128));
+        stBg.setCornerRadius(UiArchitect.getResolvedRadius(this, 16f));
+        stBg.setStroke(isSystemThemeActive ? Math.max(2, UiArchitect.getUnifiedBorderWidth(this)) : Math.max(1, UiArchitect.getSubtleBorderWidth(this)),
+                isSystemThemeActive ? osStartColor : Color.argb(60, 128, 128, 128));
         systemThemeCard.setBackground(stBg);
 
         android.widget.RadioButton rbSystemTheme = new android.widget.RadioButton(this);
@@ -835,13 +824,12 @@ public class UiConfigActivity extends BaseActivityJava {
 
         LinearLayout textLayout = new LinearLayout(this);
         textLayout.setOrientation(LinearLayout.VERTICAL);
-        textLayout.setPadding(12, 0, 8, 0);
+        textLayout.setPadding(scale(12), 0, scale(8), 0);
 
         TextView tvSystemTitle = new TextView(this);
         tvSystemTitle.setText("System Default (Android OS Theme)");
         tvSystemTitle.setTextColor(getTextColor());
-        tvSystemTitle.setTextSize(12f);
-        tvSystemTitle.setTypeface(null, Typeface.BOLD);
+        UiArchitect.applyText(this, tvSystemTitle, "TEXT_LABEL");
         textLayout.addView(tvSystemTitle);
 
         TextView tvSystemSub = new TextView(this);
@@ -849,7 +837,7 @@ public class UiConfigActivity extends BaseActivityJava {
                 ? "ON (Global Aesthetic OFF) • " + currentDetected + " • OS Combo (" + osComboHex + ")"
                 : "Resets to Android OS Light/Dark + OS Combo (" + osComboHex + ")");
         tvSystemSub.setTextColor(getSecondaryTextColor());
-        tvSystemSub.setTextSize(10f);
+        UiArchitect.applyText(this, tvSystemSub, "TEXT_MINI");
         textLayout.addView(tvSystemSub);
 
         systemThemeCard.addView(textLayout, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
@@ -877,8 +865,8 @@ public class UiConfigActivity extends BaseActivityJava {
         asBg.setColor(!isSystemThemeActive
                 ? Color.argb(40, Color.red(gaStartColor), Color.green(gaStartColor), Color.blue(gaStartColor))
                 : Color.argb(20, 128, 128, 128));
-        asBg.setCornerRadius(16f);
-        asBg.setStroke(!isSystemThemeActive ? 3 : 1,
+        asBg.setCornerRadius(UiArchitect.getResolvedRadius(this, 16f));
+        asBg.setStroke(!isSystemThemeActive ? Math.max(2, UiArchitect.getUnifiedBorderWidth(this)) : Math.max(1, UiArchitect.getSubtleBorderWidth(this)),
                 !isSystemThemeActive ? gaStartColor : Color.argb(60, 128, 128, 128));
         aestheticSyncCard.setBackground(asBg);
 
@@ -891,13 +879,12 @@ public class UiConfigActivity extends BaseActivityJava {
 
         LinearLayout asTextLayout = new LinearLayout(this);
         asTextLayout.setOrientation(LinearLayout.VERTICAL);
-        asTextLayout.setPadding(12, 0, 8, 0);
+        asTextLayout.setPadding(scale(12), 0, scale(8), 0);
 
         TextView tvAsTitle = new TextView(this);
         tvAsTitle.setText("Global Aesthetic (Default: Silver Slate)");
         tvAsTitle.setTextColor(getTextColor());
-        tvAsTitle.setTextSize(12f);
-        tvAsTitle.setTypeface(null, Typeface.BOLD);
+        UiArchitect.applyText(this, tvAsTitle, "TEXT_LABEL");
         asTextLayout.addView(tvAsTitle);
 
         TextView tvAsSub = new TextView(this);
@@ -905,7 +892,7 @@ public class UiConfigActivity extends BaseActivityJava {
                 ? "ON (System Default OFF) • " + gaName + " • Following Android " + currentDetected
                 : "Selects Silver Slate Default • Shading follows Android " + currentDetected);
         tvAsSub.setTextColor(getSecondaryTextColor());
-        tvAsSub.setTextSize(10f);
+        UiArchitect.applyText(this, tvAsSub, "TEXT_MINI");
         asTextLayout.addView(tvAsSub);
 
         aestheticSyncCard.addView(asTextLayout, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
@@ -1029,14 +1016,16 @@ public class UiConfigActivity extends BaseActivityJava {
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
         UiArchitect.applyCard(this, container, "CARD_STANDARD");
-        container.setPadding(35, 35, 35, 35);
+        int cardPad = UiArchitect.getCardPaddingPx(this);
+        container.setPadding(cardPad, cardPad, cardPad, cardPad);
 
         TextView label = new TextView(this);
         label.setText("DESTRUCTIVE SYSTEM CONSOLE");
-        label.setTextColor(Color.RED);
-        label.setTypeface(null, Typeface.BOLD);
-        label.setTextSize(14f);
-        label.setPadding(20, 0, 0, 20);
+        label.setTextColor(ThemeManager.isLightColor(getCardColor())
+                ? Color.parseColor("#B91C1C")
+                : Color.parseColor("#FCA5A5"));
+        UiArchitect.applyText(this, label, "TEXT_LABEL");
+        label.setPadding(scale(10), 0, 0, scale(10));
         container.addView(label);
 
         container.addView(createIconButton("FACTORY RESET CONSOLE (HARD PURGE)", android.R.drawable.ic_menu_revert, v -> {
@@ -1046,8 +1035,8 @@ public class UiConfigActivity extends BaseActivityJava {
         TextView warning = new TextView(this);
         warning.setText("WARNING: This action liquidates all forensic logs, node pairings, and local identity data natively. This cannot be undone.");
         warning.setTextColor(getSecondaryTextColor());
-        warning.setTextSize(9f);
-        warning.setPadding(20, 20, 20, 0);
+        UiArchitect.applyText(this, warning, "TEXT_MINI");
+        warning.setPadding(scale(10), scale(10), scale(10), 0);
         container.addView(warning);
 
         content.addView(createSectionHeader("SYSTEM ERASE & FACTORY RESET (HARD)"));
@@ -1439,9 +1428,9 @@ public class UiConfigActivity extends BaseActivityJava {
         TextView footer = new TextView(this);
         footer.setText("Relational Auto-Calibration: All legacy fonts are intercepted and forced into these 7 L7 Tiers.");
         footer.setTextColor(getSecondaryTextColor());
-        footer.setTextSize(8f);
+        UiArchitect.applyText(this, footer, "TEXT_MINI");
         footer.setGravity(Gravity.CENTER);
-        footer.setPadding(0, 10, 0, 20);
+        footer.setPadding(0, scale(6), 0, scale(10));
         content.addView(footer);
     }
 

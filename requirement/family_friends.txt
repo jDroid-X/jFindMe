@@ -81,3 +81,21 @@ For full hierarchical decomposition (`ROOT ⊃ BR ⊃ EL ⊃ FE ⊃ BE ⊃ DB`) 
 - **Strict RTDB Rules Target (`firebase/firebase.json`, `database.rules.json`, `firebase/database.rules.json`)**: Aligned Firebase rules target to `database.rules.json`, restricted `pairing_requests/$requestId`, `devices/$agentId/commands_ack`, `butterfly_points/$pointId`, and locked root `/safe_zones`, `/geofences`, `/locations`, `/system_audit`, `/system_settings`, `/config`, and `/Version_Update`.
 - **SQLite Group & Circle Type Isolation (`DeviceSharingTable.kt`, `DatabaseHelper.kt`, `GeofenceViewModel.kt`)**: Added `group_id` and `circle_type` columns (with `ALTER TABLE` migration) to `device_sharing`, updated `upsertDeviceSharing` & `getOfflineRoster` (`JOIN group_members`), and added `isAgentIdDecommissioned` / `isDeviceDeleted` + `is_friend`/`circle_type` checks in `GeofenceViewModel.syncCloudRosterRegistry`.
 - **Host Bypass Elimination (`FamilyFriendsViewModel.kt`)**: Removed `if (isHost) true` bypass on `scopedIds`.
+
+---
+
+## Phase 27: RoleSyncController OOPS MVC SSOT, Latest-Data-Wins & Family -> Friends -> Guardian Alignment
+- **Single SSOT Role & Sync Controller (`engine/sync/RoleSyncController.kt`)**:
+  - Unified all role-mutation paths (`FamilyFriendsActivity.updateTargetRole`, `PersonDetailsViewModel.updateCitizenRoleProtocol`, `DeviceSharingOrchestrator`, `NetworkGatewayActivity` handshake approval) into `RoleSyncController.applyRoleChange(...)`.
+  - Removed duplicated direct Firebase RTDB writes from passive Views (`FamilyFriendsActivity`, `PersonDetailsActivity`).
+  - Execution sequence: **Sequential** local SQLite transaction (`updateCitizenRole` with `ts_modified`) $\rightarrow$ **Parallel** RTDB multi-path fan-out (`profiles/`, `relationships/{grp}/members`, `relationships/{grp}/devices/.../membership`, `devices/{self|target}/relationships`, symmetric `ROLE_SYNC` with `my_role` + `peer_role`) $\rightarrow$ **Immediate** `MasterDataSyncSentinel.notifyMasterDataChanged(..., forceDispatch = true)` + `ACTION_MASTER_DATA_UPDATED` broadcast.
+- **Latest-Data-Wins Timestamp Conflict Resolution (`DatabaseHelper.kt`, `FamilyFriendsViewModel.kt`)**:
+  - `DatabaseHelper.updateCitizenRole` enforces `getLatestRoleTimestampByIdentityId` so older incoming syncs never overwrite newer local edits.
+  - `FamilyFriendsViewModel.resolveRosterIdentities` compares `cloudTs` (`ts_modified`) vs `localTs` (`getLatestRoleTimestamp`), preserving explicit `Unassign Role` (`"Member"`) downgrades when `cloudTs >= localTs`.
+- **Priority Alignment (`Family -> Friends -> Guardian [Hidden Until Required]`) (`DeviceRoleCatalog.kt`, `NetworkGatewayActivity.java`, `GeofenceActivity.java`, `FamilyFriendsActivity.java`)**:
+  - `DeviceRoleCatalog.getPrioritizedRoles` orders everyday Family roles first (`Parent`, `Dependent Child`, `Spouse`, `Elder Care`), Friends second (`Close Friend`, `Colleague`, `Neighbor`), and `Co-Parent / Guardian` last.
+  - `FamilyFriendsActivity`, `NetworkGatewayActivity`, and `GeofenceActivity` render `Family` first, `Friends` second, and **hide** `Guardian` headers/chips whenever no Guardian node is present.
+- **Offline `ROLE_SYNC` Parity & Gate-1 Protection (`TrackingService.kt`, `RoleSyncController.kt`, `DatabaseHelper.kt`)**:
+  - Extracted `TrackingService.processIncomingRoleSyncSnapshot` shared by real-time `TrackingService` and `processIncomingDeviceSyncSnapshot` (`StealthAlarmSentinelEngine` offline wakeups).
+  - Enforced `RoleSyncController.authorizeProtectedRoleChange` (Child Anti-Tamper + Guardian PIN verification) before modifying Child/Minor or Parent/Guardian roles.
+  - Added one-time idempotent `DatabaseHelper.reconcileLegacyRoleAndNameHygiene()` to clear phantom `"Master Guardian"` names, normalize legacy `"Co-Guardian"` defaults on `FRIEND` rows, and prune orphan `group_members` rows.
