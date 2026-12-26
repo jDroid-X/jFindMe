@@ -289,6 +289,15 @@ object RegistryManager {
     const val KEY_STATIONARY_SPEED_THRESHOLD_MPS = "stationary_speed_threshold_mps"
     const val DEFAULT_STATIONARY_SPEED_THRESHOLD_MPS = 1.0f
 
+    const val KEY_ANTI_JUMP_MAX_SPEED_MPS = "anti_jump_max_speed_mps"
+    const val DEFAULT_ANTI_JUMP_MAX_SPEED_MPS = 60.0f
+
+    const val KEY_ANTI_JUMP_COARSE_ACCURACY_M = "anti_jump_coarse_accuracy_m"
+    const val DEFAULT_ANTI_JUMP_COARSE_ACCURACY_M = 150.0f
+
+    const val KEY_ANTI_JUMP_CONFIRM_RADIUS_M = "anti_jump_confirm_radius_m"
+    const val DEFAULT_ANTI_JUMP_CONFIRM_RADIUS_M = 300.0f
+
     const val KEY_DEVICE_CORRESPONDING_GROUP    = "device_corresponding_group"
     // [Variables] DEFAULT_DEVICE_CORRESPONDING_GROUP | [Constants] KEY_DEVICE_CORRESPONDING_GROUP | [Dependencies] SharedPreferences, Context | [Integration Points] DatabaseHelper, SettingsModel, FamilyFriendsViewModel
     const val DEFAULT_DEVICE_CORRESPONDING_GROUP = ""
@@ -1626,6 +1635,49 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
         putFloat(context, KEY_STATIONARY_SPEED_THRESHOLD_MPS, clamped)
         try {
             com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).setDynamicConfig("stationary_speed_threshold_mps", clamped.toString(), "Stationary speed threshold mps")
+        } catch (_: Exception) { }
+    }
+
+    // ─── 🛡️ UNIVERSAL ANTI-JUMP / CELL-TOWER OUTLIER FILTER ACCESSORS ──────────
+    @JvmStatic
+    fun getAntiJumpMaxSpeedMps(context: Context): Float {
+        return getFloat(context, KEY_ANTI_JUMP_MAX_SPEED_MPS, DEFAULT_ANTI_JUMP_MAX_SPEED_MPS).coerceIn(10.0f, 300.0f)
+    }
+
+    @JvmStatic
+    fun setAntiJumpMaxSpeedMps(context: Context, speedMps: Float) {
+        val clamped = speedMps.coerceIn(10.0f, 300.0f)
+        putFloat(context, KEY_ANTI_JUMP_MAX_SPEED_MPS, clamped)
+        try {
+            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).setDynamicConfig(KEY_ANTI_JUMP_MAX_SPEED_MPS, clamped.toString(), "Universal anti-jump max plausible speed (m/s)")
+        } catch (_: Exception) { }
+    }
+
+    @JvmStatic
+    fun getAntiJumpCoarseAccuracyMeters(context: Context): Float {
+        return getFloat(context, KEY_ANTI_JUMP_COARSE_ACCURACY_M, DEFAULT_ANTI_JUMP_COARSE_ACCURACY_M).coerceIn(20.0f, 2000.0f)
+    }
+
+    @JvmStatic
+    fun setAntiJumpCoarseAccuracyMeters(context: Context, accuracyMeters: Float) {
+        val clamped = accuracyMeters.coerceIn(20.0f, 2000.0f)
+        putFloat(context, KEY_ANTI_JUMP_COARSE_ACCURACY_M, clamped)
+        try {
+            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).setDynamicConfig(KEY_ANTI_JUMP_COARSE_ACCURACY_M, clamped.toString(), "Universal anti-jump coarse accuracy threshold (m)")
+        } catch (_: Exception) { }
+    }
+
+    @JvmStatic
+    fun getAntiJumpConfirmRadiusMeters(context: Context): Float {
+        return getFloat(context, KEY_ANTI_JUMP_CONFIRM_RADIUS_M, DEFAULT_ANTI_JUMP_CONFIRM_RADIUS_M).coerceIn(50.0f, 5000.0f)
+    }
+
+    @JvmStatic
+    fun setAntiJumpConfirmRadiusMeters(context: Context, radiusMeters: Float) {
+        val clamped = radiusMeters.coerceIn(50.0f, 5000.0f)
+        putFloat(context, KEY_ANTI_JUMP_CONFIRM_RADIUS_M, clamped)
+        try {
+            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).setDynamicConfig(KEY_ANTI_JUMP_CONFIRM_RADIUS_M, clamped.toString(), "Universal anti-jump consecutive confirmation radius (m)")
         } catch (_: Exception) { }
     }
 

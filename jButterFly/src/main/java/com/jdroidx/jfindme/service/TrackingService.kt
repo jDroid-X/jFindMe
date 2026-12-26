@@ -52,6 +52,7 @@ class TrackingService : Service() {
     private var lastPulseTime = 0L
     @Volatile private var lastUploadedLocation: android.location.Location? = null
     @Volatile private var pendingOutlierLocation: android.location.Location? = null
+    @Volatile private var pendingOutlierEpoch: Long = 0L
     @Volatile private var lastLocationFixEpoch: Long = 0L
     @Volatile private var lastPresencePulseEpoch: Long = 0L
     @Volatile private var isInsideSafeZoneDwell: Boolean = false
@@ -290,29 +291,36 @@ class TrackingService : Service() {
                 return@LocationEngine
             }
 
-            // 🛡️ Universal Anti-Jump / Cell-Tower Outlier Filter
-            // Reject single-sample coarse teleports (implied speed > 60 m/s & poor/missing accuracy)
-            // unless a second consecutive fix agrees within 300 m. Never blocks SOS.
+            // 🛡️ Universal Anti-Jump / Cell-Tower Outlier Filter (Dynamic Settings via RegistryManager + SQLite dynamic_config)
+            // Reject single-sample coarse teleports unless a second consecutive fix agrees within confirmRadius. Never blocks SOS.
             val prevFix = lastUploadedLocation
             if (prevFix != null && !isSos && lastLocationFixEpoch > 0L) {
+                val maxPlausibleSpeedMps = com.jdroidx.jfindme.utils.RegistryManager.getAntiJumpMaxSpeedMps(applicationContext)
+                val coarseAccuracyThresholdM = com.jdroidx.jfindme.utils.RegistryManager.getAntiJumpCoarseAccuracyMeters(applicationContext)
+                val confirmRadiusM = com.jdroidx.jfindme.utils.RegistryManager.getAntiJumpConfirmRadiusMeters(applicationContext)
                 val elapsedSec = maxOf(1f, (currentTime - lastLocationFixEpoch) / 1000f)
                 val impliedSpeedMps = distMoved / elapsedSec
-                val hasPoorOrMissingAccuracy = !smoothedLocation.hasAccuracy() || smoothedLocation.accuracy <= 0f || smoothedLocation.accuracy > 150f
-                if (impliedSpeedMps > 60f && hasPoorOrMissingAccuracy) {
+                val hasPoorOrMissingAccuracy = !smoothedLocation.hasAccuracy() || smoothedLocation.accuracy <= 0f || smoothedLocation.accuracy > coarseAccuracyThresholdM
+                if (impliedSpeedMps > maxPlausibleSpeedMps && hasPoorOrMissingAccuracy) {
                     val pending = pendingOutlierLocation
-                    if (pending != null && pending.distanceTo(smoothedLocation) <= 300f) {
-                        SystemLogger.w(TAG, "OUTLIER_JUMP_CONFIRMED: 2 consecutive fixes agree (dist=${distMoved.toInt()}m, speed=${impliedSpeedMps.toInt()}m/s). Accepting.")
+                    val isPendingFresh = pending != null && pendingOutlierEpoch > 0L && (currentTime - pendingOutlierEpoch) in 0L..180_000L
+                    if (isPendingFresh && pending.distanceTo(smoothedLocation) <= confirmRadiusM) {
+                        SystemLogger.w(TAG, "OUTLIER_JUMP_CONFIRMED: 2 fresh consecutive fixes agree (dist=${distMoved.toInt()}m, speed=${impliedSpeedMps.toInt()}m/s, confirm<=${confirmRadiusM.toInt()}m). Accepting.")
                         pendingOutlierLocation = null
+                        pendingOutlierEpoch = 0L
                     } else {
                         pendingOutlierLocation = android.location.Location(smoothedLocation)
-                        SystemLogger.w(TAG, "OUTLIER_JUMP_REJECTED: Coarse single-sample teleport blocked (dist=${distMoved.toInt()}m, speed=${impliedSpeedMps.toInt()}m/s, acc=${smoothedLocation.accuracy}m).")
+                        pendingOutlierEpoch = currentTime
+                        SystemLogger.w(TAG, "OUTLIER_JUMP_REJECTED: Coarse single-sample teleport blocked (dist=${distMoved.toInt()}m, speed=${impliedSpeedMps.toInt()}m/s, acc=${smoothedLocation.accuracy}m, gate=${coarseAccuracyThresholdM.toInt()}m).")
                         return@LocationEngine
                     }
                 } else {
                     pendingOutlierLocation = null
+                    pendingOutlierEpoch = 0L
                 }
             } else {
                 pendingOutlierLocation = null
+                pendingOutlierEpoch = 0L
             }
 
             // Kinematic movement (> 15m) or Emergency SOS: Update anchor and continue through adaptive throttle

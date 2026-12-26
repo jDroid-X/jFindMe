@@ -2506,7 +2506,7 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             ));
             content.addView(PreferenceViewFactory.createBoundSettingTile(
-                this, bindingBridge, "pref_dead_reckoning_radius_meters",
+                this, bindingBridge, RegistryManager.KEY_DEAD_RECKONING_RADIUS_METERS,
                 "SPATIAL DEAD-RECKONING NOISE GATE",
                 android.R.drawable.ic_menu_compass,
                 () -> "Noise Gate: " + (int) RegistryManager.getDeadReckoningRadiusMeters(this) + "m • Suppresses Stationary GPS",
@@ -2518,6 +2518,51 @@ public class SettingsActivity extends BaseActivityJava {
                 android.R.drawable.ic_menu_recent_history,
                 () -> "Cadence: " + (RegistryManager.getPresencePulseIntervalMs(this) / 1000) + "s • 28-Byte Presence Pulse",
                 v -> showPresencePulseIntervalDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_ANTI_JUMP_MAX_SPEED_MPS,
+                "ANTI-JUMP MAX PLAUSIBLE SPEED",
+                android.R.drawable.ic_menu_directions,
+                () -> "Threshold: " + (int) RegistryManager.getAntiJumpMaxSpeedMps(this) + " m/s • Rejects Single-Sample Coarse Teleports",
+                v -> {
+                    int current = (int) RegistryManager.getAntiJumpMaxSpeedMps(this);
+                    showCustomNumericInputDialog("🛡️ Anti-Jump Max Plausible Speed", "Speed (10 - 300 m/s)", 10, 300, current, "m/s", chosen -> {
+                        RegistryManager.setAntiJumpMaxSpeedMps(this, (float) chosen);
+                        if (settingsModel != null) settingsModel.setAntiJumpMaxSpeedMps((float) chosen);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                        UiArchitect.showSlideNotificationBanner(this, "Anti-Jump Speed Updated", "Max plausible speed set to " + chosen + " m/s", false, 2200, null, null);
+                    });
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_ANTI_JUMP_COARSE_ACCURACY_M,
+                "ANTI-JUMP COARSE ACCURACY GATE",
+                android.R.drawable.ic_menu_mylocation,
+                () -> "Coarse Gate: >" + (int) RegistryManager.getAntiJumpCoarseAccuracyMeters(this) + "m (or 0m missing) • Cell-Tower Filter",
+                v -> {
+                    int current = (int) RegistryManager.getAntiJumpCoarseAccuracyMeters(this);
+                    showCustomNumericInputDialog("🛡️ Anti-Jump Coarse Accuracy Gate", "Accuracy (20 - 2000 m)", 20, 2000, current, "m", chosen -> {
+                        RegistryManager.setAntiJumpCoarseAccuracyMeters(this, (float) chosen);
+                        if (settingsModel != null) settingsModel.setAntiJumpCoarseAccuracyMeters((float) chosen);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                        UiArchitect.showSlideNotificationBanner(this, "Coarse Accuracy Updated", "Anti-jump accuracy gate set to " + chosen + "m", false, 2200, null, null);
+                    });
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_ANTI_JUMP_CONFIRM_RADIUS_M,
+                "ANTI-JUMP CONFIRMATION RADIUS",
+                android.R.drawable.ic_menu_mapmode,
+                () -> "Confirm Window: " + (int) RegistryManager.getAntiJumpConfirmRadiusMeters(this) + "m • 2 Consecutive Fixes Required",
+                v -> {
+                    int current = (int) RegistryManager.getAntiJumpConfirmRadiusMeters(this);
+                    showCustomNumericInputDialog("🛡️ Anti-Jump Confirmation Radius", "Radius (50 - 5000 m)", 50, 5000, current, "m", chosen -> {
+                        RegistryManager.setAntiJumpConfirmRadiusMeters(this, (float) chosen);
+                        if (settingsModel != null) settingsModel.setAntiJumpConfirmRadiusMeters((float) chosen);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                        UiArchitect.showSlideNotificationBanner(this, "Confirm Radius Updated", "Anti-jump confirmation radius set to " + chosen + "m", false, 2200, null, null);
+                    });
+                }
             ));
             content.addView(PreferenceViewFactory.createBoundSettingTile(
                 this, bindingBridge, "device_corresponding_group",

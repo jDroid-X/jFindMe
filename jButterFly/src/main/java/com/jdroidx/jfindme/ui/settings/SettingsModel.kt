@@ -52,6 +52,9 @@ data class SettingsModel(
     var storageRetentionDays: Int = 3,
     var deadReckoningRadiusMeters: Float = 15.0f,
     var presencePulseIntervalMs: Long = 180_000L,
+    var antiJumpMaxSpeedMps: Float = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_ANTI_JUMP_MAX_SPEED_MPS,
+    var antiJumpCoarseAccuracyMeters: Float = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_ANTI_JUMP_COARSE_ACCURACY_M,
+    var antiJumpConfirmRadiusMeters: Float = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_ANTI_JUMP_CONFIRM_RADIUS_M,
     // [Variables] deviceCorrespondingGroup | [Constants] RegistryManager | [Dependencies] SharedPreferences | [Integration Points] SettingsActivity, DatabaseHelper
     var deviceCorrespondingGroup: String = "",
 
@@ -145,8 +148,23 @@ class SettingsController(private val context: Context) {
 
             // Section 8: Database & Storage Engine Governance
             storageRetentionDays = prefs.getInt("pref_storage_retention_days", 3),
-            deadReckoningRadiusMeters = prefs.getFloat("pref_dead_reckoning_radius_meters", 15.0f),
+            deadReckoningRadiusMeters = prefs.getFloat(
+                com.jdroidx.jfindme.utils.RegistryManager.KEY_DEAD_RECKONING_RADIUS_METERS,
+                prefs.getFloat("pref_dead_reckoning_radius_meters", 15.0f)
+            ),
             presencePulseIntervalMs = prefs.getLong("presence_pulse_interval_ms", 180_000L),
+            antiJumpMaxSpeedMps = prefs.getFloat(
+                com.jdroidx.jfindme.utils.RegistryManager.KEY_ANTI_JUMP_MAX_SPEED_MPS,
+                com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_ANTI_JUMP_MAX_SPEED_MPS
+            ),
+            antiJumpCoarseAccuracyMeters = prefs.getFloat(
+                com.jdroidx.jfindme.utils.RegistryManager.KEY_ANTI_JUMP_COARSE_ACCURACY_M,
+                com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_ANTI_JUMP_COARSE_ACCURACY_M
+            ),
+            antiJumpConfirmRadiusMeters = prefs.getFloat(
+                com.jdroidx.jfindme.utils.RegistryManager.KEY_ANTI_JUMP_CONFIRM_RADIUS_M,
+                com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_ANTI_JUMP_CONFIRM_RADIUS_M
+            ),
             deviceCorrespondingGroup = prefs.getString("device_corresponding_group", "")?.takeIf { !it.equals("UNIVERSAL_FLEET", true) && !it.equals("DEFAULT_GROUP", true) } ?: com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context),
 
             // Section 9: Cloud Spark & Failover Closed-Loop Sentinel
@@ -265,8 +283,11 @@ class SettingsController(private val context: Context) {
 
             // Section 8: Database & Storage Engine Governance
             putInt("pref_storage_retention_days", model.storageRetentionDays)
-            putFloat("pref_dead_reckoning_radius_meters", model.deadReckoningRadiusMeters)
+            putFloat(com.jdroidx.jfindme.utils.RegistryManager.KEY_DEAD_RECKONING_RADIUS_METERS, model.deadReckoningRadiusMeters)
             putLong("presence_pulse_interval_ms", model.presencePulseIntervalMs)
+            putFloat(com.jdroidx.jfindme.utils.RegistryManager.KEY_ANTI_JUMP_MAX_SPEED_MPS, model.antiJumpMaxSpeedMps)
+            putFloat(com.jdroidx.jfindme.utils.RegistryManager.KEY_ANTI_JUMP_COARSE_ACCURACY_M, model.antiJumpCoarseAccuracyMeters)
+            putFloat(com.jdroidx.jfindme.utils.RegistryManager.KEY_ANTI_JUMP_CONFIRM_RADIUS_M, model.antiJumpConfirmRadiusMeters)
             putString("device_corresponding_group", model.deviceCorrespondingGroup)
 
             // Section 9: Cloud Spark & Failover Closed-Loop Sentinel
