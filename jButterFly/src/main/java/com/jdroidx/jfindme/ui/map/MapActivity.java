@@ -3289,31 +3289,38 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         }, 10000);
     }
 
-    private long lastGpsPromptEpochMs = 0L;
+    private static final String PREF_LAST_GPS_PROMPT_EPOCH = "last_gps_off_prompt_epoch";
     private boolean isGpsPromptActive = false;
-    private static final long GPS_PROMPT_COOLDOWN_MS = 60_000L;
+    private static final long GPS_PROMPT_COOLDOWN_MS = 60 * 60 * 1000L; // 1 hour cooldown across process restarts
 
     private void validateLocationHardwareStatus() {
+        android.content.SharedPreferences sysPrefs = getSharedPreferences("system_registry", MODE_PRIVATE);
         // Universal check: use master Location Services switch (API 28+ isLocationEnabled) instead of GPS_PROVIDER alone
         if (com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isLocationServicesEnabledCompat(this)) {
+            if (sysPrefs.getLong(PREF_LAST_GPS_PROMPT_EPOCH, 0L) != 0L) {
+                sysPrefs.edit().remove(PREF_LAST_GPS_PROMPT_EPOCH).apply();
+            }
             return;
         }
         long now = System.currentTimeMillis();
-        if (isGpsPromptActive || (now - lastGpsPromptEpochMs) < GPS_PROMPT_COOLDOWN_MS) {
+        long lastPrompt = sysPrefs.getLong(PREF_LAST_GPS_PROMPT_EPOCH, 0L);
+        if (isGpsPromptActive || (lastPrompt > 0L && (now - lastPrompt) < GPS_PROMPT_COOLDOWN_MS)) {
             return;
         }
         // 1.5s OEM cold-boot / deep-sleep grace re-check (prevents false prompts while GNSS HAL resumes on ColorOS/MIUI/Samsung)
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
             if (isFinishing() || isDestroyed()) return;
             if (com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isLocationServicesEnabledCompat(this)) {
+                sysPrefs.edit().remove(PREF_LAST_GPS_PROMPT_EPOCH).apply();
                 return;
             }
             long recheckNow = System.currentTimeMillis();
-            if (isGpsPromptActive || (recheckNow - lastGpsPromptEpochMs) < GPS_PROMPT_COOLDOWN_MS) {
+            long recheckLast = sysPrefs.getLong(PREF_LAST_GPS_PROMPT_EPOCH, 0L);
+            if (isGpsPromptActive || (recheckLast > 0L && (recheckNow - recheckLast) < GPS_PROMPT_COOLDOWN_MS)) {
                 return;
             }
             isGpsPromptActive = true;
-            lastGpsPromptEpochMs = recheckNow;
+            sysPrefs.edit().putLong(PREF_LAST_GPS_PROMPT_EPOCH, recheckNow).apply();
             android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
                 .setTitle("Hardware Link Severed")
                 .setMessage("Device Location Services are currently OFF.\n\nTo maintain real-time safety tracking and history archives, please enable Location Services.\n\nWould you like to open Location Settings now?")
@@ -3323,7 +3330,9 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                 .setNeutralButton("Settings", (d, i) -> {
                     startActivity(new android.content.Intent(this, com.jdroidx.jfindme.ui.management.PrivacyActivity.class));
                 })
-                .setNegativeButton("Ignore", null)
+                .setNegativeButton("Ignore", (d, i) -> {
+                    sysPrefs.edit().putLong(PREF_LAST_GPS_PROMPT_EPOCH, System.currentTimeMillis()).apply();
+                })
                 .setOnDismissListener(d -> isGpsPromptActive = false)
                 .setCancelable(true)
                 .create();

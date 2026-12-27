@@ -81,7 +81,8 @@ public class AuthActivity extends BaseActivityJava {
                         boolean gpsEnabled = lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER);
                         boolean networkEnabled = lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER);
                         if (tvLocationBaseline != null) {
-                            if (!gpsEnabled && !networkEnabled) {
+                            boolean masterEnabled = com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isLocationServicesEnabledCompat(AuthActivity.this);
+                            if (!masterEnabled && !gpsEnabled && !networkEnabled) {
                                 tvLocationBaseline.setText("📍 Location: Disabled - Enable GPS in settings");
                             } else if (gpsEnabled) {
                                 tvLocationBaseline.setText("📍 GPS Active: Waiting for fix...");
@@ -457,7 +458,7 @@ public class AuthActivity extends BaseActivityJava {
                     lm.requestSingleUpdate(android.location.LocationManager.NETWORK_PROVIDER, safeLocationListener, null);
                 } else if (hasFineLoc && lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)) {
                     lm.requestSingleUpdate(android.location.LocationManager.GPS_PROVIDER, safeLocationListener, null);
-                } else {
+                } else if (!com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isLocationServicesEnabledCompat(this)) {
                     UiArchitect.showConfirmationDialog(this, "Enable Location", 
                         "Device location service is turned off. Would you like to open settings to enable GPS?",
                         "SETTINGS", "LATER", 

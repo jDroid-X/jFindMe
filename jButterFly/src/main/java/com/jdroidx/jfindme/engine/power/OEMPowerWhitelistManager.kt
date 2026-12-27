@@ -124,6 +124,11 @@ object OEMPowerWhitelistManager {
         val softDisabled = prefs.getBoolean("perm_gate_soft_disabled_gate_oem_autostart", false)
         if (softDisabled) return
 
+        // If all critical OS shields are already granted, persist latch and never nag again (universal across all OEMs)
+        if (hasBgLoc && isIgnored && isAutoRevokeOk) {
+            prefs.edit().putBoolean(PREF_PROMPTED, true).apply()
+            return
+        }
         if (isIgnored && isAutoRevokeOk && !isAggressiveOem()) return
 
         // Respect human-in-the-loop choice: if user only granted foreground location ("while using app")
