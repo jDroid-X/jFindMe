@@ -346,7 +346,10 @@ class SystemUpdateViewModel(application: Application) : BaseViewModel(applicatio
     }
 
     private fun fetchPrimaryGmail(context: Context): String {
-        return FirebaseAuth.getInstance().currentUser?.email ?: "user.node@jfindme.net"
+        val current = FirebaseAuth.getInstance().currentUser?.email
+        if (!current.isNullOrBlank()) return current
+        val hwId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
+        return com.jdroidx.jfindme.engine.sync.FirebasePairingManager.buildNodeEmail(context, hwId)
     }
 
     fun toggleSilentMode(context: Context, enabled: Boolean) {

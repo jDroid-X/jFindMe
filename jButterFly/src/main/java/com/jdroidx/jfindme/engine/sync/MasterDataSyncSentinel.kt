@@ -425,6 +425,18 @@ object MasterDataSyncSentinel {
             SystemLogger.w(TAG, "Failed to attach AuthStateListener: ${e.message}")
         }
 
+        // Self-healing node re-auth (single-flight + cooldown inside FirebasePairingManager)
+        try {
+            com.jdroidx.jfindme.engine.sync.FirebasePairingManager.ensureNodeAuthReady(appContext) { authed ->
+                if (authed) {
+                    SystemLogger.i(TAG, "Self-healing node FirebaseAuth succeeded! Flushing master sync queue.")
+                    flushPendingMasterSyncQueue(appContext)
+                }
+            }
+        } catch (e: Exception) {
+            SystemLogger.w(TAG, "Self-healing node auth trigger error: ${e.message}")
+        }
+
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             try {
                 authListener?.let { com.google.firebase.auth.FirebaseAuth.getInstance().removeAuthStateListener(it) }
@@ -434,7 +446,7 @@ object MasterDataSyncSentinel {
             if (isNetworkAvailable(appContext)) {
                 flushPendingMasterSyncQueue(appContext)
             }
-        }, 4000L)
+        }, 15_000L)
     }
 
     /**

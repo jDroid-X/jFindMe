@@ -562,15 +562,27 @@ public class ProfileActivity extends BaseActivityJava {
         pincodeField.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         pincodeField.setText(prefs.getString("user_pincode", ""));
 
-        String currentEmail = com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser() != null ? 
-            com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser().getEmail() : 
-            ("node@" + com.jdroidx.jfindme.utils.RegistryManager.INSTANCE.getEnterpriseDomain(this));
+        com.google.firebase.auth.FirebaseUser fbUser = com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser();
+        String expectedNodeEmail = com.jdroidx.jfindme.engine.sync.FirebasePairingManager.buildNodeEmail(
+            this, com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this));
+        String currentEmail = (fbUser != null && fbUser.getEmail() != null && !fbUser.getEmail().isEmpty())
+            ? fbUser.getEmail()
+            : (expectedNodeEmail + " (Re-auth pending)");
         android.widget.EditText emailField = new android.widget.EditText(this);
         emailField.setHint("Enterprise Email (Read Only)");
         emailField.setText(currentEmail);
         emailField.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         emailField.setEnabled(false); // Emails require Firebase re-auth loops, locking config by default
         pForm.addView(wrapEnterpriseFullGrid(emailField, prefs.getInt("icon_profile_email", android.R.drawable.ic_menu_send)));
+        if (fbUser == null || fbUser.isAnonymous()) {
+            com.jdroidx.jfindme.engine.sync.FirebasePairingManager.ensureNodeAuthReady(this, authed -> {
+                com.google.firebase.auth.FirebaseUser refreshed = com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser();
+                if (authed && refreshed != null && refreshed.getEmail() != null) {
+                    runOnUiThread(() -> emailField.setText(refreshed.getEmail()));
+                }
+                return kotlin.Unit.INSTANCE;
+            });
+        }
 
         // Row 1: Core Identity Matrix (2x2)
         LinearLayout identityRow = new LinearLayout(this);

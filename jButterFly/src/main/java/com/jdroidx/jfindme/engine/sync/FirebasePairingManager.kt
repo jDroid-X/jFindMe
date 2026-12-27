@@ -87,6 +87,19 @@ object FirebasePairingManager {
         return "node_${hardwareId.lowercase()}@$domain"
     }
 
+    // Single-flight guard + cooldown to prevent duplicate FirebaseAuth storms across Splash/Sentinel/Pairing
+    private val isNodeAuthInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var lastNodeAuthAttemptMs: Long = 0L
+    private const val NODE_AUTH_COOLDOWN_MS = 15_000L
+
+    /**
+     * Legacy deterministic password used by accounts created prior to commit 5ede486 (2026-12-22).
+     * Used strictly as a one-time sign-in migration fallback so existing devices are NEVER locked out.
+     */
+    private fun buildLegacyNodePassword(hardwareId: String): String {
+        return "PassCode${hardwareId.lowercase()}!"
+    }
+
     @JvmStatic
     fun buildNodePassword(context: android.content.Context, hardwareId: String): String {
         val vaultKey = "node_auth_secret_${hardwareId.lowercase()}"
@@ -107,26 +120,93 @@ object FirebasePairingManager {
         return if (ctx != null) buildNodePassword(ctx, hardwareId) else ""
     }
 
-    // [Variables] auth, localHardwareId, email, pass, onReady | [Constants] None | [Dependencies] FirebaseAuth, DeviceIdentityHelper, SystemLogger | [Integration Points] startHostPairingSession, requestJoinGroup, SplashActivity
+    // [Variables] auth, localHardwareId, email, vaultPass, legacyPass, onReady | [Constants] NODE_AUTH_COOLDOWN_MS | [Dependencies] FirebaseAuth, DeviceIdentityHelper, SecureVault, SystemLogger | [Integration Points] startHostPairingSession, requestJoinGroup, SplashActivity, MasterDataSyncSentinel, ProfileActivity
     @JvmStatic
     fun ensureNodeAuthReady(context: android.content.Context, onReady: (Boolean) -> Unit) {
         val auth = FirebaseAuth.getInstance()
-        if (auth.currentUser != null && !auth.currentUser!!.isAnonymous) {
+        val existingUser = auth.currentUser
+        if (existingUser != null && !existingUser.isAnonymous) {
             onReady(true)
             return
         }
-        val localHardwareId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
-        val email = buildNodeEmail(context, localHardwareId)
-        val pass = buildNodePassword(context, localHardwareId)
-        auth.signInWithEmailAndPassword(email, pass)
-            .addOnSuccessListener { onReady(true) }
-            .addOnFailureListener {
-                auth.createUserWithEmailAndPassword(email, pass)
-                    .addOnSuccessListener { onReady(true) }
-                    .addOnFailureListener { createEx ->
-                        SystemLogger.e(TAG, "Node FirebaseAuth failed ($email): ${createEx.message}")
-                        onReady(auth.currentUser != null)
-                    }
+        val now = System.currentTimeMillis()
+        if (!isNodeAuthInFlight.compareAndSet(false, true)) {
+            onReady(existingUser != null)
+            return
+        }
+        if (now - lastNodeAuthAttemptMs < NODE_AUTH_COOLDOWN_MS) {
+            isNodeAuthInFlight.set(false)
+            onReady(existingUser != null)
+            return
+        }
+        lastNodeAuthAttemptMs = now
+
+        val appContext = context.applicationContext
+        val localHardwareId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(appContext)
+        val email = buildNodeEmail(appContext, localHardwareId)
+        val vaultKey = "node_auth_secret_${localHardwareId.lowercase()}"
+        val vaultPrefs = com.jdroidx.jfindme.utils.SecureVault.getEncryptedPrefs(appContext)
+        val vaultPass = buildNodePassword(appContext, localHardwareId)
+        val legacyPass = buildLegacyNodePassword(localHardwareId)
+
+        fun finish(ok: Boolean) {
+            isNodeAuthInFlight.set(false)
+            onReady(ok)
+        }
+
+        // Step 1: Attempt primary CSPRNG vault-backed credential
+        auth.signInWithEmailAndPassword(email, vaultPass)
+            .addOnSuccessListener {
+                lastNodeAuthAttemptMs = 0L
+                SystemLogger.i(TAG, "Node FirebaseAuth signed in via vault secret ($email)")
+                finish(true)
+            }
+            .addOnFailureListener { vaultErr ->
+                // Step 2: Seamless migration fallback for pre-5ede486 accounts still using legacy password
+                if (legacyPass != vaultPass) {
+                    auth.signInWithEmailAndPassword(email, legacyPass)
+                        .addOnSuccessListener { result ->
+                            lastNodeAuthAttemptMs = 0L
+                            SystemLogger.i(TAG, "Node FirebaseAuth recovered via legacy migration ($email). Upgrading password to vault secret...")
+                            val user = result.user
+                            if (user != null) {
+                                user.updatePassword(vaultPass)
+                                    .addOnSuccessListener {
+                                        vaultPrefs.edit().putString(vaultKey, vaultPass).apply()
+                                        SystemLogger.i(TAG, "Node FirebaseAuth password upgraded to CSPRNG vault secret ($email)")
+                                    }
+                                    .addOnFailureListener { upgradeErr ->
+                                        // Keep legacyPass in vault so future re-auth never locks out this device
+                                        vaultPrefs.edit().putString(vaultKey, legacyPass).apply()
+                                        SystemLogger.w(TAG, "Password upgrade deferred (keeping legacy in vault): ${upgradeErr.message}")
+                                    }
+                            }
+                            finish(true)
+                        }
+                        .addOnFailureListener { legacyErr ->
+                            // Step 3: Only create account if genuinely new (neither vault nor legacy password worked)
+                            auth.createUserWithEmailAndPassword(email, vaultPass)
+                                .addOnSuccessListener {
+                                    lastNodeAuthAttemptMs = 0L
+                                    SystemLogger.i(TAG, "Node FirebaseAuth created new account ($email)")
+                                    finish(true)
+                                }
+                                .addOnFailureListener { createEx ->
+                                    SystemLogger.e(TAG, "Node FirebaseAuth failed ($email) [vault=${vaultErr.message} | legacy=${legacyErr.message} | create=${createEx.message}]")
+                                    finish(auth.currentUser != null)
+                                }
+                        }
+                } else {
+                    auth.createUserWithEmailAndPassword(email, vaultPass)
+                        .addOnSuccessListener {
+                            lastNodeAuthAttemptMs = 0L
+                            finish(true)
+                        }
+                        .addOnFailureListener { createEx ->
+                            SystemLogger.e(TAG, "Node FirebaseAuth failed ($email): ${createEx.message}")
+                            finish(auth.currentUser != null)
+                        }
+                }
             }
     }
 
