@@ -175,14 +175,12 @@ object OEMPowerWhitelistManager {
         if (activeDialogRef?.get()?.isShowing == true) return
 
         promptedThisProcessSession = true
-        val rawOem = Build.MANUFACTURER?.trim() ?: "Device"
-        val oemName = if (rawOem.equals("xiaomi", ignoreCase = true)) "Xiaomi" else rawOem.replaceFirstChar { it.uppercase() }
         val instructions = getBrandInstructions()
 
         val dialog = AlertDialog.Builder(activity)
-            .setTitle("🛡️ Keep jFindMe Running in Background ($oemName)")
+            .setTitle("🛡️ Keep jFindMe Running in Background")
             .setMessage(
-                "To keep your family updated even when your screen is locked or phone is in your pocket, $oemName requires two quick settings:\n\n" +
+                "To keep your family updated even when your screen is locked or phone is in your pocket, your device requires two quick settings:\n\n" +
                 instructions + "\n\n" +
                 "You can set this up now, or anytime later in Settings."
             )
