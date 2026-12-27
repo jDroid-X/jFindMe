@@ -32,9 +32,13 @@ class StealthAlarmReceiver : BroadcastReceiver() {
 
         when (intent.action) {
             ACTION_STEALTH_PULSE -> {
-                // 🔋 ZERO-REDUNDANCY BATTERY GUARD: Suppress ONLY when TrackingService is alive AND healthy (not frozen >15m).
-                if (WatchdogAlarmReceiver.isTrackingServiceHealthy(context)) {
-                    SystemLogger.d(TAG, "Suppressed redundant StealthAlarm pulse (TrackingService healthy & active).")
+                // 🔋 ZERO-REDUNDANCY BATTERY GUARD: Suppress ONLY when TrackingService is alive, ticking (<15m),
+                // AND a real online telemetry ACK landed within 15m (prevents silent blind spots on flaky cellular).
+                val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                val lastOnlineAck = prefs.getLong(StealthAlarmSentinelEngine.PREF_LAST_ONLINE_PING_EPOCH, 0L)
+                val ackFresh = lastOnlineAck > 0L && (System.currentTimeMillis() - lastOnlineAck) < 15L * 60L * 1000L
+                if (WatchdogAlarmReceiver.isTrackingServiceHealthy(context) && ackFresh) {
+                    SystemLogger.d(TAG, "Suppressed redundant StealthAlarm pulse (TrackingService healthy & online ACK fresh).")
                     StealthAlarmSentinelEngine.scheduleNextStealthPulse(context)
                     return
                 }

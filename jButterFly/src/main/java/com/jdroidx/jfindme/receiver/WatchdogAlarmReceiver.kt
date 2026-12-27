@@ -60,6 +60,15 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
             }
         } catch (_: Exception) { }
 
+        val pendingResult = goAsync()
+        val pendingFinished = java.util.concurrent.atomic.AtomicBoolean(false)
+        var asyncPulseDispatched = false
+        val finishPending = {
+            if (pendingFinished.compareAndSet(false, true)) {
+                try { pendingResult.finish() } catch (_: Exception) {}
+            }
+        }
+
         val isRunning = isTrackingServiceRunning(context)
         if (!isRunning) {
             val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
@@ -69,9 +78,11 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
             if (isAckStale15m) {
                 SystemLogger.w(TAG, "TrackingService DEAD & last online ACK stale (${if (lastAckEpoch <= 0L) "never" else "${ackStaleMs / 60_000L}m"}). Forcing immediate stealth pulse.")
                 try {
-                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.executeStealthPulseWithWakeLock(context) {}
+                    asyncPulseDispatched = true
+                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.executeStealthPulseWithWakeLock(context) { finishPending() }
                 } catch (stealthEx: Exception) {
                     SystemLogger.e(TAG, "Watchdog immediate stealth pulse error: ${stealthEx.message}")
+                    finishPending()
                 }
             } else {
                 SystemLogger.w(TAG, "TrackingService DEAD but ACK fresh (${ackStaleMs / 60_000L}m < 15m). Checking stealth catch-up & reviving service...")
@@ -93,8 +104,11 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
                 // 🛡️ IMMEDIATE FALLBACK: Do not wait 60m when TrackingService cannot be revived in background;
                 // dispatch stealth pulse immediately and maintain 15-min cadence while app is closed.
                 try {
-                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.executeStealthPulseWithWakeLock(context) {}
-                } catch (_: Exception) {}
+                    if (!asyncPulseDispatched) {
+                        asyncPulseDispatched = true
+                        com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.executeStealthPulseWithWakeLock(context) { finishPending() }
+                    }
+                } catch (_: Exception) { finishPending() }
                 com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context, 15L)
             }
         } else if (!isTrackingServiceHealthy(context)) {
@@ -118,5 +132,9 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
                 com.jdroidx.jfindme.service.BackgroundJobManager.scheduleWatchdogAlarm(context, intervalMins)
             }
         } catch (_: Exception) { }
+
+        if (!asyncPulseDispatched) {
+            finishPending()
+        }
     }
 }
