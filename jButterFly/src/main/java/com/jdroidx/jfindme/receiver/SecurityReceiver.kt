@@ -84,8 +84,7 @@ class SecurityReceiver : BroadcastReceiver() {
                 )
             }
             android.location.LocationManager.PROVIDERS_CHANGED_ACTION -> {
-                val lm = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
-                val isGpsEnabled = lm?.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ?: false
+                val isGpsEnabled = com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isLocationServicesEnabledCompat(context)
                 if (!isGpsEnabled) {
                     val agentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
                     val batteryPct = com.jdroidx.jfindme.utils.RegistryManager.getInt(context, "last_known_battery",

@@ -420,6 +420,31 @@ object PlatformCompatibilityGateway {
     }
 
     /**
+     * Universal OS-level Location Services check (API 28+ master switch, API <28 provider fallback).
+     * Avoids false "GPS off" prompts on Android 12-14 / ColorOS / MIUI when GNSS HAL is dormant or in Battery Saving mode.
+     */
+    @JvmStatic
+    fun isLocationServicesEnabledCompat(context: Context): Boolean {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+            ?: return false
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lm.isLocationEnabled
+            } else {
+                lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                    lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+            }
+        } catch (_: Exception) {
+            try {
+                lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                    lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    /**
      * Standardizes telemetry dictionary across Android and potential iOS/Web peer clients.
      */
     @JvmStatic

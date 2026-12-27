@@ -3289,15 +3289,34 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         }, 10000);
     }
 
+    private long lastGpsPromptEpochMs = 0L;
+    private boolean isGpsPromptActive = false;
+    private static final long GPS_PROMPT_COOLDOWN_MS = 60_000L;
+
     private void validateLocationHardwareStatus() {
-        android.location.LocationManager lm = (android.location.LocationManager) getSystemService(android.content.Context.LOCATION_SERVICE);
-        boolean gpsEnabled = false;
-        try { gpsEnabled = lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER); } catch (Exception e) {}
-        
-        if (!gpsEnabled) {
-            showSafeDialog(new android.app.AlertDialog.Builder(this)
+        // Universal check: use master Location Services switch (API 28+ isLocationEnabled) instead of GPS_PROVIDER alone
+        if (com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isLocationServicesEnabledCompat(this)) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (isGpsPromptActive || (now - lastGpsPromptEpochMs) < GPS_PROMPT_COOLDOWN_MS) {
+            return;
+        }
+        // 1.5s OEM cold-boot / deep-sleep grace re-check (prevents false prompts while GNSS HAL resumes on ColorOS/MIUI/Samsung)
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isLocationServicesEnabledCompat(this)) {
+                return;
+            }
+            long recheckNow = System.currentTimeMillis();
+            if (isGpsPromptActive || (recheckNow - lastGpsPromptEpochMs) < GPS_PROMPT_COOLDOWN_MS) {
+                return;
+            }
+            isGpsPromptActive = true;
+            lastGpsPromptEpochMs = recheckNow;
+            android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
                 .setTitle("Hardware Link Severed")
-                .setMessage("The High-Fidelity GPS array is currently OFFLINE.\n\nTo maintain real-time safety tracking and history archives, the system requires an active hardware link.\n\nWould you like to re-activate Location Services now?")
+                .setMessage("Device Location Services are currently OFF.\n\nTo maintain real-time safety tracking and history archives, please enable Location Services.\n\nWould you like to open Location Settings now?")
                 .setPositiveButton("Activate GPS", (d, which) -> {
                     startActivity(new android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS));
                 })
@@ -3305,8 +3324,11 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                     startActivity(new android.content.Intent(this, com.jdroidx.jfindme.ui.management.PrivacyActivity.class));
                 })
                 .setNegativeButton("Ignore", null)
-                .setCancelable(true));
-        }
+                .setOnDismissListener(d -> isGpsPromptActive = false)
+                .setCancelable(true)
+                .create();
+            showSafeDialog(dialog);
+        }, 1500L);
     }
  
     private void updateRadarScanner(List<UserLocation> locations) {
@@ -3889,8 +3911,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_map_engine_initializing_globe), Toast.LENGTH_SHORT).show();
             return;
         }
-        android.location.LocationManager lm = (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
-        boolean isGpsEnabled = lm != null && (lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER));
+        boolean isGpsEnabled = com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isLocationServicesEnabledCompat(this);
         if (!isGpsEnabled) {
             com.jdroidx.jfindme.ui.base.UiArchitect.showConfirmationDialog(
                 this,
