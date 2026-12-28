@@ -2834,6 +2834,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
     private static final int FOREGROUND_LOCATION_PERMISSION_CODE = 1001;
     private static final int BACKGROUND_LOCATION_PERMISSION_CODE = 1002;
     private static final int NOTIFICATION_PERMISSION_CODE = 1003;
+    private static final int ACTIVITY_RECOGNITION_PERMISSION_CODE = 1004;
 
     private void checkLocationPermission() {
         SystemLogger.i(TAG, "Executing [checkLocationPermission] hardware audit logic.");
@@ -2858,7 +2859,25 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         // Step 2: Handle Background Location on Android 10+ once gracefully (never nag if already prompted)
         checkBackgroundLocationPermission();
 
-        // Step 3: Trigger OEM Power & Autostart Whitelist Prompt once (respects Later cooldown & Configure flag)
+        // Step 3 (Life360 parity, once-only & non-blocking): Request Physical Activity (ACTIVITY_RECOGNITION)
+        // for reliable pocket/motion wakeup on Android 10+ once Background Location is granted.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isBackgroundLocationGranted(this) &&
+                !com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isOsGateGranted(
+                    this, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_ACTIVITY_RECOGNITION)) {
+            android.content.SharedPreferences sysPrefs = getSharedPreferences("system_registry", MODE_PRIVATE);
+            if (!sysPrefs.getBoolean("pref_motion_activity_prompted_once", false)) {
+                sysPrefs.edit().putBoolean("pref_motion_activity_prompted_once", true).apply();
+                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestGate(
+                    this,
+                    com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_ACTIVITY_RECOGNITION,
+                    ACTIVITY_RECOGNITION_PERMISSION_CODE
+                );
+                return;
+            }
+        }
+
+        // Step 4: Trigger OEM Power & Autostart Whitelist Prompt once (respects Later cooldown & Configure flag)
         com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.checkAndPromptWhitelist(this);
     }
 
@@ -2985,6 +3004,13 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         } else if (requestCode == NOTIFICATION_PERMISSION_CODE) {
             // Non-blocking notification permission response: proceed to check background location
             checkBackgroundLocationPermission();
+        } else if (requestCode == ACTIVITY_RECOGNITION_PERMISSION_CODE) {
+            // Non-blocking motion permission response (Life360 Step 3): proceed to OEM guidance & sync /Access
+            com.jdroidx.jfindme.engine.power.OEMPowerWhitelistManager.checkAndPromptWhitelist(this);
+            String syncId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+            if (syncId != null && !syncId.isEmpty() && com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser() != null) {
+                com.jdroidx.jfindme.data.remote.FirebaseComm.syncDeviceAccessPermissions(this, syncId);
+            }
         } else if (requestCode == BACKGROUND_LOCATION_PERMISSION_CODE) {
             if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isBackgroundLocationGranted(this)) {
                 Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_map_background_tracking_secured_allow_all), Toast.LENGTH_SHORT).show();

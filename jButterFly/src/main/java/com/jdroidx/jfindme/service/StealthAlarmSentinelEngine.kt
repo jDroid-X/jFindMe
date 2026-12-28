@@ -90,12 +90,14 @@ object StealthAlarmSentinelEngine {
      * Otherwise skips to prevent duplicate wakeups and OEM battery-killer flags.
      */
     @JvmStatic
-    fun triggerCatchUpIfOverdue(context: Context, source: String) {
+    @JvmOverloads
+    fun triggerCatchUpIfOverdue(context: Context, source: String, onComplete: () -> Unit = {}) {
         val appContext = context.applicationContext ?: context
         val prefs = appContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
         val eligibility = com.jdroidx.jfindme.engine.security.TrackingEligibilityGuard.evaluate(appContext)
         if (!eligibility.canExecutePing ||
             !RegistryManager.isWakeupCatchupEnabled(appContext)) {
+            onComplete()
             return
         }
         val intervalMins = resolveEffectiveIntervalMins(appContext)
@@ -106,10 +108,11 @@ object StealthAlarmSentinelEngine {
 
         if (lastPingEpoch == 0L || elapsedMs >= intervalMs) {
             SystemLogger.i(TAG, "[$source] Catch-Up Ping TRIGGERED (elapsed=${elapsedMs / 60_000L}m >= threshold=${intervalMins}m).")
-            executeStealthPulseWithWakeLock(appContext) {}
+            executeStealthPulseWithWakeLock(appContext, onComplete)
         } else {
             val remainingMins = ((intervalMs - elapsedMs) / 60_000L).coerceAtLeast(1L)
             SystemLogger.d(TAG, "[$source] Catch-Up Ping SKIPPED (elapsed=${elapsedMs / 60_000L}m < ${intervalMins}m). Next in ~${remainingMins}m.")
+            onComplete()
         }
     }
 

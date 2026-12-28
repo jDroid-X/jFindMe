@@ -87,36 +87,44 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
             } else {
                 SystemLogger.w(TAG, "TrackingService DEAD but ACK fresh (${ackStaleMs / 60_000L}m < 15m). Checking stealth catch-up & reviving service...")
                 try {
-                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "WATCHDOG")
+                    asyncPulseDispatched = true
+                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "WATCHDOG") { finishPending() }
                 } catch (stealthEx: Exception) {
                     SystemLogger.e(TAG, "Watchdog stealth pulse fallback error: ${stealthEx.message}")
+                    finishPending()
                 }
             }
 
-            val serviceIntent = Intent(context, TrackingService::class.java).apply {
-                action = TrackingService.ACTION_START_TRACKING
-            }
-            try {
-                com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.startForegroundServiceCompat(context, serviceIntent)
-                SystemLogger.i(TAG, "TrackingService successfully revived by Watchdog.")
-            } catch (e: Exception) {
-                SystemLogger.e(TAG, "Watchdog failed to revive service (Android 14+ FGS/background restriction): ${e.message}")
-                // 🛡️ IMMEDIATE FALLBACK: Do not wait 60m when TrackingService cannot be revived in background;
-                // dispatch stealth pulse immediately and maintain 15-min cadence while app is closed.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val serviceIntent = Intent(context, TrackingService::class.java).apply {
+                    action = TrackingService.ACTION_START_TRACKING
+                }
                 try {
-                    if (!asyncPulseDispatched) {
-                        asyncPulseDispatched = true
-                        com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.executeStealthPulseWithWakeLock(context) { finishPending() }
-                    }
-                } catch (_: Exception) { finishPending() }
+                    com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.startForegroundServiceCompat(context, serviceIntent)
+                    SystemLogger.i(TAG, "TrackingService successfully revived by Watchdog.")
+                } catch (e: Exception) {
+                    SystemLogger.e(TAG, "Watchdog failed to revive service: ${e.message}")
+                    try {
+                        if (!asyncPulseDispatched) {
+                            asyncPulseDispatched = true
+                            com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.executeStealthPulseWithWakeLock(context) { finishPending() }
+                        }
+                    } catch (_: Exception) { finishPending() }
+                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context, 15L)
+                }
+            } else {
+                // Android 14+ (API 34+): Do not restart location FGS from background receiver (OS strips location access).
+                // Keep 15-min StealthAlarmSentinel cadence active instead.
                 com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context, 15L)
             }
         } else if (!isTrackingServiceHealthy(context)) {
             SystemLogger.w(TAG, "TrackingService is running but stale (lastTick=${TrackingService.lastServiceTickEpoch}). Firing catch-up stealth pulse.")
             try {
-                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "WATCHDOG_STALE")
+                asyncPulseDispatched = true
+                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "WATCHDOG_STALE") { finishPending() }
             } catch (stealthEx: Exception) {
                 SystemLogger.e(TAG, "Watchdog stale pulse fallback error: ${stealthEx.message}")
+                finishPending()
             }
         } else {
             SystemLogger.i(TAG, "TrackingService is healthy and active.")

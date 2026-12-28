@@ -104,13 +104,20 @@ object OEMPowerWhitelistManager {
         val wasBgGranted = prefs.getBoolean("pref_bg_loc_was_granted", false)
         val isIgnored = isBatteryOptimizationIgnored(activity)
         val isAutoRevokeOk = isAutoRevokeWhitelisted(activity)
+        if (isAutoRevokeOk) {
+            prefs.edit().putBoolean("pref_auto_revoke_was_granted", true).apply()
+        }
+        val wasAutoRevokeGranted = prefs.getBoolean("pref_auto_revoke_was_granted", false)
 
-        // If OS extra battery features revoked background location or battery exemption after user enabled it,
-        // clear the one-time prompt latch so we can automatically recover it.
-        if (wasBgGranted && (!hasBgLoc || !isIgnored || !isAutoRevokeOk)) {
+        // Only clear latches / bypass cooldown when a shield that WAS previously granted gets revoked by the OS.
+        // Never wipe the user's 7-day "MAYBE LATER" cooldown for auto_revoke on sideloaded APKs where it was never granted.
+        val criticalRevoked = (wasBgGranted && !hasBgLoc) || (wasAutoRevokeGranted && !isAutoRevokeOk)
+        val bgOrBatLost = wasBgGranted && (!hasBgLoc || !isIgnored)
+        if (criticalRevoked || bgOrBatLost) {
             prefs.edit().putBoolean(PREF_PROMPTED, false).apply()
-            // Also bypass the 7-day dismiss cooldown when OS actually revoked a previously granted shield
-            prefs.edit().remove(PREF_DISMISSED_EPOCH).apply()
+            if (criticalRevoked) {
+                prefs.edit().remove(PREF_DISMISSED_EPOCH).apply()
+            }
         } else if (prefs.getBoolean(PREF_PROMPTED, false)) {
             return
         }

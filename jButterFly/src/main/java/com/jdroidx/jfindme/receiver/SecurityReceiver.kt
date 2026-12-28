@@ -41,10 +41,13 @@ class SecurityReceiver : BroadcastReceiver() {
             }
             Intent.ACTION_USER_PRESENT -> {
                 SystemLogger.i(TAG, "USER_PRESENT_ALERT: Screen active / Device unlocked. Checking 60-min catch-up gate.")
-                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "USER_PRESENT")
+                dispatchCatchUpAsync(context, "USER_PRESENT")
                 // Check if early morning maintenance window was missed while device was unpowered overnight
                 com.jdroidx.jfindme.utils.SystemUpdateScheduler.checkDeferredMaintenanceOnUserPresent(context)
-                if (com.jdroidx.jfindme.utils.RegistryManager.isLiveTrackingGranted(context)) {
+                // On Android 14+ (API 34+), avoid starting a location FGS from background receivers (OS strips location access).
+                // Overdue pings are handled by StealthAlarmSentinelEngine + WorkManager cleanly.
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                    com.jdroidx.jfindme.utils.RegistryManager.isLiveTrackingGranted(context)) {
                     startTrackingService(context)
                 }
             }
@@ -53,8 +56,9 @@ class SecurityReceiver : BroadcastReceiver() {
                 if (callState == android.telephony.TelephonyManager.EXTRA_STATE_OFFHOOK ||
                     callState == android.telephony.TelephonyManager.EXTRA_STATE_IDLE) {
                     SystemLogger.i(TAG, "PHONE_STATE_ACTIVE ($callState): Screen/device active via call. Checking 60-min catch-up gate.")
-                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "SIM_CALL_$callState")
-                    if (com.jdroidx.jfindme.utils.RegistryManager.isLiveTrackingGranted(context) &&
+                    dispatchCatchUpAsync(context, "SIM_CALL_$callState")
+                    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                        com.jdroidx.jfindme.utils.RegistryManager.isLiveTrackingGranted(context) &&
                         !WatchdogAlarmReceiver.isTrackingServiceRunning(context)) {
                         startTrackingService(context)
                     }
@@ -133,8 +137,9 @@ class SecurityReceiver : BroadcastReceiver() {
                         .putBoolean(com.jdroidx.jfindme.engine.sync.BatteryDrainWorker.PREF_ECO_AUTO_THROTTLE, false)
                         .apply()
                 }
-                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "POWER_EVENT")
-                if (com.jdroidx.jfindme.utils.RegistryManager.isLiveTrackingGranted(context) &&
+                dispatchCatchUpAsync(context, "POWER_EVENT")
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                    com.jdroidx.jfindme.utils.RegistryManager.isLiveTrackingGranted(context) &&
                     !WatchdogAlarmReceiver.isTrackingServiceRunning(context)) {
                     startTrackingService(context)
                 }
@@ -145,6 +150,22 @@ class SecurityReceiver : BroadcastReceiver() {
                 com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context)
                 com.jdroidx.jfindme.service.TrackingRestartJobService.schedulePeriodic(context)
             }
+        }
+    }
+
+    private fun dispatchCatchUpAsync(context: Context, source: String) {
+        val pendingResult = goAsync()
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val finishOnce = {
+            if (finished.compareAndSet(false, true)) {
+                try { pendingResult.finish() } catch (_: Exception) {}
+            }
+        }
+        try {
+            com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, source, finishOnce)
+        } catch (e: Exception) {
+            SystemLogger.w(TAG, "Catch-up dispatch error ($source): ${e.message}")
+            finishOnce()
         }
     }
 
