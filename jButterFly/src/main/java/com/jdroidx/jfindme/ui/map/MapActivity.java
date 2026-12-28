@@ -4240,11 +4240,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         String selfHwUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getHardwareUid(this);
         String selfRawId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getRawAndroidId(this);
         String selfCanonical = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(selfAgent);
-        String hostDevId = com.jdroidx.jfindme.utils.DevicePresentationResolver.getCircleHostDeviceId(this);
-        String hostCanonical = (hostDevId != null && !hostDevId.isEmpty())
-            ? com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(hostDevId) : "";
         String selfNick = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(this, selfAgent, com.jdroidx.jfindme.utils.RegistryManager.getUserNickname(this), false);
-        String hostName = com.jdroidx.jfindme.utils.RegistryManager.getCircleHostName(this);
         com.jdroidx.jfindme.data.repository.DeviceRepository deviceRepo = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(this);
 
         // 🛡️ Robust SSOT Location Fallback: Ensures floating HUD is never blocked by null myLoc
@@ -4304,14 +4300,12 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             if (dId == null || dId.trim().isEmpty()) continue;
             String canonicalDevId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.toCanonicalAgentId(dId);
 
-            // Exclude Host self device (Host is centered on map - never display in left floating dock)
+            // Exclude ONLY current device (self) from left floating rail — never exclude a remote circle host/home device!
             String ulName = ul.getUserName();
             boolean isSelfDevice = (dId.equals(selfUid) || dId.equals(selfAgent) || dId.equals("SELF_USER") || "You".equalsIgnoreCase(dId)
                 || canonicalDevId.equalsIgnoreCase(selfCanonical) || dId.equalsIgnoreCase(selfHwUid) || dId.equalsIgnoreCase(selfRawId)
-                || (!hostCanonical.isEmpty() && (canonicalDevId.equalsIgnoreCase(hostCanonical) || dId.equalsIgnoreCase(hostDevId)))
-                || com.jdroidx.jfindme.utils.DevicePresentationResolver.isCircleHost(this, dId)
+                || com.jdroidx.jfindme.utils.DevicePresentationResolver.isSelfDevice(this, dId)
                 || (selfNick != null && !selfNick.isEmpty() && (selfNick.equalsIgnoreCase(dId) || (ulName != null && selfNick.equalsIgnoreCase(ulName))))
-                || (hostName != null && !hostName.isEmpty() && (hostName.equalsIgnoreCase(dId) || (ulName != null && hostName.equalsIgnoreCase(ulName))))
                 || (binding.tvNickName != null && binding.tvNickName.getText() != null
                     && (binding.tvNickName.getText().toString().equalsIgnoreCase(dId) || (ulName != null && binding.tvNickName.getText().toString().equalsIgnoreCase(ulName))))
                 || (android.os.Build.MODEL != null && (android.os.Build.MODEL.equalsIgnoreCase(dId) || (ulName != null && android.os.Build.MODEL.equalsIgnoreCase(ulName)))));
