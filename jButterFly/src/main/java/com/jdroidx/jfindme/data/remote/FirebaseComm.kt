@@ -1013,7 +1013,13 @@ object FirebaseComm {
         atomicPayload["$idPath/is_admin"] = "1"
         atomicPayload["$idPath/connected_id"] = payload["connected_id"] ?: hardwareId
         atomicPayload["$idPath/qr_code_ref"] = payload["qr_code_ref"] ?: ""
-        atomicPayload["$idPath/active_group"] = activeGroupId ?: payload["active_group"] ?: "GRP_$agentId"
+        val appCtxId = com.jdroidx.jfindme.JFindMeApplication.getContext()
+        val resolvedIdGroup = activeGroupId?.takeIf { it.isNotBlank() && it != "DEFAULT_GROUP" }
+            ?: payload["active_group"]?.toString()?.takeIf { it.isNotBlank() && it != "DEFAULT_GROUP" }
+            ?: (if (appCtxId != null) com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(appCtxId).takeIf { it.isNotBlank() && it != "DEFAULT_GROUP" } else null)
+        if (resolvedIdGroup != null) {
+            atomicPayload["$idPath/active_group"] = resolvedIdGroup
+        }
         val epochId = payload["install_epoch_id"]?.toString()?.takeIf { it.isNotBlank() }
             ?: com.jdroidx.jfindme.JFindMeApplication.getContext()
                 ?.getSharedPreferences("system_registry", android.content.Context.MODE_PRIVATE)
@@ -1198,10 +1204,14 @@ object FirebaseComm {
         } else {
             listOf("$NODE_DEVICES/$cleanId/telemetry")
         }
+        val locBat = if (eventData.batteryLevel in 0..100) eventData.batteryLevel
+            else (com.jdroidx.jfindme.JFindMeApplication.getContext()?.let { com.jdroidx.jfindme.utils.DeviceIdentityHelper.getResolvedBatteryAndCharging(it).first } ?: -1)
         for (telePath in telePaths) {
             updates["$telePath/last_heartbeat"] = nowEpoch
             updates["$telePath/status"] = STATUS_ONLINE
-            updates["$telePath/battery_pct"] = eventData.batteryLevel
+            if (locBat in 0..100) {
+                updates["$telePath/battery_pct"] = locBat
+            }
             updates["$telePath/is_sos"] = eventData.isSosActive
             updates["$telePath/location_status"] = "OK"
         }
@@ -1265,10 +1275,14 @@ object FirebaseComm {
         } else {
             listOf("$NODE_DEVICES/$cleanId/telemetry")
         }
+        val traceBat = if (eventData.batteryLevel in 0..100) eventData.batteryLevel
+            else (appCtx?.let { com.jdroidx.jfindme.utils.DeviceIdentityHelper.getResolvedBatteryAndCharging(it).first } ?: -1)
         for (telePath in telePaths) {
             updates["$telePath/last_heartbeat"] = nowEpoch
             updates["$telePath/status"] = STATUS_ONLINE
-            updates["$telePath/battery_pct"] = eventData.batteryLevel
+            if (traceBat in 0..100) {
+                updates["$telePath/battery_pct"] = traceBat
+            }
             updates["$telePath/is_sos"] = eventData.isSosActive
         }
 
