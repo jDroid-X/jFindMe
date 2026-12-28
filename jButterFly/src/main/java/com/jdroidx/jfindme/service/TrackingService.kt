@@ -1535,13 +1535,15 @@ class TrackingService : Service() {
                 // [Variables] authUid, resolvedLevel, durationSec | [Constants] None | [Dependencies] FirebaseComm | [Integration Points] TrackingService, RTDB Telemetry
                 val authUid = com.google.firebase.auth.FirebaseAuth.getInstance().uid ?: ""
                 if (FirebaseComm.isAgentIdValid(myAgentId)) {
-                    val resolvedLevel = if (level in 0..100) level else -1
+                    val (ssotBat, ssotCharging) = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getResolvedBatteryAndCharging(applicationContext)
+                    val resolvedLevel = if (level in 0..100) level else ssotBat
+                    val resolvedCharging = if (level in 0..100) (plugged > 0) else ssotCharging
                     val durationSec = (now - serviceStartEpoch).coerceAtLeast(0L) / 1000L
                     FirebaseComm.syncPresencePulse(
                         authUid = authUid,
                         agentId = myAgentId,
                         batteryLevel = resolvedLevel,
-                        isCharging = (plugged > 0),
+                        isCharging = resolvedCharging,
                         durationSec = durationSec,
                         sessionStartEpoch = serviceStartEpoch
                     )
