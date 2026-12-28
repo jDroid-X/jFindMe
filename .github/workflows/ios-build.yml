@@ -1,0 +1,69 @@
+# jDroid-X-Apk2Ios — Automated macOS Build Workflow (XcodeGen + xcodebuild)
+# Generates jButterFly-v1.0.0-b42-unsigned.ipa on GitHub Actions macos-latest.
+# To produce an Apple-signed installable .ipa for non-jailbroken iPhones, add GitHub Secrets:
+#   IOS_CERTIFICATE_BASE64, IOS_CERTIFICATE_PASSWORD, IOS_PROVISION_PROFILE_BASE64
+name: jDroid-X-Apk2Ios Build iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - "iosApp/**"
+      - "version.properties"
+      - ".github/workflows/ios-build.yml"
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-latest
+    env:
+      APP_NAME: jButterFly
+      BUNDLE_ID: com.jdroidx.jfindme
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read Version SSOT from version.properties
+        id: ver
+        run: |
+          MAJOR=$(grep '^VERSION_MAJOR=' version.properties | cut -d= -f2 | tr -d '\r')
+          MINOR=$(grep '^VERSION_MINOR=' version.properties | cut -d= -f2 | tr -d '\r')
+          PATCH=$(grep '^VERSION_PATCH=' version.properties | cut -d= -f2 | tr -d '\r')
+          CODE=$(grep '^VERSION_CODE=' version.properties | cut -d= -f2 | tr -d '\r')
+          echo "marketing=${MAJOR}.${MINOR}.${PATCH}" >> "$GITHUB_OUTPUT"
+          echo "build=${CODE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: v${MAJOR}.${MINOR}.${PATCH} (Build ${CODE})"
+
+      - name: Install XcodeGen (MIT Open Source)
+        run: brew install xcodegen
+
+      - name: Generate jButterFly.xcodeproj from iosApp/project.yml
+        working-directory: iosApp
+        run: xcodegen generate
+
+      - name: Build unsigned Release .app & package .ipa
+        run: |
+          set -euo pipefail
+          mkdir -p build/ipa/Payload
+          xcodebuild \
+            -project "iosApp/${APP_NAME}.xcodeproj" \
+            -scheme "${APP_NAME}" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/derived \
+            MARKETING_VERSION="${{ steps.ver.outputs.marketing }}" \
+            CURRENT_PROJECT_VERSION="${{ steps.ver.outputs.build }}" \
+            PRODUCT_BUNDLE_IDENTIFIER="${BUNDLE_ID}" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+          cp -R "build/derived/Build/Products/Release-iphoneos/${APP_NAME}.app" build/ipa/Payload/
+          IPA_NAME="${APP_NAME}-v${{ steps.ver.outputs.marketing }}-b${{ steps.ver.outputs.build }}-unsigned.ipa"
+          cd build/ipa && zip -r "../../${IPA_NAME}" Payload
+          echo "Created ${IPA_NAME}"
+
+      - name: Upload .ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-ios-v${{ steps.ver.outputs.marketing }}-b${{ steps.ver.outputs.build }}
+          path: "${{ env.APP_NAME }}-v${{ steps.ver.outputs.marketing }}-b${{ steps.ver.outputs.build }}-unsigned.ipa"
+          retention-days: 30
