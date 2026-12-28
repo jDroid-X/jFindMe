@@ -1617,14 +1617,24 @@ object FirebaseComm {
         if (!isAgentIdValid(agentId)) return
         val nowEpoch = System.currentTimeMillis()
         val nowForensic = getForensicTimestamp(nowEpoch)
+        val appCtx = com.jdroidx.jfindme.JFindMeApplication.getContext()
+        val resolvedPair = if (batteryLevel in 0..100) {
+            Pair(batteryLevel, isCharging)
+        } else if (appCtx != null) {
+            com.jdroidx.jfindme.utils.DeviceIdentityHelper.getResolvedBatteryAndCharging(appCtx)
+        } else {
+            Pair(-1, isCharging)
+        }
         val updates = mutableMapOf<String, Any>(
             "$NODE_DEVICES/$agentId/device/live/is_online" to true,
             "$NODE_DEVICES/$agentId/device/live/updated_at" to nowForensic,
             "$NODE_DEVICES/$agentId/telemetry/last_heartbeat" to nowEpoch,
             "$NODE_DEVICES/$agentId/telemetry/status" to STATUS_ONLINE,
-            "$NODE_DEVICES/$agentId/telemetry/battery_pct" to batteryLevel,
-            "$NODE_DEVICES/$agentId/telemetry/is_charging" to isCharging
+            "$NODE_DEVICES/$agentId/telemetry/is_charging" to resolvedPair.second
         )
+        if (resolvedPair.first in 0..100) {
+            updates["$NODE_DEVICES/$agentId/telemetry/battery_pct"] = resolvedPair.first
+        }
         if (durationSec > 0L) {
             updates["$NODE_DEVICES/$agentId/telemetry/duration_sec"] = durationSec
             updates["$NODE_DEVICES/$agentId/telemetry/duration_formatted"] = formatDuration(durationSec)
