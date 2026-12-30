@@ -33,6 +33,9 @@ object FirebaseComm {
     const val NODE_PAIRING = "pairing_requests"         // Transient Handshake Buffer for QR Pairing
     const val NODE_HISTORY_ARCHIVE = "History"          // Time-Series Stream (Latest - 1 Historical Data)
     const val NODE_GEOFENCING = "Geofencing"            // 🛡️ Top-Level Geofencing Data Tree Structure
+    const val NODE_ZONE_EVENTS = "zone_events"          // ⚡ Option A V2 Unified Event Log (30-day TTL)
+    const val NODE_EVENT_ACKS = "event_acks"            // ✅ Per-Device Delivery Ack Ledger (30-day TTL)
+    const val NODE_ZONE_CONFIG = "zone_config"          // ⚙️ Editable Per-Zone Timing & Retention Config
 
     // --- DEVICE SUB-GROUPS TAXONOMY ---
     const val SUB_IDENTITY = "Identity"          // Identity & Node index (Tier 1: Auth UID, Hardware Bridge)
@@ -102,6 +105,9 @@ object FirebaseComm {
     @JvmStatic val historyArchiveRef: DatabaseReference get() = database.reference.child(NODE_HISTORY_ARCHIVE)
     @JvmStatic val traceArchivesRef: DatabaseReference get() = historyArchiveRef
     @JvmStatic val geofencingRef: DatabaseReference get() = database.reference.child(NODE_GEOFENCING)
+    @JvmStatic val zoneEventsRef: DatabaseReference get() = database.reference.child(NODE_ZONE_EVENTS)
+    @JvmStatic val eventAcksRef: DatabaseReference get() = database.reference.child(NODE_EVENT_ACKS)
+    @JvmStatic val zoneConfigRef: DatabaseReference get() = database.reference.child(NODE_ZONE_CONFIG)
     @JvmStatic fun getDatabaseRef(): DatabaseReference = database.reference
     // [Variables]: lastTransmittedMeta (avatar_id, userName, address) | [Dependencies]: ConcurrentHashMap, Triple | [Integration Points]: Differential Delta Writer
     private val lastTransmittedMeta = java.util.concurrent.ConcurrentHashMap<String, Triple<String, String, String>>()
@@ -157,6 +163,29 @@ object FirebaseComm {
     @JvmStatic fun getGeofencingConnectedDevicesRef(creatorId: String, zoneId: String): DatabaseReference = getGeofencingSafeZoneRef(creatorId, zoneId).child("connected_devices")
     @JvmStatic fun getGeofencingTargetDeviceRef(creatorId: String, zoneId: String, targetDeviceId: String): DatabaseReference = getGeofencingConnectedDevicesRef(creatorId, zoneId).child(sanitizeAgentId(targetDeviceId))
     @JvmStatic fun getGeofencingNotificationsRef(creatorId: String, zoneId: String, targetDeviceId: String, dateStr: String): DatabaseReference = getGeofencingTargetDeviceRef(creatorId, zoneId, targetDeviceId).child("notifications").child(sanitizePathKey(dateStr))
+    @JvmStatic fun getZoneEventRef(zoneId: String, eventId: String): DatabaseReference = zoneEventsRef.child(sanitizePathKey(zoneId)).child(sanitizePathKey(eventId))
+    @JvmStatic fun getEventAckRef(eventId: String, deviceId: String): DatabaseReference = eventAcksRef.child(sanitizePathKey(eventId)).child(sanitizeAgentId(deviceId))
+    @JvmStatic fun getZoneConfigRef(zoneId: String): DatabaseReference = zoneConfigRef.child(sanitizePathKey(zoneId))
+
+    /**
+     * Phase 2 SSOT sync: pushes the 5 editable timing/retention settings to RTDB /zone_config/{zoneId}.
+     */
+    @JvmStatic
+    fun syncZoneConfigFromRegistry(context: android.content.Context, zoneId: String, creatorUid: String) {
+        val cleanZoneId = sanitizePathKey(zoneId)
+        val cleanCreator = sanitizeAgentId(creatorUid)
+        if (cleanZoneId.isBlank() || cleanCreator.isBlank()) return
+        val cfg = mapOf<String, Any>(
+            "creator_uid" to cleanCreator,
+            "debounce_ms" to com.jdroidx.jfindme.utils.RegistryManager.getGeofenceJitterDebounceMs(context),
+            "dwell_ms" to com.jdroidx.jfindme.utils.RegistryManager.getGeofenceDwellDurationMs(context),
+            "max_accuracy_m" to com.jdroidx.jfindme.utils.RegistryManager.getGeofenceMaxAccuracyMeters(context).toInt(),
+            "silent_when_paused" to com.jdroidx.jfindme.utils.RegistryManager.isGeofenceSilentWhenPaused(context),
+            "retention_days" to com.jdroidx.jfindme.utils.RegistryManager.getZoneRetentionDays(context),
+            "updated_at_ms" to System.currentTimeMillis()
+        )
+        getZoneConfigRef(cleanZoneId).updateChildren(cfg)
+    }
 
     // 🛡️ GRANULAR SUB-NODE ACCESSORS (Strictly Grouped by Canonical 8-Char DeviceId)
     @JvmStatic fun getDeviceRef(agentId: String): DatabaseReference {

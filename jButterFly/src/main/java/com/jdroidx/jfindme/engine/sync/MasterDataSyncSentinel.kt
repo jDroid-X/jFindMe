@@ -398,10 +398,24 @@ object MasterDataSyncSentinel {
 
     private val isAuthRetryScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
     private var authListener: com.google.firebase.auth.FirebaseAuth.AuthStateListener? = null
+    private val authRetryHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var authRetryRunnable: Runnable? = null
+
+    private fun cancelPendingAuthRetry() {
+        authRetryRunnable?.let {
+            authRetryHandler.removeCallbacks(it)
+            authRetryRunnable = null
+        }
+        try {
+            authListener?.let { com.google.firebase.auth.FirebaseAuth.getInstance().removeAuthStateListener(it) }
+            authListener = null
+        } catch (_: Exception) {}
+        isAuthRetryScheduled.set(false)
+    }
 
     /**
-     * [Variables] appContext, auth, authListener | [Constants] TAG | [Dependencies] FirebaseAuth, Handler, Looper | [Integration Points] MasterDataSyncSentinel, OfflineSyncManager
-     * GAP-06: Schedules Auth retry listener & backoff timer to ensure queued mutations are never stalled when network arrives before Auth token.
+     * [Variables] appContext, auth, authListener, retryDelayMs | [Constants] TAG | [Dependencies] FirebaseAuth, Handler, Looper, RegistryManager | [Integration Points] MasterDataSyncSentinel, OfflineSyncManager
+     * GAP-06: Schedules Auth retry listener & configurable backoff timer to ensure queued mutations are never stalled when network arrives before Auth token.
      */
     private fun scheduleAuthRetry(appContext: Context) {
         if (!isAuthRetryScheduled.compareAndSet(false, true)) return
@@ -411,10 +425,7 @@ object MasterDataSyncSentinel {
             authListener = object : com.google.firebase.auth.FirebaseAuth.AuthStateListener {
                 override fun onAuthStateChanged(fbAuth: com.google.firebase.auth.FirebaseAuth) {
                     if (fbAuth.currentUser != null) {
-                        try {
-                            auth.removeAuthStateListener(this)
-                        } catch (_: Exception) {}
-                        isAuthRetryScheduled.set(false)
+                        cancelPendingAuthRetry()
                         SystemLogger.i(TAG, "Firebase Auth established via listener! Retrying flushPendingMasterSyncQueue.")
                         flushPendingMasterSyncQueue(appContext)
                     }
@@ -429,6 +440,7 @@ object MasterDataSyncSentinel {
         try {
             com.jdroidx.jfindme.engine.sync.FirebasePairingManager.ensureNodeAuthReady(appContext) { authed ->
                 if (authed) {
+                    cancelPendingAuthRetry()
                     SystemLogger.i(TAG, "Self-healing node FirebaseAuth succeeded! Flushing master sync queue.")
                     flushPendingMasterSyncQueue(appContext)
                 }
@@ -437,16 +449,16 @@ object MasterDataSyncSentinel {
             SystemLogger.w(TAG, "Self-healing node auth trigger error: ${e.message}")
         }
 
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            try {
-                authListener?.let { com.google.firebase.auth.FirebaseAuth.getInstance().removeAuthStateListener(it) }
-                authListener = null
-            } catch (_: Exception) {}
-            isAuthRetryScheduled.set(false)
+        val retryDelayMs = com.jdroidx.jfindme.utils.RegistryManager.getNodeAuthCooldownSec(appContext) * 1000L
+        authRetryRunnable?.let { authRetryHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            cancelPendingAuthRetry()
             if (isNetworkAvailable(appContext)) {
                 flushPendingMasterSyncQueue(appContext)
             }
-        }, 15_000L)
+        }
+        authRetryRunnable = runnable
+        authRetryHandler.postDelayed(runnable, retryDelayMs)
     }
 
     /**

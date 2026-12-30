@@ -19,13 +19,18 @@
   <key>CFBundleShortVersionString</key>
   <string>1.0.0</string>
   <key>CFBundleVersion</key>
-  <string>42</string>
+  <string>44</string>
   <key>LSRequiresIPhoneOS</key>
   <true/>
   <key>NSLocationWhenInUseUsageDescription</key>
   <string>jButterFly uses your location to show family safety zones and live tracking.</string>
   <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
   <string>jButterFly uses background location to trigger geofence safety alerts when the app is closed.</string>
+  <key>NSLocationTemporaryUsageDescriptionDictionary</key>
+  <dict>
+    <key>SafetyTracking</key>
+    <string>Precise location helps your family accurately locate you during live tracking and emergency SOS alerts.</string>
+  </dict>
   <key>NSMotionUsageDescription</key>
   <string>jButterFly detects walking, stationary, and driving states to optimize battery usage.</string>
   <key>NSCameraUsageDescription</key>

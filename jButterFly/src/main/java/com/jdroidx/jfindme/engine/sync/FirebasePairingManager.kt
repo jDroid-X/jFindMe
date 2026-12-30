@@ -87,10 +87,9 @@ object FirebasePairingManager {
         return "node_${hardwareId.lowercase()}@$domain"
     }
 
-    // Single-flight guard + cooldown to prevent duplicate FirebaseAuth storms across Splash/Sentinel/Pairing
+    // Single-flight guard + cooldown (configurable in Settings -> SUB_FAILOVER) to prevent duplicate FirebaseAuth storms across Splash/Sentinel/Pairing
     private val isNodeAuthInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var lastNodeAuthAttemptMs: Long = 0L
-    private const val NODE_AUTH_COOLDOWN_MS = 15_000L
 
     /**
      * Legacy deterministic password used by accounts created prior to commit 5ede486 (2026-12-22).
@@ -134,7 +133,8 @@ object FirebasePairingManager {
             onReady(existingUser != null)
             return
         }
-        if (now - lastNodeAuthAttemptMs < NODE_AUTH_COOLDOWN_MS) {
+        val cooldownMs = com.jdroidx.jfindme.utils.RegistryManager.getNodeAuthCooldownSec(context) * 1000L
+        if (now - lastNodeAuthAttemptMs < cooldownMs) {
             isNodeAuthInFlight.set(false)
             onReady(existingUser != null)
             return

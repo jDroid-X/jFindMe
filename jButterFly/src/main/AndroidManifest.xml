@@ -76,6 +76,9 @@
         <package android:name="com.lenovo.security" />
         <package android:name="com.evenwell.powersaving.g3" />
         <package android:name="com.sonymobile.superstamina" />
+        <package android:name="com.meizu.safe" />
+        <package android:name="com.zte.heartyservice" />
+        <package android:name="com.nothing.smartcenter" />
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>

@@ -102,3 +102,75 @@ PHASE 6: PARENT INBOX DELIVERY & LIVE MAP ON-DEMAND REFRESH
 2. **Hybrid Multi-Creator IN/OUT Delivery**:
    - `DatabaseHelper.getAllSafeZoneCreatorAgentIds()` returns both `UserIdentityTable.COL_UID_1` joins and `SafeZoneTable.COL_ASSIGNED_AGENT_ID` so Device2 and Device3 always discover Device1's `/Geofencing/{creatorId}/safe_zones/` tree.
    - `TrackingService.parentGeofenceAlertListeners` watches `self` + all synced `creatorIds` via `canAccessSafeZoneNode(...)`, while `GeofenceTransitionDispatcher` syncs `FCM_ZONE_STATE_{targetKey}_{zoneIdKey}` on self transitions so Device2 receives its own confirmation and Device1 + Device3 receive background OS alerts + Inbox logs without duplicates.
+
+
+---
+
+## PHASE 9: DEVICE 1 (STATIONARY HOST) ↔ DEVICE 2 (MOVING MEMBER) — LOCKED NOTIFICATION SOP & GAP AUDIT
+Locked via `/grill-me` (3 rounds, 2026-12-29). Kotlin code NOT modified yet — gaps listed below for future surgical update on request.
+
+### 9.1 Step-by-Step Process (Plain Language)
+1. **Setup (Device 1 creates zone & assigns Device 2):**
+   - Device 1 (stationary Host/Owner) defines the SafeZone perimeter, optional schedule, and dwell threshold (default 5 min), and assigns Device 2 (plus any co-guardian with `PERM_GEOFENCE`).
+   - Device 2 receives the sync request, saves the SafeZone locally, registers hardware + software monitoring, and confirms sync back to Device 1.
+2. **Initial-State Check (Device 2 already inside on create/enable):**
+   - *Agreed Rule:* If Device 2 is confirmed already inside when the SafeZone is created or enabled, emit **1 alert** labeled **`"Already inside"`**.
+3. **Crossing Detection on Device 2 (Moving IN / OUT):**
+   - Device 2 validates every fix against:
+     - GPS accuracy gate: `<= 50 m` (editable in Settings)
+     - Stability / hardware responsiveness: `60 s` (editable in Settings)
+     - Jitter debounce window: `2 min (120,000 ms)` (editable in Settings)
+     - Schedule window (supports overnight wrap) & polygon ray-casting (for polygon zones)
+     - Dormancy latch (same state never re-fires twice in a row)
+4. **Optional DWELL Alert (Staying Inside):**
+   - If enabled, fires **once per stay** after the configurable dwell threshold (default `5 min`), and resets **only after Device 2 exits**.
+5. **Mute / Pause Rule:**
+   - Muting or pausing a SafeZone **only silences the OS tray popup/sound**. The transition **still logs silently** in the Inbox and **still updates** the Live Map status & last-sync metadata.
+6. **Offline & Mobile-Data Crossing Recovery (Device 2):**
+   - Every valid crossing is saved locally with its **original crossing timestamp**.
+   - On reconnect (Wi-Fi **or** mobile data — **bypassing** any Wi-Fi-only preference), Device 2 urgently replays all queued crossings after refreshing its auth token.
+7. **Notification Dispatch & Delivery (Who, When, Where, How):**
+   - **Device 2 (moving):** Gets **1 self-confirmation** OS popup (if not muted) + 1 Inbox entry + local latch update.
+   - **Device 1 (stationary Host) + Co-Guardians with `PERM_GEOFENCE`:** Get **1 alert** each via real-time RTDB listener (foreground) **or** high-priority FCM push (`geofence_sentinel` channel, background/killed).
+   - **Deduplication:** Single alert per crossing — RTDB live listener and FCM push deduplicate via `eventId` and `FCM_ZONE_STATE_{targetKey}_{zoneIdKey}`.
+   - **Do Not Disturb (Device 1):** Respects OS DND silently (no alarm bypass), while still recording the Inbox row and updating Live Map.
+   - **Friends/Guests without `PERM_GEOFENCE`:** Receive **0** alerts and **0** zone data.
+8. **Expected Alert Count (2-Device Pair: Device 1 + Device 2):**
+   - **1 Entry (IN):** 1 on Device 2 + 1 on Device 1 = **2 notifications**
+   - **1 Optional Stay (DWELL, once per stay):** 1 on Device 2 + 1 on Device 1 = **2 notifications**
+   - **1 Exit (OUT):** 1 on Device 2 + 1 on Device 1 = **2 notifications**
+   - **1 Full IN + OUT cycle (without Dwell):** **4 notifications total** (2 per device)
+   - **1 Full IN + DWELL + OUT cycle:** **6 notifications total** (3 per device)
+
+### 9.2 Agreed OS Popup Wording Rule
+- **OS tray popup (short only):** `"[Name] entered [Zone] at [Time]"` (and equivalent for `exited` / `remained inside` / `already inside`).
+- **Full metadata (Inbox only):** Who, Action, Zone Name, exact crossing Date & Time, Sync Delay (if replayed offline), coordinates / address.
+
+### 9.3 Who / When / Where / How Master Matrix
+
+| Dimension | Device 2 (Moving Member) | Device 1 (Stationary Host) | Co-Guardian (`PERM_GEOFENCE`) | Friend / Unassigned (No `PERM_GEOFENCE`) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Who receives?** | Yes (self-confirmation) | Yes (owner) | Yes (if granted `PERM_GEOFENCE`) | No (strictly blocked) |
+| **When triggered?** | After `60s` responsiveness, `<=50m` GPS accuracy, `2m` jitter debounce, valid schedule/polygon; once per stay for Dwell; once on create if already inside | Same crossing event relayed via RTDB live stream or FCM `fcm_queue` | Same crossing event relayed via scoped Stream 1 / Stream 2 / FCM | Never |
+| **Where shown?** | 1) OS tray popup (`geofence_sentinel`)<br>2) In-app SafeZone Inbox<br>3) Live Map status/last-sync | 1) OS tray popup (`geofence_sentinel`)<br>2) In-app SafeZone Inbox<br>3) Live Map pin & last-sync metadata | 1) OS tray popup (`geofence_sentinel`)<br>2) In-app SafeZone Inbox<br>3) Live Map pin & last-sync metadata | Nowhere |
+| **How delivered?** | Local `AlertManager` + local SQLite `saveGeofenceLog` + RTDB Stream 1 & Stream 2 + Firestore `fcm_queue` | Foreground: RTDB `parentGeofenceAlertListeners`<br>Background/Killed: High-priority FCM (`geofence_sentinel`)<br>Dedup: `eventId` + `FCM_ZONE_STATE_*` | Same hybrid RTDB/FCM path gated by `PrivacyEngine.canAccessSafeZoneNode` | Blocked at `PrivacyEngine` & listener filter |
+| **Offline / Muted / DND** | Offline: saved with original timestamp & urgently replayed on Wi-Fi or mobile data (bypasses Wi-Fi-only).<br>Muted: silent Inbox + Live Map update. | Killed: woken by high-priority FCM channel.<br>DND: OS silences sound; Inbox + Live Map still updated.<br>Muted: silent Inbox + Live Map update. | Same as Device 1 | N/A |
+
+### 9.4 Evidence-Backed Gap Audit (Agreed Spec vs Kotlin Code)
+
+| # | Area | Agreed Rule (Locked) | Status & Evidence | File & Line Evidence |
+| :- | :--- | :--- | :--- | :--- |
+| **G1** | **Initial state when already inside** | Notify **once** on create/enable labeled **`"is already inside"`** | **FIXED (V76):** `initialTriggerEnter = true`; `hasLatchState(...)` detects first entry, emits `ALREADY_INSIDE`, and normalizes latch to `"ENTERED"`. | `GeofenceHelper.kt`, `GeofenceTransitionDispatcher.kt`, `GeofenceBroadcastReceiver.kt`, `TrackingService.kt`, `FCMService.kt` |
+| **G2** | **Jitter debounce default & max cap** | **`2 min (120,000 ms)`** default jitter debounce (editable in Settings) | **FIXED (V76):** `DEFAULT_GEOFENCE_JITTER_DEBOUNCE_MS = 120000L`, `MID = 120000L`, `MAX = 300000L`. | `RegistryManager.kt` L383–388 |
+| **G3** | **Bell Mute behavior** | Silence **OS popup/sound ONLY**; still log silently in Inbox & update Live Map | **FIXED (V76):** Dispatches with `suppressOsPopup = true` / `muted_silent = true`; skips OS popup only. | `GeofenceBroadcastReceiver.kt`, `TrackingService.kt`, `GeofenceTransitionDispatcher.kt`, `FCMService.kt` |
+| **G4** | **OS popup wording (FCM & local)** | Short alert only: `"[Name] entered [Zone] at [Time]"` (`hh:mm a`); full metadata in Inbox only | **FIXED (V76):** Both `AlertManager` and `buildGeofenceFcmPayload` emit short `zoneName` + `"[Name] [verb] [Zone] at [hh:mm a]"`. | `AlertManager.kt`, `GeofenceTransitionDispatcher.kt` |
+| **G5** | **Per-device IN/OUT/DWELL flag** | Same consistency check: if muted per-device, silent Inbox logging applies | **FIXED (V76):** Dispatches with `suppressOsPopup = true` / `muted_silent = true`. | `GeofenceBroadcastReceiver.kt`, `TrackingService.kt`, `GeofenceTransitionDispatcher.kt` |
+| **G6** | **Full Zone Pause (`isZoneActive=false`)** | Behave like Bell Mute — keep detecting & logging silently to Inbox + Live Map; suppress OS popup only | **IMPLEMENTED (pending next build):** Removed `if (!zone.isZoneActive) continue` skip in `GeofenceHelper`, `TrackingService` zone sync, and `parentGeofenceAlertListeners`; sets `suppressOsPopup = !alertsEnabled \|\| isZonePaused \|\| !deviceAlertEnabled`. | `GeofenceHelper.kt`, `GeofenceBroadcastReceiver.kt`, `TrackingService.kt` |
+| **G7** | **Reinstall / Clear Data `ALREADY_INSIDE` guard** | Check RTDB `current_state` before firing `"is already inside"` when local latch is empty | **IMPLEMENTED (pending next build):** `GeofenceTransitionDispatcher.dispatchTransition` reads RTDB `current_state` on `isInitialInside && ENTER`; if remote is `IN`/`DWELL`/`ENTERED`/`ALREADY_INSIDE`, silently hydrates local latches and suppresses duplicate alert (fails open offline). | `GeofenceTransitionDispatcher.kt` |
+
+### 9.5 Extended Edge-Case Decisions (Locked Round 1 & Round 2)
+- **Full Zone Pause (`isZoneActive = false`):** Behaves identically to Bell Mute — keeps detecting and updating Inbox + Live Map silently; suppresses OS popup/sound only (**G6**).
+- **Offline multi-crossing replay:** Replays **1 separate alert per crossing in chronological order** with the original crossing timestamp so zero crossings are missed.
+- **Overlapping SafeZones:** Each zone triggers **independently** (one alert per zone crossed, deduped per zone).
+- **Reinstall / Clear Data while inside zone:** Checks RTDB last known `current_state` first; suppresses duplicate `"is already inside"` if RTDB already shows `IN`/`DWELL`/`ENTERED`/`ALREADY_INSIDE` (**G7**).
+- **DND / Silent Mode:** Respected for **all** regular SafeZone IN / DWELL / OUT events (only SOS overrides DND); Inbox + Live Map still update.

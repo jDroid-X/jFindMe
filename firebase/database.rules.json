@@ -287,6 +287,41 @@
           }
         }
       }
+    },
+    "zone_events": {
+      ".read": false,
+      ".write": false,
+      "$zoneId": {
+        ".indexOn": ["event_ts_ms", "ingested_ts_ms", "actor_device_id"],
+        "$eventId": {
+          ".read": "auth != null && (data.child('creator_uid').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val() || data.child('actor_device_id').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val() || root.child('Geofencing/' + data.child('creator_uid').val() + '/safe_zones/' + $zoneId + '/connected_devices/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val()).exists() || (data.child('group_id').exists() && root.child('relationships/' + data.child('group_id').val() + '/members/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/permissions_mask').exists() && root.child('relationships/' + data.child('group_id').val() + '/members/' + root.child('lookup_indices/auth_to_device/' + auth.uid).val() + '/permissions_mask').val() != '0x01'))",
+          ".write": "auth != null && !data.exists() && newData.child('actor_device_id').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val()",
+          ".validate": "newData.hasChildren(['schema_version', 'zone_id', 'actor_device_id', 'transition', 'event_ts_ms'])"
+        }
+      }
+    },
+    "event_acks": {
+      ".read": false,
+      ".write": false,
+      "$eventId": {
+        ".indexOn": ["received_at_ms"],
+        "$deviceId": {
+          ".read": "auth != null && root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $deviceId",
+          ".write": "auth != null && root.child('lookup_indices/auth_to_device/' + auth.uid).val() == $deviceId",
+          ".validate": "newData.hasChildren(['received_at_ms', 'channel'])"
+        }
+      }
+    },
+    "zone_config": {
+      ".read": "auth != null",
+      ".write": false,
+      "$zoneId": {
+        ".write": "auth != null && (!data.exists() || data.child('creator_uid').val() == root.child('lookup_indices/auth_to_device/' + auth.uid).val())"
+      }
+    },
+    "event_dispatch_state": {
+      ".read": false,
+      ".write": false
     }
   }
 }

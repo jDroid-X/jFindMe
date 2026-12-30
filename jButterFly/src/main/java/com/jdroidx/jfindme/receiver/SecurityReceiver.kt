@@ -75,7 +75,9 @@ class SecurityReceiver : BroadcastReceiver() {
                         "HIGH"
                     )
                 } else {
-                    SystemLogger.i(TAG, "ONLINE_RESTORED: Airplane Mode Disabled.")
+                    SystemLogger.i(TAG, "ONLINE_RESTORED: Airplane Mode Disabled. Triggering overdue catch-up ping & re-arming stealth alarm.")
+                    dispatchCatchUpAsync(context, "AIRPLANE_OFF")
+                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context)
                 }
             }
             Intent.ACTION_SHUTDOWN -> {
@@ -91,8 +93,7 @@ class SecurityReceiver : BroadcastReceiver() {
                 val isGpsEnabled = com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isLocationServicesEnabledCompat(context)
                 if (!isGpsEnabled) {
                     val agentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(context)
-                    val batteryPct = com.jdroidx.jfindme.utils.RegistryManager.getInt(context, "last_known_battery",
-                        com.jdroidx.jfindme.utils.RegistryManager.getInt(context, "device_battery_pct", -1))
+                    val batteryPct = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getResolvedBatteryAndCharging(context).first
                     val isChild = com.jdroidx.jfindme.utils.RegistryManager.getString(context, "role_family", "").uppercase().contains("CHILD") ||
                                   com.jdroidx.jfindme.utils.RegistryManager.getString(context, "role_family", "").uppercase().contains("WARD")
 

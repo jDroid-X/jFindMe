@@ -5714,14 +5714,20 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
     /**
      * 🛡️ Retrieves all active Safe Zones from SQLite for closed-loop Map rendering.
      */
-    fun getActiveSafeZones(): List<com.jdroidx.jfindme.data.model.SafeZoneModel> {
+    @JvmOverloads
+    fun getActiveSafeZones(includePaused: Boolean = false): List<com.jdroidx.jfindme.data.model.SafeZoneModel> {
         val list = mutableListOf<com.jdroidx.jfindme.data.model.SafeZoneModel>()
         try {
             val db = readableDatabase
+            val selection = if (includePaused) {
+                "(${SafeZoneTable.COL_IS_ARCHIVED} = 0 OR ${SafeZoneTable.COL_IS_ARCHIVED} IS NULL)"
+            } else {
+                "${SafeZoneTable.COL_IS_ACTIVE} = 1 AND (${SafeZoneTable.COL_IS_ARCHIVED} = 0 OR ${SafeZoneTable.COL_IS_ARCHIVED} IS NULL)"
+            }
             val cursor = db.query(
                 SafeZoneTable.TABLE_NAME,
                 null,
-                "${SafeZoneTable.COL_IS_ACTIVE} = 1 AND (${SafeZoneTable.COL_IS_ARCHIVED} = 0 OR ${SafeZoneTable.COL_IS_ARCHIVED} IS NULL)",
+                selection,
                 null, null, null, null
             )
             cursor.use {

@@ -44,7 +44,20 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                 geofenceTransition == Geofence.GEOFENCE_TRANSITION_DWELL) {
 
                 val triggeringGeofences = geofencingEvent.triggeringGeofences ?: emptyList()
+                val pendingResult = goAsync()
+                val pendingFinished = java.util.concurrent.atomic.AtomicBoolean(false)
+                val remainingCallbacks = java.util.concurrent.atomic.AtomicInteger(1) // sentinel holds receiver until loop exits
+                val finishPending = {
+                    if (pendingFinished.compareAndSet(false, true)) {
+                        try { pendingResult.finish() } catch (_: Exception) {}
+                    }
+                }
+                // ANR safety cutoff: release BroadcastReceiver under Android's 10s limit even if RTDB stalls offline
+                val safetyHandler = android.os.Handler(android.os.Looper.getMainLooper())
+                val safetyTimeout = Runnable { finishPending() }
+                safetyHandler.postDelayed(safetyTimeout, 8_500L)
 
+                try {
                 for (geofence in triggeringGeofences) {
                     if (geofence.requestId == com.jdroidx.jfindme.engine.location.MovementWakeEngine.MOVEMENT_WAKE_GEOFENCE_ID) {
                         if (geofenceTransition == Geofence.GEOFENCE_TRANSITION_EXIT) {
@@ -132,12 +145,25 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                         SystemLogger.w(TAG, "Polygon guard skipped: ${e.message}")
                     }
 
-                    // 🚀 QA Kill-Switch: Check global zone mute BEFORE mutating transition latch
+                    // 🚀 G3/G6 Mute & Pause Rule: Silence OS popup/sound ONLY; still acquire latch & dispatch silently to Inbox + Live Map
                     val alertsEnabled = db.isGeofenceAlertEnabled(rawZoneId)
-                    if (!alertsEnabled) {
-                        SystemLogger.i(TAG, "GEOFENCE_EVENT_MUTED: Bell Indicator is GREY for Zone [$zoneName] - Muting payload!")
-                        continue
+                    val isZonePaused = try {
+                        db.getSafeZoneById(rawZoneId)?.isZoneActive == false
+                    } catch (_: Exception) {
+                        false
                     }
+                    if (!alertsEnabled || isZonePaused) {
+                        SystemLogger.i(TAG, "GEOFENCE_EVENT_MUTED_SILENT_INBOX: Zone [$zoneName] alertsEnabled=$alertsEnabled paused=$isZonePaused - suppressing OS popup, keeping Inbox & Live Map sync.")
+                    }
+
+                    // 🧭 G1 Initial-State Check: Detect first-ever latch entry so popup labels "is already inside"
+                    val hadPriorLatch = com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.hasLatchState(
+                        context = context,
+                        rawZoneId = rawZoneId,
+                        myAgentId = myAgentId,
+                        myUid = myUid
+                    )
+                    val isInitialInside = !hadPriorLatch && geofenceTransition == Geofence.GEOFENCE_TRANSITION_ENTER
 
                     val acquired = com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.tryAcquireTransitionLatch(
                         context = context,
@@ -151,33 +177,48 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                         continue
                     }
 
-                // 🛡️ PER-DEVICE ALERT FLAG ENFORCEMENT (SafeZoneUserMapTable SSOT)
-                if (!com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.isDeviceTransitionAlertEnabled(
+                    // 🛡️ G5 PER-DEVICE ALERT FLAG: Silence OS popup/sound ONLY; still log silently in Inbox & Live Map
+                    val deviceAlertEnabled = com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.isDeviceTransitionAlertEnabled(
                         context = context,
                         rawZoneId = rawZoneId,
                         myAgentId = myAgentId,
                         myUid = myUid,
                         geofenceTransition = geofenceTransition
                     )
-                ) {
-                    SystemLogger.i(TAG, "GEOFENCE_EVENT_MUTED_BY_DEVICE_FLAG: Transition=$transitionName muted for Zone [$zoneName]")
-                    continue
+                    if (!deviceAlertEnabled) {
+                        SystemLogger.i(TAG, "GEOFENCE_EVENT_MUTED_BY_DEVICE_FLAG_SILENT_INBOX: Transition=$transitionName muted for Zone [$zoneName] - suppressing OS popup, keeping Inbox sync.")
+                    }
+                    val suppressOsPopup = !alertsEnabled || isZonePaused || !deviceAlertEnabled
+
+                    SystemLogger.i(TAG, "GEOFENCE_TRANSITION_EMITTED: $transitionName $zoneName for TARGET $userName (initial=$isInitialInside, silent=$suppressOsPopup)")
+
+                    val triggerLoc = geofencingEvent.triggeringLocation
+                    remainingCallbacks.incrementAndGet()
+                    com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.dispatchTransition(
+                        context = context,
+                        rawZoneId = rawZoneId,
+                        rawRequestId = geofence.requestId,
+                        zoneName = zoneName,
+                        geofenceTransition = geofenceTransition,
+                        triggerLat = triggerLoc?.latitude,
+                        triggerLng = triggerLoc?.longitude,
+                        suppressOsPopup = suppressOsPopup,
+                        isInitialInside = isInitialInside,
+                        onComplete = {
+                            if (remainingCallbacks.decrementAndGet() <= 0) {
+                                safetyHandler.removeCallbacks(safetyTimeout)
+                                finishPending()
+                            }
+                        }
+                    )
                 }
-
-                SystemLogger.i(TAG, "GEOFENCE_TRANSITION_EMITTED: $transitionName $zoneName for TARGET $userName (New State: $transitionName)")
-
-                val triggerLoc = geofencingEvent.triggeringLocation
-                com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.dispatchTransition(
-                    context = context,
-                    rawZoneId = rawZoneId,
-                    rawRequestId = geofence.requestId,
-                    zoneName = zoneName,
-                    geofenceTransition = geofenceTransition,
-                    triggerLat = triggerLoc?.latitude,
-                    triggerLng = triggerLoc?.longitude
-                )
-            }
-        } else {
+                } finally {
+                    if (remainingCallbacks.decrementAndGet() <= 0) {
+                        safetyHandler.removeCallbacks(safetyTimeout)
+                        finishPending()
+                    }
+                }
+            } else {
             SystemLogger.e(TAG, "Invalid Geofence Transition: $geofenceTransition")
         }
     } catch (fatal: Exception) {

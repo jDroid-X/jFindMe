@@ -36,7 +36,8 @@ class StealthAlarmReceiver : BroadcastReceiver() {
                 // AND a real online telemetry ACK landed within 15m (prevents silent blind spots on flaky cellular).
                 val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
                 val lastOnlineAck = prefs.getLong(StealthAlarmSentinelEngine.PREF_LAST_ONLINE_PING_EPOCH, 0L)
-                val ackFresh = lastOnlineAck > 0L && (System.currentTimeMillis() - lastOnlineAck) < 15L * 60L * 1000L
+                val ackFreshWindowMs = com.jdroidx.jfindme.utils.RegistryManager.getOnlineAckFreshMins(context) * 60_000L
+                val ackFresh = lastOnlineAck > 0L && (System.currentTimeMillis() - lastOnlineAck) < ackFreshWindowMs
                 if (WatchdogAlarmReceiver.isTrackingServiceHealthy(context) && ackFresh) {
                     SystemLogger.d(TAG, "Suppressed redundant StealthAlarm pulse (TrackingService healthy & online ACK fresh).")
                     StealthAlarmSentinelEngine.scheduleNextStealthPulse(context)

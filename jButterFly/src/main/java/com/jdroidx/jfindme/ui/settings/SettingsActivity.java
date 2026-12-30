@@ -1732,6 +1732,51 @@ public class SettingsActivity extends BaseActivityJava {
                     });
                 }
             ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_GPS_PROMPT_COOLDOWN_MINS,
+                "GPS-OFF PROMPT COOLDOWN",
+                android.R.drawable.ic_menu_recent_history,
+                () -> "Cooldown: " + RegistryManager.getGpsPromptCooldownMins(this) + " min • Suppresses Repeated Location Prompts",
+                v -> {
+                    int current = RegistryManager.getGpsPromptCooldownMins(this);
+                    showCustomNumericInputDialog("📍 GPS-Off Prompt Cooldown", "Minutes (5 - 1440)", 5, 1440, current, "min", chosen -> {
+                        RegistryManager.setGpsPromptCooldownMins(this, chosen);
+                        if (settingsModel != null) settingsModel.setGpsPromptCooldownMins(chosen);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
+                        UiArchitect.showSlideNotificationBanner(this, "GPS Cooldown Updated", "GPS-off prompt cooldown set to " + chosen + " min", false, 2200, null, null);
+                    });
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_GPS_RESUME_GRACE_MS,
+                "GNSS COLD-BOOT RESUME GRACE",
+                android.R.drawable.ic_menu_mylocation,
+                () -> "Grace Delay: " + RegistryManager.getGpsResumeGraceMs(this) + "ms • OEM Deep-Sleep Re-Check",
+                v -> {
+                    int current = RegistryManager.getGpsResumeGraceMs(this);
+                    showCustomNumericInputDialog("🛰️ GNSS Cold-Boot Resume Grace", "Milliseconds (200 - 10000)", 200, 10000, current, "ms", chosen -> {
+                        RegistryManager.setGpsResumeGraceMs(this, chosen);
+                        if (settingsModel != null) settingsModel.setGpsResumeGraceMs(chosen);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
+                        UiArchitect.showSlideNotificationBanner(this, "Grace Delay Updated", "GNSS resume grace set to " + chosen + "ms", false, 2200, null, null);
+                    });
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_ONLINE_ACK_FRESH_MINS,
+                "ONLINE ACK & WATCHDOG LIVENESS WINDOW",
+                android.R.drawable.ic_menu_compass,
+                () -> "Window: " + RegistryManager.getOnlineAckFreshMins(this) + " min • Stealth Suppression & Stale Service Gate",
+                v -> {
+                    int current = RegistryManager.getOnlineAckFreshMins(this);
+                    showCustomNumericInputDialog("⏱️ Online ACK & Liveness Window", "Minutes (5 - 120)", 5, 120, current, "min", chosen -> {
+                        RegistryManager.setOnlineAckFreshMins(this, chosen);
+                        if (settingsModel != null) settingsModel.setOnlineAckFreshMins(chosen);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_LOCATION_CADENCE);
+                        UiArchitect.showSlideNotificationBanner(this, "Liveness Window Updated", "Online ACK freshness window set to " + chosen + " min", false, 2200, null, null);
+                    });
+                }
+            ));
         } else if ("SUB_MOTION".equals(subId)) {
             subTitle = "Motion Co-Processor & Duty Cycles";
             final View[] dutyRef = new View[1];
@@ -1955,6 +2000,62 @@ public class SettingsActivity extends BaseActivityJava {
                     });
                 }
             ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_GEOFENCE_DWELL_DURATION_MS,
+                "DWELL ALERT DURATION",
+                android.R.drawable.ic_menu_recent_history,
+                () -> "Dwell: " + (RegistryManager.getGeofenceDwellDurationMs(this) / 60000L) + " min (Once per stay, resets on EXIT)",
+                v -> {
+                    int currentMin = (int) (RegistryManager.getGeofenceDwellDurationMs(this) / 60000L);
+                    showCustomNumericInputDialog("⏳ Dwell Alert Duration", "Minutes (1 - 60, Default: 5)", 1, 60, currentMin, " min", chosen -> {
+                        RegistryManager.setGeofenceDwellDurationMs(this, chosen * 60000L);
+                        syncDefaultZoneConfigToCloud();
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
+                        UiArchitect.showSlideNotificationBanner(this, "Dwell Duration Updated", "Dwell threshold set to " + chosen + " min", false, 2200, null, null);
+                    });
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, RegistryManager.KEY_GEOFENCE_SILENT_WHEN_PAUSED,
+                "Silent Inbox When Zone Paused (G6)",
+                "Suppresses OS popup/sound only while keeping silent Inbox + Live Map updates when a zone is paused.",
+                0,
+                () -> RegistryManager.isGeofenceSilentWhenPaused(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setGeofenceSilentWhenPaused(this, isChecked);
+                    syncDefaultZoneConfigToCloud();
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
+                    UiArchitect.showSlideNotificationBanner(this, "Silent Pause Updated", isChecked ? "Paused zones log silently to Inbox." : "Paused zones mute popups & follow legacy rule.", false, 2200, null, null);
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_ZONE_RETENTION_DAYS,
+                "RTDB EVENT RETENTION (TTL)",
+                android.R.drawable.ic_menu_save,
+                () -> "Cloud TTL: " + RegistryManager.getZoneRetentionDays(this) + " days (Local SQLite Inbox kept forever)",
+                v -> {
+                    int currentDays = RegistryManager.getZoneRetentionDays(this);
+                    showCustomNumericInputDialog("🗄️ RTDB Event Retention TTL", "Days (1 - 365, Default: 30)", 1, 365, currentDays, " days", chosen -> {
+                        RegistryManager.setZoneRetentionDays(this, chosen);
+                        syncDefaultZoneConfigToCloud();
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
+                        UiArchitect.showSlideNotificationBanner(this, "Retention TTL Updated", "RTDB hot events kept for " + chosen + " days.", false, 2200, null, null);
+                    });
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSwitchCard(
+                this, bindingBridge, RegistryManager.KEY_USE_RTDB_V2_PIPELINE,
+                "Unified RTDB V2 Pipeline (Option A Dual-Run)",
+                "Emits deterministic SHA-256 eventId to /zone_events alongside legacy stream (requires deployed dispatchZoneEventV2).",
+                0,
+                () -> RegistryManager.isRtdbV2PipelineEnabled(this),
+                (sw, isChecked, g) -> {
+                    RegistryManager.setRtdbV2PipelineEnabled(this, isChecked);
+                    syncDefaultZoneConfigToCloud();
+                    onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
+                    UiArchitect.showSlideNotificationBanner(this, "RTDB V2 Pipeline", isChecked ? "Option A dual-run enabled." : "Legacy pipeline only.", false, 2200, null, null);
+                }
+            ));
         } else if ("SUB_GEO_CENTROID".equals(subId)) {
             subTitle = "Centroid Snapping & Drift Suppression";
             content.addView(PreferenceViewFactory.createBoundSwitchCard(
@@ -1978,6 +2079,7 @@ public class SettingsActivity extends BaseActivityJava {
                     int cur = (int) RegistryManager.getGeofenceMaxAccuracyMeters(this);
                     showCustomNumericInputDialog("🎯 Max GPS Accuracy Gate", "Meters (10 - 500, Default: 50)", 10, 500, cur, "m", chosen -> {
                         RegistryManager.setGeofenceMaxAccuracyMeters(this, (float) chosen);
+                        syncDefaultZoneConfigToCloud();
                         onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
                         UiArchitect.showSlideNotificationBanner(this, "Accuracy Gate Saved", "Geofence max GPS accuracy set to " + chosen + "m.", false, 2200, null, null);
                     });
@@ -2565,6 +2667,21 @@ public class SettingsActivity extends BaseActivityJava {
                 }
             ));
             content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_ANTI_JUMP_CONFIRM_WINDOW_SEC,
+                "ANTI-JUMP CONFIRMATION WINDOW",
+                android.R.drawable.ic_menu_recent_history,
+                () -> "Time Window: " + RegistryManager.getAntiJumpConfirmWindowSec(this) + "s • Max Gap Between 2 Confirming Fixes",
+                v -> {
+                    int current = RegistryManager.getAntiJumpConfirmWindowSec(this);
+                    showCustomNumericInputDialog("🛡️ Anti-Jump Confirmation Window", "Seconds (30 - 900)", 30, 900, current, "s", chosen -> {
+                        RegistryManager.setAntiJumpConfirmWindowSec(this, chosen);
+                        if (settingsModel != null) settingsModel.setAntiJumpConfirmWindowSec(chosen);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                        UiArchitect.showSlideNotificationBanner(this, "Confirm Window Updated", "Anti-jump time window set to " + chosen + "s", false, 2200, null, null);
+                    });
+                }
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
                 this, bindingBridge, "device_corresponding_group",
                 "DEVICE CORRESPONDING GROUP (GROUP-BY)",
                 android.R.drawable.ic_menu_myplaces,
@@ -2664,6 +2781,21 @@ public class SettingsActivity extends BaseActivityJava {
                 android.R.drawable.ic_lock_idle_lock,
                 () -> "Threshold: " + RegistryManager.getMaxAckFailures(this) + " Timeouts (Circuit breaker trip count)",
                 v -> showMaxAckFailuresDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_NODE_AUTH_COOLDOWN_SEC,
+                "NODE AUTH RETRY COOLDOWN",
+                android.R.drawable.ic_lock_idle_alarm,
+                () -> "Cooldown: " + RegistryManager.getNodeAuthCooldownSec(this) + "s • Single-Flight Auth Storm Guard",
+                v -> {
+                    int current = RegistryManager.getNodeAuthCooldownSec(this);
+                    showCustomNumericInputDialog("🔐 Node Auth Retry Cooldown", "Seconds (5 - 300)", 5, 300, current, "s", chosen -> {
+                        RegistryManager.setNodeAuthCooldownSec(this, chosen);
+                        if (settingsModel != null) settingsModel.setNodeAuthCooldownSec(chosen);
+                        onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                        UiArchitect.showSlideNotificationBanner(this, "Auth Cooldown Updated", "Node auth retry cooldown set to " + chosen + "s", false, 2200, null, null);
+                    });
+                }
             ));
             content.addView(PreferenceViewFactory.createBoundSettingTile(
                 this, bindingBridge, RegistryManager.KEY_FAILOVER_SMS_TARGET,
@@ -3778,16 +3910,37 @@ public class SettingsActivity extends BaseActivityJava {
             );
     }
 
+    /**
+     * Phase 2 SSOT sync: pushes the 5 editable timing/retention fields to RTDB /zone_config/{zoneId}
+     * for every locally cached SafeZone created by this device (no-op if offline or no zones yet).
+     */
+    private void syncDefaultZoneConfigToCloud() {
+        try {
+            String selfId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
+            if (selfId == null || selfId.isEmpty()) return;
+            java.util.List<com.jdroidx.jfindme.data.model.SafeZoneModel> zones =
+                com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this).getActiveSafeZones(true);
+            for (com.jdroidx.jfindme.data.model.SafeZoneModel z : zones) {
+                if (z != null && z.getZoneId() != null && !z.getZoneId().isEmpty()) {
+                    com.jdroidx.jfindme.data.remote.FirebaseComm.syncZoneConfigFromRegistry(this, z.getZoneId(), selfId);
+                }
+            }
+        } catch (Exception e) {
+            com.jdroidx.jfindme.utils.SystemLogger.w("SettingsActivity", "zone_config cloud sync skipped: " + e.getMessage());
+        }
+    }
+
     private void showGeofenceJitterDialog() {
         long currentMs = RegistryManager.getGeofenceJitterDebounceMs(this);
-        long[] values = {0L, 5000L, 15000L, 30000L, 60000L};
+        long[] values = {0L, 5000L, 30000L, 60000L, 120000L, 300000L};
         String customLabel = "✏️ Custom Debounce (" + (currentMs / 1000) + "s)...";
         String[] options = {
             "0s (Disabled - Instant Trigger)",
             "5s (High Sensitivity - Min Range)",
-            "15s (Balanced Standard - Mid Range / Recommended)",
-            "30s (Extended Boundary Filter)",
-            "60s (Highway & Rapid Travel - Max Range)",
+            "30s (Short Boundary Filter)",
+            "60s (1 min - Urban Filter)",
+            "120s (2 min - Balanced Standard / Recommended)",
+            "300s (5 min - Max Anti-Flutter Range)",
             customLabel
         };
         int selectedIdx = options.length - 1;
@@ -3806,6 +3959,7 @@ public class SettingsActivity extends BaseActivityJava {
                     showCustomNumericInputDialog("⏱️ Custom Jitter Debounce", "Seconds (0 - 300)", 0, 300, (int)(currentMs / 1000), "s", chosen -> {
                         long chosenMs = chosen * 1000L;
                         RegistryManager.setGeofenceJitterDebounceMs(this, chosenMs);
+                        syncDefaultZoneConfigToCloud();
                         if (tvJitterVal != null) {
                             tvJitterVal.setText("Debounce: " + chosen + "s (Temporal boundary anti-flutter)");
                         }
@@ -3814,6 +3968,7 @@ public class SettingsActivity extends BaseActivityJava {
                 } else {
                     long chosenMs = values[which];
                     RegistryManager.setGeofenceJitterDebounceMs(this, chosenMs);
+                    syncDefaultZoneConfigToCloud();
                     if (tvJitterVal != null) {
                         tvJitterVal.setText("Debounce: " + (chosenMs / 1000) + "s (Temporal boundary anti-flutter)");
                     }

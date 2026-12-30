@@ -541,7 +541,8 @@ class DeviceRepository private constructor(private val context: Context) {
 
     fun getAssignedSafeZoneForDevice(deviceId: String): Map<String, String>? = db.getAssignedSafeZoneForDevice(deviceId)
 
-    fun getActiveSafeZones(): List<com.jdroidx.jfindme.data.model.SafeZoneModel> = db.getActiveSafeZones()
+    @JvmOverloads
+    fun getActiveSafeZones(includePaused: Boolean = false): List<com.jdroidx.jfindme.data.model.SafeZoneModel> = db.getActiveSafeZones(includePaused)
 
     fun getSafeZoneById(zoneId: String): com.jdroidx.jfindme.data.model.SafeZoneModel? = db.getSafeZoneById(zoneId)
 

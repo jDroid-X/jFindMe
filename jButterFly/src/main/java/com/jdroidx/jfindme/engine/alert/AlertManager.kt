@@ -306,20 +306,18 @@ object AlertManager {
         userName: String,
         eventTimestampMs: Long = System.currentTimeMillis()
     ) {
+        val shortTime = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault()).format(java.util.Date(eventTimestampMs))
         val timeStr = java.text.SimpleDateFormat("hh:mm:ss a", java.util.Locale.getDefault()).format(java.util.Date(eventTimestampMs))
         val dateStr = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(eventTimestampMs))
         val verb = when {
+            transitionName.contains("ALREADY", ignoreCase = true) || transitionName.contains("INITIAL", ignoreCase = true) -> "is already inside"
             transitionName.contains("ENTER", ignoreCase = true) || transitionName.equals("IN", ignoreCase = true) -> "entered"
             transitionName.contains("DWELL", ignoreCase = true) -> "remained inside"
             else -> "exited"
         }
-        val title = when (verb) {
-            "entered" -> "🟢 Entered Safe Zone: $zoneName"
-            "remained inside" -> "📍 Dwelling in Safe Zone: $zoneName"
-            else -> "🔴 Exited Safe Zone: $zoneName"
-        }
-        val summarySentence = "$userName has $verb the '$zoneName' Safe Zone at $timeStr."
-        val expandedDetails = "$userName has $verb the '$zoneName' Safe Zone.\nDevice: $userName\nSafe Zone: $zoneName\nStatus: $transitionName\nDate: $dateStr • Time: $timeStr"
+        val title = zoneName
+        val summarySentence = "$userName $verb $zoneName at $shortTime"
+        val expandedDetails = "$userName $verb $zoneName at $shortTime\nDevice: $userName\nSafe Zone: $zoneName\nStatus: $transitionName\nDate: $dateStr • Time: $timeStr"
         showGeofenceNotificationInternal(context, title, summarySentence, expandedDetails, eventTimestampMs)
     }
 

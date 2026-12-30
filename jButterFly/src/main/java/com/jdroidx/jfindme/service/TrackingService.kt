@@ -302,8 +302,9 @@ class TrackingService : Service() {
                 val impliedSpeedMps = distMoved / elapsedSec
                 val hasPoorOrMissingAccuracy = !smoothedLocation.hasAccuracy() || smoothedLocation.accuracy <= 0f || smoothedLocation.accuracy > coarseAccuracyThresholdM
                 if (impliedSpeedMps > maxPlausibleSpeedMps && hasPoorOrMissingAccuracy) {
+                    val confirmWindowMs = com.jdroidx.jfindme.utils.RegistryManager.getAntiJumpConfirmWindowSec(applicationContext) * 1000L
                     val pending = pendingOutlierLocation
-                    val isPendingFresh = pending != null && pendingOutlierEpoch > 0L && (currentTime - pendingOutlierEpoch) in 0L..180_000L
+                    val isPendingFresh = pending != null && pendingOutlierEpoch > 0L && (currentTime - pendingOutlierEpoch) in 0L..confirmWindowMs
                     if (isPendingFresh && pending.distanceTo(smoothedLocation) <= confirmRadiusM) {
                         SystemLogger.w(TAG, "OUTLIER_JUMP_CONFIRMED: 2 fresh consecutive fixes agree (dist=${distMoved.toInt()}m, speed=${impliedSpeedMps.toInt()}m/s, confirm<=${confirmRadiusM.toInt()}m). Accepting.")
                         pendingOutlierLocation = null
@@ -414,7 +415,8 @@ class TrackingService : Service() {
                 return
             }
             val db = DeviceRepository.getInstance(applicationContext)
-            val activeZones = db.getActiveSafeZones()
+            // G6: Include paused (non-archived) zones so software fallback still logs silently to Inbox + Live Map
+            val activeZones = db.getActiveSafeZones(includePaused = true)
             if (activeZones.isEmpty()) return
 
             val prefs = getSharedPreferences("system_registry", Context.MODE_PRIVATE)
@@ -466,7 +468,13 @@ class TrackingService : Service() {
                     com.google.android.gms.location.Geofence.GEOFENCE_TRANSITION_EXIT
                 }
                 val myUid = FirebaseAuth.getInstance().uid ?: "NULL_IDENTITY"
-                if (!zone.alertsEnabled) continue
+                val hadPriorLatch = com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.hasLatchState(
+                    context = applicationContext,
+                    rawZoneId = zone.zoneId,
+                    myAgentId = myAgentId,
+                    myUid = myUid
+                )
+                val isInitialInside = !hadPriorLatch && isInside
 
                 val acquired = com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.tryAcquireTransitionLatch(
                     context = applicationContext,
@@ -478,30 +486,29 @@ class TrackingService : Service() {
                     silentBaselineIfOutsideOnFirstFix = true
                 )
                 if (acquired) {
-                    val transitionName = if (isInside) "ENTERED" else "EXITED"
+                    val transitionName = if (isInitialInside) "ALREADY_INSIDE" else if (isInside) "ENTERED" else "EXITED"
                     val currentTag = if (isInside) "IN" else "OUT"
 
-                    if (com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.isDeviceTransitionAlertEnabled(
-                            context = applicationContext,
-                            rawZoneId = zone.zoneId,
-                            myAgentId = myAgentId,
-                            myUid = myUid,
-                            geofenceTransition = transitionType
-                        )
-                    ) {
-                        SystemLogger.i(TAG, "SOFTWARE_GEOFENCE_TRANSITION: $transitionName ${zone.name} (State: $currentTag)")
-                        com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.dispatchTransition(
-                            context = applicationContext,
-                            rawZoneId = zone.zoneId,
-                            rawRequestId = "${zone.zoneId}___$myAgentId",
-                            zoneName = zone.name,
-                            geofenceTransition = transitionType,
-                            triggerLat = lat,
-                            triggerLng = lng
-                        )
-                    } else {
-                        SystemLogger.i(TAG, "SOFTWARE_GEOFENCE_MUTED_BY_DEVICE_FLAG: $transitionName muted for ${zone.name}")
-                    }
+                    val deviceAlertEnabled = com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.isDeviceTransitionAlertEnabled(
+                        context = applicationContext,
+                        rawZoneId = zone.zoneId,
+                        myAgentId = myAgentId,
+                        myUid = myUid,
+                        geofenceTransition = transitionType
+                    )
+                    val suppressOsPopup = !zone.alertsEnabled || !zone.isZoneActive || !deviceAlertEnabled
+                    SystemLogger.i(TAG, "SOFTWARE_GEOFENCE_TRANSITION: $transitionName ${zone.name} (State: $currentTag, silent=$suppressOsPopup)")
+                    com.jdroidx.jfindme.engine.alert.GeofenceTransitionDispatcher.dispatchTransition(
+                        context = applicationContext,
+                        rawZoneId = zone.zoneId,
+                        rawRequestId = "${zone.zoneId}___$myAgentId",
+                        zoneName = zone.name,
+                        geofenceTransition = transitionType,
+                        triggerLat = lat,
+                        triggerLng = lng,
+                        suppressOsPopup = suppressOsPopup,
+                        isInitialInside = isInitialInside
+                    )
                 }
             }
 
@@ -1755,12 +1762,12 @@ class TrackingService : Service() {
                     repo.saveSafeZone(cv)
                     setupParentGeofenceAlertListener()
 
-                    if (isZoneActive && isAssignedToMe) {
+                    if (isAssignedToMe) {
                         activeAssignedZones.add(
                             com.jdroidx.jfindme.data.model.SafeZoneModel(
                                 zoneId = zId, name = zName, lat = lat, lng = lng, radius = rad.toFloat(),
                                 assignedName = assignedName, alertsEnabled = alertsEnabled,
-                                isZoneActive = true, startTime = startTime, endTime = endTime,
+                                isZoneActive = isZoneActive, startTime = startTime, endTime = endTime,
                                 activeDays = activeDays, polygonPointsJson = polyJson,
                                 dwellThresholdMinutes = dwellMin
                             )
@@ -1782,7 +1789,7 @@ class TrackingService : Service() {
 
                 val effectiveIdentity = if (myUid != "NULL_IDENTITY") myUid else myAgentId
                 GeofenceHelper(this@TrackingService).syncRegisteredGeofences(
-                    activeAssignedZones, effectiveIdentity, initialTriggerEnter = false
+                    activeAssignedZones, effectiveIdentity, initialTriggerEnter = true
                 )
             }
             override fun onCancelled(error: DatabaseError) {}
@@ -1823,7 +1830,7 @@ class TrackingService : Service() {
                 val effectiveUid = myUid ?: "LOCAL_DEVICE"
                 helper.addGeofence(
                     GeofenceHelper.buildHardwareRequestId(zoneId, effectiveUid),
-                    lat, lng, rad.toFloat(), dwell, initialTriggerEnter = false
+                    lat, lng, rad.toFloat(), dwell, initialTriggerEnter = true
                 )
 
                 val myAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(applicationContext)
@@ -1916,14 +1923,12 @@ class TrackingService : Service() {
                         }
                         val zoneAlertsEnabled = zoneSnap.child("alerts_enabled").getValue(Boolean::class.java) ?: true
                         val zoneActive = zoneSnap.child("isZoneActive").getValue(Boolean::class.java) ?: true
-                        if (!zoneAlertsEnabled || !zoneActive) continue
 
                         val fallbackZoneName = zoneSnap.child("zone_name").getValue(String::class.java) ?: zoneId
                         for (devSnap in devicesSnap.children) {
                             val targetCode = devSnap.key ?: continue
                             if (targetCode.equals(cleanHostCode, ignoreCase = true)) continue
                             val devAlertsEnabled = devSnap.child("alerts_enabled").getValue(Boolean::class.java) ?: true
-                            if (!devAlertsEnabled) continue
                             val fallbackDevName = devSnap.child("device_name").getValue(String::class.java) ?: targetCode
                             val notifSnap = devSnap.child("notifications")
                             for (dateSnap in notifSnap.children) {
@@ -1936,11 +1941,18 @@ class TrackingService : Service() {
                                     if (ts > maxProcessedTs) maxProcessedTs = ts
 
                                     val transition = evtSnap.child("transition").getValue(String::class.java) ?: "EVENT"
+                                    val eventType = evtSnap.child("event_type").getValue(String::class.java).orEmpty()
+                                    val isInitialEvt = evtSnap.child("is_initial").getValue(Boolean::class.java) == true ||
+                                        eventType.equals("ALREADY_INSIDE", ignoreCase = true)
+                                    val isMutedSilent = evtSnap.child("muted_silent").getValue(Boolean::class.java) == true ||
+                                        !zoneAlertsEnabled || !zoneActive || !devAlertsEnabled
                                     val transitionName = when {
+                                        isInitialEvt -> "ALREADY_INSIDE"
                                         transition.contains("ENTER", ignoreCase = true) || transition.equals("IN", ignoreCase = true) -> "ENTERED"
                                         transition.contains("DWELL", ignoreCase = true) -> "DWELLING"
                                         else -> "EXITED"
                                     }
+                                    val normalizedLatch = if (transitionName == "ALREADY_INSIDE") "ENTERED" else transitionName
                                     val targetName = evtSnap.child("target_name").getValue(String::class.java) ?: fallbackDevName
                                     val zoneName = evtSnap.child("zone_name").getValue(String::class.java) ?: fallbackZoneName
 
@@ -1949,16 +1961,18 @@ class TrackingService : Service() {
                                     val zoneIdKey = FirebaseComm.sanitizePathKey(zoneId)
                                     val fcmKey = "FCM_ZONE_STATE_${targetKey}_${zoneIdKey}"
                                     val lastState = prefs.getString(fcmKey, null)
-                                    if (lastState != null && lastState.equals(transitionName, ignoreCase = true)) continue
-                                    prefs.edit().putString(fcmKey, transitionName).apply()
+                                    if (lastState != null && lastState.equals(normalizedLatch, ignoreCase = true)) continue
+                                    prefs.edit().putString(fcmKey, normalizedLatch).apply()
 
-                                    AlertManager.showGeofenceNotification(
-                                        applicationContext,
-                                        zoneName,
-                                        transitionName,
-                                        targetName,
-                                        if (ts > 0L) ts else System.currentTimeMillis()
-                                    )
+                                    if (!isMutedSilent) {
+                                        AlertManager.showGeofenceNotification(
+                                            applicationContext,
+                                            zoneName,
+                                            transitionName,
+                                            targetName,
+                                            if (ts > 0L) ts else System.currentTimeMillis()
+                                        )
+                                    }
                                     db.saveGeofenceLog(targetCode, targetName, zoneId, zoneName, transitionName)
                                 }
                             }

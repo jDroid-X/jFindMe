@@ -122,6 +122,12 @@ object RegistryManager {
     const val KEY_GEOFENCE_LATCH_ENABLED      = "pref_geofence_latch_enabled"
     const val KEY_GEOFENCE_LOCAL_NOTIF_ENABLED = "pref_geofence_local_notif_enabled"
     const val KEY_GEOFENCE_FCM_RELAY_ENABLED   = "pref_geofence_fcm_relay_enabled"
+    const val KEY_USE_RTDB_V2_PIPELINE         = "pref_use_rtdb_v2_pipeline"
+    const val KEY_ZONE_RETENTION_DAYS          = "pref_zone_retention_days"
+    const val DEFAULT_ZONE_RETENTION_DAYS      = 30
+    const val KEY_GEOFENCE_DWELL_DURATION_MS   = "pref_geofence_dwell_duration_ms"
+    const val DEFAULT_GEOFENCE_DWELL_DURATION_MS = 300000L // 5 minutes
+    const val KEY_GEOFENCE_SILENT_WHEN_PAUSED  = "pref_geofence_silent_when_paused"
     const val KEY_GEOFENCE_SNAP_CENTER_ENABLED = "pref_geofence_snap_center_enabled"
     const val KEY_GEOFENCE_RESPONSIVENESS_MS   = "pref_geofence_responsiveness_ms"
     const val KEY_GEOFENCE_DWELL_EDGE_MARGIN_M = "pref_geofence_dwell_edge_margin_m"
@@ -298,6 +304,21 @@ object RegistryManager {
     const val KEY_ANTI_JUMP_CONFIRM_RADIUS_M = "anti_jump_confirm_radius_m"
     const val DEFAULT_ANTI_JUMP_CONFIRM_RADIUS_M = 300.0f
 
+    const val KEY_ANTI_JUMP_CONFIRM_WINDOW_SEC = "anti_jump_confirm_window_sec"
+    const val DEFAULT_ANTI_JUMP_CONFIRM_WINDOW_SEC = 180
+
+    const val KEY_GPS_PROMPT_COOLDOWN_MINS = "gps_prompt_cooldown_mins"
+    const val DEFAULT_GPS_PROMPT_COOLDOWN_MINS = 60
+
+    const val KEY_GPS_RESUME_GRACE_MS = "gps_resume_grace_ms"
+    const val DEFAULT_GPS_RESUME_GRACE_MS = 1500
+
+    const val KEY_ONLINE_ACK_FRESH_MINS = "online_ack_fresh_mins"
+    const val DEFAULT_ONLINE_ACK_FRESH_MINS = 15
+
+    const val KEY_NODE_AUTH_COOLDOWN_SEC = "node_auth_cooldown_sec"
+    const val DEFAULT_NODE_AUTH_COOLDOWN_SEC = 15
+
     const val KEY_DEVICE_CORRESPONDING_GROUP    = "device_corresponding_group"
     // [Variables] DEFAULT_DEVICE_CORRESPONDING_GROUP | [Constants] KEY_DEVICE_CORRESPONDING_GROUP | [Dependencies] SharedPreferences, Context | [Integration Points] DatabaseHelper, SettingsModel, FamilyFriendsViewModel
     const val DEFAULT_DEVICE_CORRESPONDING_GROUP = ""
@@ -366,10 +387,10 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
     const val DEFAULT_FALLBACK_OWNER_ID = "OWNER_001"
 
     // 🌐 Geofence Sentinel Default Values (Min, Mid, Max)
-    const val DEFAULT_GEOFENCE_JITTER_DEBOUNCE_MS = 15000L // 15 seconds (Balanced Mid)
-    const val MIN_GEOFENCE_JITTER_DEBOUNCE_MS     = 5000L  // 5 seconds (Min)
-    const val MID_GEOFENCE_JITTER_DEBOUNCE_MS     = 15000L // 15 seconds (Mid)
-    const val MAX_GEOFENCE_JITTER_DEBOUNCE_MS     = 60000L // 60 seconds (Max)
+    const val DEFAULT_GEOFENCE_JITTER_DEBOUNCE_MS = 120000L // 2 minutes (Balanced Mid, locked SOP G2)
+    const val MIN_GEOFENCE_JITTER_DEBOUNCE_MS     = 5000L   // 5 seconds (Min)
+    const val MID_GEOFENCE_JITTER_DEBOUNCE_MS     = 120000L // 2 minutes (Mid)
+    const val MAX_GEOFENCE_JITTER_DEBOUNCE_MS     = 300000L // 5 minutes (Max)
     const val DEFAULT_GEOFENCE_RESPONSIVENESS_MS  = 60000L // 60 seconds hardware batching
     const val DEFAULT_GEOFENCE_DWELL_EDGE_MARGIN_M = 150.0 // 150m polygon dwell margin
     const val DEFAULT_GEOFENCE_CATCHUP_WINDOW_MS  = 60000L // 60s parent alert catch-up window
@@ -769,6 +790,34 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
 
     @JvmStatic fun setGeofenceFcmRelayEnabled(context: Context, enabled: Boolean) {
         putBoolean(context, KEY_GEOFENCE_FCM_RELAY_ENABLED, enabled)
+    }
+
+    @JvmStatic fun isRtdbV2PipelineEnabled(context: Context): Boolean =
+        getBoolean(context, KEY_USE_RTDB_V2_PIPELINE, false)
+
+    @JvmStatic fun setRtdbV2PipelineEnabled(context: Context, enabled: Boolean) {
+        putBoolean(context, KEY_USE_RTDB_V2_PIPELINE, enabled)
+    }
+
+    @JvmStatic fun getZoneRetentionDays(context: Context): Int =
+        getInt(context, KEY_ZONE_RETENTION_DAYS, DEFAULT_ZONE_RETENTION_DAYS).coerceAtLeast(1)
+
+    @JvmStatic fun setZoneRetentionDays(context: Context, days: Int) {
+        putInt(context, KEY_ZONE_RETENTION_DAYS, days.coerceAtLeast(1))
+    }
+
+    @JvmStatic fun getGeofenceDwellDurationMs(context: Context): Long =
+        getLong(context, KEY_GEOFENCE_DWELL_DURATION_MS, DEFAULT_GEOFENCE_DWELL_DURATION_MS).coerceIn(60000L, 3600000L)
+
+    @JvmStatic fun setGeofenceDwellDurationMs(context: Context, ms: Long) {
+        putLong(context, KEY_GEOFENCE_DWELL_DURATION_MS, ms.coerceIn(60000L, 3600000L))
+    }
+
+    @JvmStatic fun isGeofenceSilentWhenPaused(context: Context): Boolean =
+        getBoolean(context, KEY_GEOFENCE_SILENT_WHEN_PAUSED, true)
+
+    @JvmStatic fun setGeofenceSilentWhenPaused(context: Context, enabled: Boolean) {
+        putBoolean(context, KEY_GEOFENCE_SILENT_WHEN_PAUSED, enabled)
     }
 
     @JvmStatic fun isGeofenceSnapCenterEnabled(context: Context): Boolean =
@@ -1678,6 +1727,76 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
         putFloat(context, KEY_ANTI_JUMP_CONFIRM_RADIUS_M, clamped)
         try {
             com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).setDynamicConfig(KEY_ANTI_JUMP_CONFIRM_RADIUS_M, clamped.toString(), "Universal anti-jump consecutive confirmation radius (m)")
+        } catch (_: Exception) { }
+    }
+
+    @JvmStatic
+    fun getAntiJumpConfirmWindowSec(context: Context): Int {
+        return getInt(context, KEY_ANTI_JUMP_CONFIRM_WINDOW_SEC, DEFAULT_ANTI_JUMP_CONFIRM_WINDOW_SEC).coerceIn(30, 900)
+    }
+
+    @JvmStatic
+    fun setAntiJumpConfirmWindowSec(context: Context, seconds: Int) {
+        val clamped = seconds.coerceIn(30, 900)
+        putInt(context, KEY_ANTI_JUMP_CONFIRM_WINDOW_SEC, clamped)
+        try {
+            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).setDynamicConfig(KEY_ANTI_JUMP_CONFIRM_WINDOW_SEC, clamped.toString(), "Universal anti-jump confirmation time window (s)")
+        } catch (_: Exception) { }
+    }
+
+    @JvmStatic
+    fun getGpsPromptCooldownMins(context: Context): Int {
+        return getInt(context, KEY_GPS_PROMPT_COOLDOWN_MINS, DEFAULT_GPS_PROMPT_COOLDOWN_MINS).coerceIn(5, 1440)
+    }
+
+    @JvmStatic
+    fun setGpsPromptCooldownMins(context: Context, mins: Int) {
+        val clamped = mins.coerceIn(5, 1440)
+        putInt(context, KEY_GPS_PROMPT_COOLDOWN_MINS, clamped)
+        try {
+            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).setDynamicConfig(KEY_GPS_PROMPT_COOLDOWN_MINS, clamped.toString(), "GPS-off prompt cooldown across restarts (mins)")
+        } catch (_: Exception) { }
+    }
+
+    @JvmStatic
+    fun getGpsResumeGraceMs(context: Context): Int {
+        return getInt(context, KEY_GPS_RESUME_GRACE_MS, DEFAULT_GPS_RESUME_GRACE_MS).coerceIn(200, 10000)
+    }
+
+    @JvmStatic
+    fun setGpsResumeGraceMs(context: Context, ms: Int) {
+        val clamped = ms.coerceIn(200, 10000)
+        putInt(context, KEY_GPS_RESUME_GRACE_MS, clamped)
+        try {
+            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).setDynamicConfig(KEY_GPS_RESUME_GRACE_MS, clamped.toString(), "OEM cold-boot/deep-sleep GNSS grace re-check delay (ms)")
+        } catch (_: Exception) { }
+    }
+
+    @JvmStatic
+    fun getOnlineAckFreshMins(context: Context): Int {
+        return getInt(context, KEY_ONLINE_ACK_FRESH_MINS, DEFAULT_ONLINE_ACK_FRESH_MINS).coerceIn(5, 120)
+    }
+
+    @JvmStatic
+    fun setOnlineAckFreshMins(context: Context, mins: Int) {
+        val clamped = mins.coerceIn(5, 120)
+        putInt(context, KEY_ONLINE_ACK_FRESH_MINS, clamped)
+        try {
+            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).setDynamicConfig(KEY_ONLINE_ACK_FRESH_MINS, clamped.toString(), "Online RTDB ACK freshness & Watchdog liveness window (mins)")
+        } catch (_: Exception) { }
+    }
+
+    @JvmStatic
+    fun getNodeAuthCooldownSec(context: Context): Int {
+        return getInt(context, KEY_NODE_AUTH_COOLDOWN_SEC, DEFAULT_NODE_AUTH_COOLDOWN_SEC).coerceIn(5, 300)
+    }
+
+    @JvmStatic
+    fun setNodeAuthCooldownSec(context: Context, seconds: Int) {
+        val clamped = seconds.coerceIn(5, 300)
+        putInt(context, KEY_NODE_AUTH_COOLDOWN_SEC, clamped)
+        try {
+            com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context).setDynamicConfig(KEY_NODE_AUTH_COOLDOWN_SEC, clamped.toString(), "Single-flight node FirebaseAuth cooldown & retry delay (s)")
         } catch (_: Exception) { }
     }
 

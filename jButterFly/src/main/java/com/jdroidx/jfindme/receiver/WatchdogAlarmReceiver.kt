@@ -19,7 +19,9 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
         private const val TAG = "WatchdogAlarmReceiver"
         const val ACTION_WATCHDOG_HEARTBEAT = "com.jdroidx.jfindme.action.WATCHDOG_HEARTBEAT"
 
-        private const val SERVICE_STALE_MS = 15L * 60L * 1000L
+        private fun getServiceStaleMs(context: Context): Long {
+            return com.jdroidx.jfindme.utils.RegistryManager.getOnlineAckFreshMins(context) * 60_000L
+        }
 
         @JvmStatic
         fun isTrackingServiceRunning(context: Context): Boolean {
@@ -44,7 +46,7 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
             val lastTick = TrackingService.lastServiceTickEpoch
             // Never assume a service that has not ticked yet is healthy; allow fallback pulses to run.
             if (lastTick <= 0L) return false
-            return (System.currentTimeMillis() - lastTick) < SERVICE_STALE_MS
+            return (System.currentTimeMillis() - lastTick) < getServiceStaleMs(context)
         }
     }
 
@@ -74,8 +76,11 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
             val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
             val lastAckEpoch = prefs.getLong(com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.PREF_LAST_ONLINE_PING_EPOCH, 0L)
             val ackStaleMs = if (lastAckEpoch <= 0L) Long.MAX_VALUE else (System.currentTimeMillis() - lastAckEpoch)
-            val isAckStale15m = ackStaleMs >= SERVICE_STALE_MS
-            if (isAckStale15m) {
+            val ackFreshMins = com.jdroidx.jfindme.utils.RegistryManager.getOnlineAckFreshMins(context)
+            val serviceStaleMs = ackFreshMins * 60_000L
+            val fallbackStealthMins = com.jdroidx.jfindme.utils.RegistryManager.getStealthChildPowerSaveMins(context)
+            val isAckStale = ackStaleMs >= serviceStaleMs
+            if (isAckStale) {
                 SystemLogger.w(TAG, "TrackingService DEAD & last online ACK stale (${if (lastAckEpoch <= 0L) "never" else "${ackStaleMs / 60_000L}m"}). Forcing immediate stealth pulse.")
                 try {
                     asyncPulseDispatched = true
@@ -85,7 +90,7 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
                     finishPending()
                 }
             } else {
-                SystemLogger.w(TAG, "TrackingService DEAD but ACK fresh (${ackStaleMs / 60_000L}m < 15m). Checking stealth catch-up & reviving service...")
+                SystemLogger.w(TAG, "TrackingService DEAD but ACK fresh (${ackStaleMs / 60_000L}m < ${ackFreshMins}m). Checking stealth catch-up & reviving service...")
                 try {
                     asyncPulseDispatched = true
                     com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.triggerCatchUpIfOverdue(context, "WATCHDOG") { finishPending() }
@@ -110,12 +115,12 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
                             com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.executeStealthPulseWithWakeLock(context) { finishPending() }
                         }
                     } catch (_: Exception) { finishPending() }
-                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context, 15L)
+                    com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context, fallbackStealthMins)
                 }
             } else {
                 // Android 14+ (API 34+): Do not restart location FGS from background receiver (OS strips location access).
-                // Keep 15-min StealthAlarmSentinel cadence active instead.
-                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context, 15L)
+                // Keep configurable recovery StealthAlarmSentinel cadence active instead.
+                com.jdroidx.jfindme.service.StealthAlarmSentinelEngine.scheduleNextStealthPulse(context, fallbackStealthMins)
             }
         } else if (!isTrackingServiceHealthy(context)) {
             SystemLogger.w(TAG, "TrackingService is running but stale (lastTick=${TrackingService.lastServiceTickEpoch}). Firing catch-up stealth pulse.")

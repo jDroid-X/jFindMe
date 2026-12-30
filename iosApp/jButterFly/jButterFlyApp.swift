@@ -5,9 +5,12 @@ import SwiftUI
 
 @main
 struct jButterFlyApp: App {
+    @StateObject private var locationEngine = LocationPermissionEngine.shared
+
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .environmentObject(locationEngine)
         }
     }
 }

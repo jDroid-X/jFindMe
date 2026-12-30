@@ -99,7 +99,7 @@
     </label>
     <label style="display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--border);border-radius:8px;margin-bottom:14px;cursor:pointer;">
       <input type="radio" name="targetOs" value="ios" id="opt-ios" />
-      <span><strong>iOS</strong> (iPhone / iPad — .ipa / TestFlight)</span>
+      <span><strong>iOS</strong> (iPhone / iPad — Instant Web App / PWA)</span>
     </label>
     <p id="dialog-msg" class="note" style="margin-top:0;margin-bottom:14px;"></p>
     <div style="display:flex;gap:10px;">
@@ -111,8 +111,7 @@
   <script>
     (function () {
       const ANDROID_APK_URL = "https://media.githubusercontent.com/media/jDroid-X/jButterfly/main/jButterFly/jButterFly.apk";
-      const IOS_MANIFEST_URL = "https://raw.githubusercontent.com/jDroid-X/jButterfly/main/jButterFly_iOS/manifest.plist";
-      const IOS_OTA_URL = "itms-services://?action=download-manifest&url=" + encodeURIComponent(IOS_MANIFEST_URL);
+      const IOS_PWA_URL = "./pwa.html" + (window.location.search || "");
       const IOS_TESTFLIGHT_URL = "";
 
       const ua = navigator.userAgent || "";
@@ -139,8 +138,8 @@
           dialogMsg.className = "note";
           dialogMsg.textContent = IOS_TESTFLIGHT_URL
             ? "Ready to install jButterFly for iOS via TestFlight."
-            : "Ready to install jButterFly for iOS via Apple OTA (manifest.plist -> GitHub jButterFly_iOS). Open in Safari on iPhone/iPad.";
-          startBtn.textContent = "Install on iOS";
+            : "Opens jButterFly Instant Web App (PWA) for iPhone/iPad. Tap Share → Add to Home Screen in Safari to install.";
+          startBtn.textContent = "Open iOS Web App";
         } else {
           dialogMsg.className = "note";
           dialogMsg.textContent = "Ready to download jButterFly.apk for Android from GitHub.";
@@ -160,7 +159,7 @@
       cancelBtn.addEventListener("click", function () { dialog.close(); });
       startBtn.addEventListener("click", function () {
         if (optIos.checked) {
-          window.location.href = IOS_TESTFLIGHT_URL || IOS_OTA_URL;
+          window.location.href = IOS_TESTFLIGHT_URL || IOS_PWA_URL;
         } else {
           window.location.href = ANDROID_APK_URL;
         }

@@ -225,14 +225,16 @@ class GeofenceHelper(private val context: Context) {
     fun syncRegisteredGeofences(
         activeZones: List<com.jdroidx.jfindme.data.model.SafeZoneModel>,
         identity: String?,
-        initialTriggerEnter: Boolean = false
+        initialTriggerEnter: Boolean = true
     ) {
         val prefs = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
         val prevIds = prefs.getStringSet(PREF_REGISTERED_GEOFENCE_IDS, emptySet())?.toSet() ?: emptySet()
         val desiredIds = mutableSetOf<String>()
 
         for (zone in activeZones) {
-            if (!zone.isZoneActive) continue
+            if (!zone.isZoneActive) {
+                SystemLogger.i(TAG, "syncRegisteredGeofences: Zone ${zone.zoneId} paused (isZoneActive=false) — registering for silent Inbox/Live Map logging (G6).")
+            }
             if (!isLocationValidForGeofence(context, zone.lat, zone.lng, null)) {
                 SystemLogger.w(TAG, "syncRegisteredGeofences: Skipping invalid zone coordinates for ${zone.zoneId} (${zone.lat}, ${zone.lng})")
                 continue

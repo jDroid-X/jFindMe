@@ -163,17 +163,7 @@ object OEMPowerWhitelistManager {
 
     @JvmStatic
     fun isAggressiveOem(): Boolean {
-        val m = getNormalizedManufacturer()
-        val b = getNormalizedBrand()
-        return m.contains("xiaomi") || b.contains("redmi") || b.contains("poco") ||
-               m.contains("realme") || m.contains("oppo") || m.contains("oneplus") ||
-               m.contains("vivo") || b.contains("iqoo") ||
-               m.contains("huawei") || b.contains("honor") ||
-               m.contains("samsung") || m.contains("asus") ||
-               m.contains("transsion") || b.contains("infinix") || b.contains("tecno") || b.contains("itel") ||
-               m.contains("lenovo") || m.contains("motorola") || b.contains("moto") ||
-               m.contains("hmd") || b.contains("nokia") || m.contains("sony") ||
-               m.contains("meizu") || m.contains("zte") || m.contains("nothing")
+        return com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isAggressiveOemBrand
     }
 
     @JvmStatic
@@ -247,30 +237,29 @@ object OEMPowerWhitelistManager {
 
     @JvmStatic
     fun getBrandInstructions(): String {
-        val m = getNormalizedManufacturer()
-        val b = getNormalizedBrand()
+        val gw = com.jdroidx.jfindme.platform.PlatformCompatibilityGateway
         return when {
-            m.contains("xiaomi") || b.contains("redmi") || b.contains("poco") ->
+            gw.isXiaomi ->
                 "1. Turn ON 'Autostart' for jFindMe in Security.\n2. Set Battery Saver to 'No restrictions'.\n3. Turn OFF 'Pause app activity if unused' & Lock app in Recents."
-            m.contains("realme") || m.contains("oppo") || m.contains("oneplus") ->
+            gw.isRealme || gw.isOppo || gw.isOnePlus ->
                 "1. Turn ON 'Allow auto-launch' for jFindMe.\n2. Set Battery usage to 'Allow background activity'.\n3. Turn OFF 'Pause app activity if unused' & Lock app in Recents."
-            m.contains("vivo") || b.contains("iqoo") ->
+            gw.isVivo ->
                 "1. Turn ON 'High background power' for jFindMe.\n2. Add jFindMe to Autostart list.\n3. Turn OFF 'Pause app activity if unused' & Lock app in Recents."
-            m.contains("samsung") ->
+            gw.isSamsung ->
                 "1. Add jFindMe to 'Never sleeping apps'.\n2. Set Battery usage to 'Unrestricted'.\n3. Turn OFF 'Pause app activity if unused'."
-            m.contains("huawei") || b.contains("honor") ->
+            gw.isHuawei || gw.isHonor ->
                 "1. Set App Launch to 'Manage manually' (Enable Auto-launch & Run in background).\n2. Turn OFF 'Pause app activity if unused'."
-            m.contains("asus") ->
+            gw.isAsus ->
                 "1. Open Mobile Manager -> Turn ON Auto-Start for jFindMe."
-            m.contains("transsion") || b.contains("infinix") || b.contains("tecno") || b.contains("itel") ->
+            gw.isTranssion ->
                 "1. In Phone Master -> Turn ON 'Auto-run' in Power Marathon."
-            m.contains("lenovo") || m.contains("motorola") || b.contains("moto") ->
+            gw.isLenovo || gw.isMotorola ->
                 "1. Set Battery usage to 'Unrestricted'.\n2. Enable Background / Auto-start in Battery optimization."
-            m.contains("hmd") || b.contains("nokia") ->
+            gw.isNokia ->
                 "1. Disable Evenwell Power Saver / Background activity manager for jFindMe.\n2. Set Battery to 'Unrestricted'."
-            m.contains("sony") ->
+            gw.isSony ->
                 "1. Exclude jFindMe from Sony STAMINA mode.\n2. Set Battery usage to 'Unrestricted'."
-            m.contains("meizu") || m.contains("zte") || m.contains("nothing") ->
+            gw.isMeizu || gw.isZte || gw.isNothing ->
                 "1. Allow Background Running & Auto-launch in Security/Battery.\n2. Set Battery usage to 'Unrestricted'."
             else ->
                 "1. Set Battery Usage to 'Unrestricted'.\n2. Turn OFF battery saver restrictions for jFindMe."
@@ -343,7 +332,17 @@ object OEMPowerWhitelistManager {
             Intent().setComponent(ComponentName("com.evenwell.powersaving.g3", "com.evenwell.powersaving.g3.PowerSavingMainActivity")),
 
             // Sony STAMINA Mode
-            Intent().setComponent(ComponentName("com.sonymobile.superstamina", "com.sonymobile.superstamina.xperiax_stamina.StaminaActivity"))
+            Intent().setComponent(ComponentName("com.sonymobile.superstamina", "com.sonymobile.superstamina.xperiax_stamina.StaminaActivity")),
+
+            // Meizu (Flyme Security)
+            Intent().setComponent(ComponentName("com.meizu.safe", "com.meizu.safe.security.SHOW_APPSEC")),
+            Intent().setComponent(ComponentName("com.meizu.safe", "com.meizu.safe.permission.SmartBGActivity")),
+
+            // ZTE / Nubia / RedMagic
+            Intent().setComponent(ComponentName("com.zte.heartyservice", "com.zte.heartyservice.setting.ClearAppSettingsActivity")),
+
+            // Nothing OS
+            Intent().setComponent(ComponentName("com.nothing.smartcenter", "com.nothing.smartcenter.settings.BackgroundActivity"))
         )
 
         // Dynamically inject custom configured OEM intents from RegistryManager (Zero Hardcode Standard)

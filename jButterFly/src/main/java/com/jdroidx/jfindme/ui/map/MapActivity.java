@@ -3317,10 +3317,11 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
 
     private static final String PREF_LAST_GPS_PROMPT_EPOCH = "last_gps_off_prompt_epoch";
     private boolean isGpsPromptActive = false;
-    private static final long GPS_PROMPT_COOLDOWN_MS = 60 * 60 * 1000L; // 1 hour cooldown across process restarts
 
     private void validateLocationHardwareStatus() {
         android.content.SharedPreferences sysPrefs = getSharedPreferences("system_registry", MODE_PRIVATE);
+        long gpsPromptCooldownMs = com.jdroidx.jfindme.utils.RegistryManager.getGpsPromptCooldownMins(this) * 60_000L;
+        long gpsResumeGraceMs = com.jdroidx.jfindme.utils.RegistryManager.getGpsResumeGraceMs(this);
         // Universal check: use master Location Services switch (API 28+ isLocationEnabled) instead of GPS_PROVIDER alone
         if (com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isLocationServicesEnabledCompat(this)) {
             if (sysPrefs.getLong(PREF_LAST_GPS_PROMPT_EPOCH, 0L) != 0L) {
@@ -3330,10 +3331,10 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         }
         long now = System.currentTimeMillis();
         long lastPrompt = sysPrefs.getLong(PREF_LAST_GPS_PROMPT_EPOCH, 0L);
-        if (isGpsPromptActive || (lastPrompt > 0L && (now - lastPrompt) < GPS_PROMPT_COOLDOWN_MS)) {
+        if (isGpsPromptActive || (lastPrompt > 0L && (now - lastPrompt) < gpsPromptCooldownMs)) {
             return;
         }
-        // 1.5s OEM cold-boot / deep-sleep grace re-check (prevents false prompts while GNSS HAL resumes on ColorOS/MIUI/Samsung)
+        // OEM cold-boot / deep-sleep grace re-check (prevents false prompts while GNSS HAL resumes on any OEM)
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
             if (isFinishing() || isDestroyed()) return;
             if (com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isLocationServicesEnabledCompat(this)) {
@@ -3342,7 +3343,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
             }
             long recheckNow = System.currentTimeMillis();
             long recheckLast = sysPrefs.getLong(PREF_LAST_GPS_PROMPT_EPOCH, 0L);
-            if (isGpsPromptActive || (recheckLast > 0L && (recheckNow - recheckLast) < GPS_PROMPT_COOLDOWN_MS)) {
+            if (isGpsPromptActive || (recheckLast > 0L && (recheckNow - recheckLast) < gpsPromptCooldownMs)) {
                 return;
             }
             isGpsPromptActive = true;
@@ -3363,7 +3364,7 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
                 .setCancelable(true)
                 .create();
             showSafeDialog(dialog);
-        }, 1500L);
+        }, gpsResumeGraceMs);
     }
  
     private void updateRadarScanner(List<UserLocation> locations) {

@@ -33,7 +33,22 @@ object PlatformCompatibilityGateway {
     private const val TAG = "PlatformCompatGateway"
     private val backgroundExecutor = Executors.newSingleThreadExecutor()
 
-    // ─── ANDROID OS API LEVEL FACADES ─────────────────────────────────────────
+    // ─── ANDROID OS API LEVEL FACADES (API 14–36) ───────────────────────────────
+
+    val isIceCreamSandwichOrHigher: Boolean
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.ICE_CREAM_SANDWICH // API 14
+
+    val isKitKatOrHigher: Boolean
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT // API 19
+
+    val isLollipopOrHigher: Boolean
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP // API 21
+
+    val isMarshmallowOrHigher: Boolean
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M // API 23
+
+    val isNougatOrHigher: Boolean
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N // API 24
 
     val isOreoOrHigher: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O // API 26
@@ -116,6 +131,25 @@ object PlatformCompatibilityGateway {
 
     val isNokia: Boolean
         get() = normalizedManufacturer.contains("nokia") || normalizedManufacturer.contains("hmd")
+
+    val isMeizu: Boolean
+        get() = normalizedManufacturer.contains("meizu") || normalizedBrand.contains("meizu")
+
+    val isZte: Boolean
+        get() = normalizedManufacturer.contains("zte") || normalizedBrand.contains("nubia") || normalizedBrand.contains("redmagic")
+
+    val isNothing: Boolean
+        get() = normalizedManufacturer.contains("nothing") || normalizedBrand.contains("nothing") || normalizedBrand.contains("cmf")
+
+    /**
+     * SSOT aggregate check for OEMs known to enforce proprietary background task killers.
+     * Consumed by OEMPowerWhitelistManager so brand detection is never duplicated.
+     */
+    val isAggressiveOemBrand: Boolean
+        get() = isXiaomi || isRealme || isOppo || isOnePlus || isVivo ||
+                isHuawei || isHonor || isSamsung || isAsus || isTranssion ||
+                isLenovo || isMotorola || isNokia || isSony ||
+                isMeizu || isZte || isNothing
 
     /**
      * Cross-platform check: Returns false on Android runtime, but allows polymorphic routing for remote peer data.

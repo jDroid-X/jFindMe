@@ -75,18 +75,45 @@ class FCMService : FirebaseMessagingService() {
                             }
                         }
 
+                        val isInitialEvt = data["is_initial"]?.equals("true", ignoreCase = true) == true
+                        val isMutedSilent = data["muted_silent"]?.equals("true", ignoreCase = true) == true
+                        val eventId = data["event_id"]?.trim().orEmpty()
+                        val displayState = if (isInitialEvt && currentFcmState == "ENTERED") "ALREADY_INSIDE" else currentFcmState
+                        val normalizedLatch = if (displayState == "ALREADY_INSIDE") "ENTERED" else currentFcmState
                         val evtTs = data["timestamp"]?.toLongOrNull() ?: System.currentTimeMillis()
-                        if (lastFcmState != null && lastFcmState.equals(currentFcmState, ignoreCase = true)) {
-                            SystemLogger.i(TAG, "FCM_GEOFENCE_DORMANT: Zone '$zoneName' already in state '$currentFcmState'. Muting notification.")
+                        val lastSeenEventId = if (eventId.isNotBlank()) prefs.getString("FCM_LAST_EVENT_ID_${targetKey}_${zoneIdKey}", null) else null
+                        if (eventId.isNotBlank() && eventId == lastSeenEventId) {
+                            SystemLogger.i(TAG, "FCM_GEOFENCE_DUP_EVENT_ID: '$eventId' already processed. Skipping.")
+                        } else if (lastFcmState != null && lastFcmState.equals(normalizedLatch, ignoreCase = true)) {
+                            SystemLogger.i(TAG, "FCM_GEOFENCE_DORMANT: Zone '$zoneName' already in state '$normalizedLatch'. Muting notification.")
                         } else {
-                            prefs.edit().putString(fcmKey, currentFcmState).apply()
-                            if (zoneName.isNotBlank() && avatarName.isNotBlank()) {
-                                AlertManager.showGeofenceNotification(applicationContext, zoneName, currentFcmState, avatarName, evtTs)
-                            } else {
-                                AlertManager.showGeofenceNotification(applicationContext, body)
+                            val editor = prefs.edit().putString(fcmKey, normalizedLatch)
+                            if (eventId.isNotBlank()) {
+                                editor.putString("FCM_LAST_EVENT_ID_${targetKey}_${zoneIdKey}", eventId)
+                            }
+                            editor.apply()
+                            if (!isMutedSilent) {
+                                if (zoneName.isNotBlank() && avatarName.isNotBlank()) {
+                                    AlertManager.showGeofenceNotification(applicationContext, zoneName, displayState, avatarName, evtTs)
+                                } else {
+                                    AlertManager.showGeofenceNotification(applicationContext, body)
+                                }
                             }
                             com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(applicationContext)
-                                .saveGeofenceLog(rawTarget, avatarName.ifBlank { rawTarget }, rawZoneId, zoneName.ifBlank { rawZoneId }, currentFcmState, 0.0, 0.0, evtTs)
+                                .saveGeofenceLog(rawTarget, avatarName.ifBlank { rawTarget }, rawZoneId, zoneName.ifBlank { rawZoneId }, displayState, 0.0, 0.0, evtTs)
+                            if (eventId.isNotBlank() && selfId.isNotBlank()) {
+                                try {
+                                    FirebaseComm.getEventAckRef(eventId, selfId).setValue(
+                                        mapOf(
+                                            "received_at_ms" to System.currentTimeMillis(),
+                                            "channel" to "FCM",
+                                            "muted_silent" to isMutedSilent
+                                        )
+                                    )
+                                } catch (ackErr: Exception) {
+                                    SystemLogger.w(TAG, "EVENT_ACK_WRITE_SKIPPED: ${ackErr.message}")
+                                }
+                            }
                         }
                     }
                     "GEOFENCE_ASSIGNMENT" -> {

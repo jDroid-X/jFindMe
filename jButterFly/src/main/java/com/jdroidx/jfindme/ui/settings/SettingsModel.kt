@@ -55,6 +55,11 @@ data class SettingsModel(
     var antiJumpMaxSpeedMps: Float = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_ANTI_JUMP_MAX_SPEED_MPS,
     var antiJumpCoarseAccuracyMeters: Float = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_ANTI_JUMP_COARSE_ACCURACY_M,
     var antiJumpConfirmRadiusMeters: Float = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_ANTI_JUMP_CONFIRM_RADIUS_M,
+    var antiJumpConfirmWindowSec: Int = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_ANTI_JUMP_CONFIRM_WINDOW_SEC,
+    var gpsPromptCooldownMins: Int = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_GPS_PROMPT_COOLDOWN_MINS,
+    var gpsResumeGraceMs: Int = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_GPS_RESUME_GRACE_MS,
+    var onlineAckFreshMins: Int = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_ONLINE_ACK_FRESH_MINS,
+    var nodeAuthCooldownSec: Int = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_NODE_AUTH_COOLDOWN_SEC,
     // [Variables] deviceCorrespondingGroup | [Constants] RegistryManager | [Dependencies] SharedPreferences | [Integration Points] SettingsActivity, DatabaseHelper
     var deviceCorrespondingGroup: String = "",
 
@@ -165,6 +170,11 @@ class SettingsController(private val context: Context) {
                 com.jdroidx.jfindme.utils.RegistryManager.KEY_ANTI_JUMP_CONFIRM_RADIUS_M,
                 com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_ANTI_JUMP_CONFIRM_RADIUS_M
             ),
+            antiJumpConfirmWindowSec = com.jdroidx.jfindme.utils.RegistryManager.getAntiJumpConfirmWindowSec(context),
+            gpsPromptCooldownMins = com.jdroidx.jfindme.utils.RegistryManager.getGpsPromptCooldownMins(context),
+            gpsResumeGraceMs = com.jdroidx.jfindme.utils.RegistryManager.getGpsResumeGraceMs(context),
+            onlineAckFreshMins = com.jdroidx.jfindme.utils.RegistryManager.getOnlineAckFreshMins(context),
+            nodeAuthCooldownSec = com.jdroidx.jfindme.utils.RegistryManager.getNodeAuthCooldownSec(context),
             deviceCorrespondingGroup = prefs.getString("device_corresponding_group", "")?.takeIf { !it.equals("UNIVERSAL_FLEET", true) && !it.equals("DEFAULT_GROUP", true) } ?: com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context),
 
             // Section 9: Cloud Spark & Failover Closed-Loop Sentinel
@@ -288,6 +298,11 @@ class SettingsController(private val context: Context) {
             putFloat(com.jdroidx.jfindme.utils.RegistryManager.KEY_ANTI_JUMP_MAX_SPEED_MPS, model.antiJumpMaxSpeedMps)
             putFloat(com.jdroidx.jfindme.utils.RegistryManager.KEY_ANTI_JUMP_COARSE_ACCURACY_M, model.antiJumpCoarseAccuracyMeters)
             putFloat(com.jdroidx.jfindme.utils.RegistryManager.KEY_ANTI_JUMP_CONFIRM_RADIUS_M, model.antiJumpConfirmRadiusMeters)
+            putInt(com.jdroidx.jfindme.utils.RegistryManager.KEY_ANTI_JUMP_CONFIRM_WINDOW_SEC, model.antiJumpConfirmWindowSec)
+            putInt(com.jdroidx.jfindme.utils.RegistryManager.KEY_GPS_PROMPT_COOLDOWN_MINS, model.gpsPromptCooldownMins)
+            putInt(com.jdroidx.jfindme.utils.RegistryManager.KEY_GPS_RESUME_GRACE_MS, model.gpsResumeGraceMs)
+            putInt(com.jdroidx.jfindme.utils.RegistryManager.KEY_ONLINE_ACK_FRESH_MINS, model.onlineAckFreshMins)
+            putInt(com.jdroidx.jfindme.utils.RegistryManager.KEY_NODE_AUTH_COOLDOWN_SEC, model.nodeAuthCooldownSec)
             putString("device_corresponding_group", model.deviceCorrespondingGroup)
 
             // Section 9: Cloud Spark & Failover Closed-Loop Sentinel

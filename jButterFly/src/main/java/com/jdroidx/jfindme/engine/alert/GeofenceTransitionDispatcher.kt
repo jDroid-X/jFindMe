@@ -172,6 +172,34 @@ object GeofenceTransitionDispatcher {
     }
 
     @JvmStatic
+    fun hasLatchState(
+        context: Context,
+        rawZoneId: String,
+        myAgentId: String,
+        myUid: String
+    ): Boolean {
+        val appContext = context.applicationContext
+        val prefs = appContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+        if (prefs.getString("GEOFENCE_LATCH_STATE_${rawZoneId}_${myAgentId}", null) != null) return true
+        return try {
+            val db = DatabaseHelper.getInstance(appContext)
+            db.readableDatabase.rawQuery(
+                "SELECT ${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_CURRENT_STATE} " +
+                "FROM ${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.TABLE_NAME} " +
+                "WHERE ${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_ZONE_ID} = ? " +
+                "AND (${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_IDENTITY_ID} = ? OR ${com.jdroidx.jfindme.data.local.tables.SafeZoneUserMapTable.COL_IDENTITY_ID} = ?) " +
+                "LIMIT 1",
+                arrayOf(rawZoneId, myAgentId, myUid)
+            ).use { c ->
+                c.moveToFirst() && !c.isNull(0) && c.getString(0).isNotBlank()
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @JvmOverloads
+    @JvmStatic
     fun dispatchTransition(
         context: Context,
         rawZoneId: String,
@@ -179,7 +207,10 @@ object GeofenceTransitionDispatcher {
         zoneName: String,
         geofenceTransition: Int,
         triggerLat: Double? = null,
-        triggerLng: Double? = null
+        triggerLng: Double? = null,
+        suppressOsPopup: Boolean = false,
+        isInitialInside: Boolean = false,
+        onComplete: (() -> Unit)? = null
     ) {
         val appContext = context.applicationContext
         val db = DatabaseHelper.getInstance(appContext)
@@ -190,9 +221,10 @@ object GeofenceTransitionDispatcher {
         val myAgentId = prefs.getString("agent_id", null)
             ?: DeviceIdentityHelper.getOrGenerateAgentId(appContext)
 
-        val transitionName = when (geofenceTransition) {
-            Geofence.GEOFENCE_TRANSITION_ENTER -> "ENTERED"
-            Geofence.GEOFENCE_TRANSITION_DWELL -> "DWELLING"
+        val transitionName = when {
+            isInitialInside && geofenceTransition == Geofence.GEOFENCE_TRANSITION_ENTER -> "ALREADY_INSIDE"
+            geofenceTransition == Geofence.GEOFENCE_TRANSITION_ENTER -> "ENTERED"
+            geofenceTransition == Geofence.GEOFENCE_TRANSITION_DWELL -> "DWELLING"
             else -> "EXITED"
         }
         val transitionTag = when (geofenceTransition) {
@@ -207,6 +239,129 @@ object GeofenceTransitionDispatcher {
         }
 
         val cleanZoneId = FirebaseComm.sanitizePathKey(rawZoneId)
+        val cleanHostCodeForCheck = FirebaseComm.sanitizePathKey(
+            db.getSafeZoneCreatorAgentId(cleanZoneId)
+                ?: prefs.getString("agent_id", null)
+                ?: DeviceIdentityHelper.getOrGenerateAgentId(appContext)
+                ?: db.resolveAgentIdLocally(myUid)
+                ?: groupId
+        )
+        val cleanTargetCodeForCheck = FirebaseComm.sanitizePathKey(
+            prefs.getString("agent_id", null)
+                ?: DeviceIdentityHelper.getOrGenerateAgentId(appContext)
+                ?: db.resolveAgentIdLocally(myUid)
+                ?: myUid
+        )
+
+        // 🛡️ G7 REINSTALL / CLEAR-DATA GUARD: Check RTDB last known state before firing ALREADY_INSIDE
+        if (isInitialInside && geofenceTransition == Geofence.GEOFENCE_TRANSITION_ENTER && !groupId.startsWith("LOCAL_SANDBOX")) {
+            FirebaseComm.getGeofencingTargetDeviceRef(cleanHostCodeForCheck, cleanZoneId, cleanTargetCodeForCheck)
+                .child("current_state")
+                .get()
+                .addOnSuccessListener { snap ->
+                    val remoteState = snap.getValue(String::class.java)?.trim()?.uppercase(Locale.ROOT).orEmpty()
+                    if (remoteState == "IN" || remoteState == "DWELL" || remoteState == "ENTERED" || remoteState == "ALREADY_INSIDE") {
+                        val cleanSelfKey = FirebaseComm.sanitizePathKey(myAgentId)
+                        prefs.edit()
+                            .putString("GEOFENCE_LATCH_STATE_${rawZoneId}_${myAgentId}", "ENTERED")
+                            .putString("FCM_ZONE_STATE_${cleanSelfKey}_${cleanZoneId}", "ENTERED")
+                            .apply()
+                        SystemLogger.i(TAG, "GEOFENCE_G7_ALREADY_IN_CLOUD: Suppressed duplicate ALREADY_INSIDE for [$zoneName] (remoteState=$remoteState).")
+                        onComplete?.invoke()
+                    } else {
+                        performDispatchTransition(
+                            appContext = appContext,
+                            db = db,
+                            prefs = prefs,
+                            rawZoneId = rawZoneId,
+                            rawRequestId = rawRequestId,
+                            zoneName = zoneName,
+                            geofenceTransition = geofenceTransition,
+                            triggerLat = triggerLat,
+                            triggerLng = triggerLng,
+                            suppressOsPopup = suppressOsPopup,
+                            isInitialInside = true,
+                            userName = userName,
+                            myUid = myUid,
+                            myAgentId = myAgentId,
+                            transitionName = transitionName,
+                            transitionTag = transitionTag,
+                            groupId = groupId,
+                            cleanZoneId = cleanZoneId
+                        )
+                        onComplete?.invoke()
+                    }
+                }
+                .addOnFailureListener {
+                    // Fail-open when offline so a genuine first-time inside alert is not dropped
+                    performDispatchTransition(
+                        appContext = appContext,
+                        db = db,
+                        prefs = prefs,
+                        rawZoneId = rawZoneId,
+                        rawRequestId = rawRequestId,
+                        zoneName = zoneName,
+                        geofenceTransition = geofenceTransition,
+                        triggerLat = triggerLat,
+                        triggerLng = triggerLng,
+                        suppressOsPopup = suppressOsPopup,
+                        isInitialInside = true,
+                        userName = userName,
+                        myUid = myUid,
+                        myAgentId = myAgentId,
+                        transitionName = transitionName,
+                        transitionTag = transitionTag,
+                        groupId = groupId,
+                        cleanZoneId = cleanZoneId
+                    )
+                    onComplete?.invoke()
+                }
+            return
+        }
+
+        performDispatchTransition(
+            appContext = appContext,
+            db = db,
+            prefs = prefs,
+            rawZoneId = rawZoneId,
+            rawRequestId = rawRequestId,
+            zoneName = zoneName,
+            geofenceTransition = geofenceTransition,
+            triggerLat = triggerLat,
+            triggerLng = triggerLng,
+            suppressOsPopup = suppressOsPopup,
+            isInitialInside = isInitialInside,
+            userName = userName,
+            myUid = myUid,
+            myAgentId = myAgentId,
+            transitionName = transitionName,
+            transitionTag = transitionTag,
+            groupId = groupId,
+            cleanZoneId = cleanZoneId
+        )
+        onComplete?.invoke()
+    }
+
+    private fun performDispatchTransition(
+        appContext: Context,
+        db: DatabaseHelper,
+        prefs: android.content.SharedPreferences,
+        rawZoneId: String,
+        rawRequestId: String,
+        zoneName: String,
+        geofenceTransition: Int,
+        triggerLat: Double?,
+        triggerLng: Double?,
+        suppressOsPopup: Boolean,
+        isInitialInside: Boolean,
+        userName: String,
+        myUid: String,
+        myAgentId: String,
+        transitionName: String,
+        transitionTag: String,
+        groupId: String,
+        cleanZoneId: String
+    ) {
         val now = System.currentTimeMillis()
         val dateFormatted = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(now))
         val timeFormatted = SimpleDateFormat("hh:mm:ss a", Locale.getDefault()).format(Date(now))
@@ -263,8 +418,37 @@ object GeofenceTransitionDispatcher {
                     dateTimeFormatted = dateTimeFormatted,
                     shortDateTime = shortDateTime,
                     snapLat = snapLat,
-                    snapLng = snapLng
+                    snapLng = snapLng,
+                    mutedSilent = suppressOsPopup,
+                    isInitialInside = isInitialInside
                 )
+
+                // ⚡ OPTION A V2 DUAL-RUN: Emit deterministic event to /zone_events/{zoneId}/{eventId} when flag is enabled
+                if (RegistryManager.isRtdbV2PipelineEnabled(appContext)) {
+                    val v2Transition = when {
+                        isInitialInside && transitionTag == "IN" -> "ALREADY_INSIDE"
+                        transitionTag == "IN" -> "ENTER"
+                        transitionTag == "DWELL" -> "DWELL"
+                        else -> "EXIT"
+                    }
+                    val debounceMs = RegistryManager.getGeofenceJitterDebounceMs(appContext)
+                    val deterministicEventId = computeDeterministicEventId(cleanTargetCode, cleanZoneId, v2Transition, now, debounceMs)
+                    writeRtdbZoneEventV2(
+                        zoneId = cleanZoneId,
+                        eventId = deterministicEventId,
+                        zoneName = zoneName,
+                        actorDeviceId = cleanTargetCode,
+                        actorName = userName,
+                        creatorUid = cleanHostCode,
+                        groupId = cleanGroupId,
+                        transition = v2Transition,
+                        eventTsMs = now,
+                        lat = snapLat ?: triggerLat ?: 0.0,
+                        lng = snapLng ?: triggerLng ?: 0.0,
+                        mutedSilent = suppressOsPopup,
+                        isInitialInside = isInitialInside
+                    )
+                }
 
                 // 🛰️ SINGLE CANONICAL DISPATCH (1-IN / 1-OUT): Queue FCM push if enabled
                 val fcmPayload = buildGeofenceFcmPayload(
@@ -278,7 +462,8 @@ object GeofenceTransitionDispatcher {
                     now = now,
                     dateFormatted = dateFormatted,
                     timeFormatted = timeFormatted,
-                    dateTimeFormatted = dateTimeFormatted
+                    dateTimeFormatted = dateTimeFormatted,
+                    mutedSilent = suppressOsPopup
                 )
                 if (RegistryManager.isGeofenceFcmRelayEnabled(appContext)) {
                     FirebaseFirestore.getInstance()
@@ -304,27 +489,108 @@ object GeofenceTransitionDispatcher {
                     now = now,
                     dateFormatted = dateFormatted,
                     timeFormatted = timeFormatted,
-                    dateTimeFormatted = dateTimeFormatted
+                    dateTimeFormatted = dateTimeFormatted,
+                    mutedSilent = suppressOsPopup
                 )
                 enqueueGeofenceAlertFallback(appContext, db, cleanZoneId, myAgentId, transitionName, fallbackPayload, triggerLat, triggerLng)
             }
         }
 
-        // 🔔 UX ALERT: Natively pop local OS notification for the Subject with human-readable sentence & metadata
-        if (RegistryManager.isGeofenceLocalNotifEnabled(appContext)) {
+        // 🔔 UX ALERT: Natively pop short OS notification for the Subject (silent Inbox-only when muted/paused)
+        if (!suppressOsPopup && RegistryManager.isGeofenceLocalNotifEnabled(appContext)) {
             AlertManager.showGeofenceNotification(appContext, zoneName, transitionName, userName, now)
         }
 
-        // Sync FCM_ZONE_STATE so RTDB/FCM listeners never duplicate this self-transition
+        // Sync FCM_ZONE_STATE so RTDB/FCM listeners never duplicate this self-transition (ALREADY_INSIDE latches as ENTERED)
         val cleanSelfKey = FirebaseComm.sanitizePathKey(myAgentId)
         val cleanZoneKey = FirebaseComm.sanitizePathKey(cleanZoneId)
+        val normalizedLatch = if (transitionName == "ALREADY_INSIDE") "ENTERED" else transitionName
         appContext.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
-            .edit().putString("FCM_ZONE_STATE_${cleanSelfKey}_${cleanZoneKey}", transitionName).apply()
+            .edit().putString("FCM_ZONE_STATE_${cleanSelfKey}_${cleanZoneKey}", normalizedLatch).apply()
 
         // 🚀 MASTER-CHILD CLUSTER SYNC: Local Analytic Archival (V50.0)
         val fallbackOwner = RegistryManager.getOwnerAgentId(appContext)
         val activeUid = prefs.getString("user_uid", fallbackOwner) ?: fallbackOwner
         db.saveGeofenceLog(activeUid, userName, rawRequestId, zoneName, transitionName)
+    }
+
+    /**
+     * Option A deterministic eventId: sha256(actor_device_id|zone_id|transition|bucket(ts, debounce_ms)).
+     * Guarantees idempotency across retries, offline replays, and hardware/software dual triggers.
+     */
+    @JvmStatic
+    fun computeDeterministicEventId(
+        actorDeviceId: String,
+        zoneId: String,
+        transition: String,
+        eventTsMs: Long,
+        debounceMs: Long
+    ): String {
+        val safeBucketSize = if (debounceMs > 0L) debounceMs else RegistryManager.DEFAULT_GEOFENCE_JITTER_DEBOUNCE_MS
+        val bucket = eventTsMs / safeBucketSize
+        val raw = "${actorDeviceId.trim()}|${zoneId.trim()}|${transition.trim().uppercase(Locale.ROOT)}|$bucket"
+        return try {
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+            digest.joinToString("") { "%02x".format(it) }.take(32)
+        } catch (_: Exception) {
+            "EVT_${bucket}_${actorDeviceId.takeLast(4)}"
+        }
+    }
+
+    /**
+     * Option A V2 publisher: writes one canonical event to /zone_events/{zoneId}/{eventId}.
+     */
+    @JvmStatic
+    fun writeRtdbZoneEventV2(
+        zoneId: String,
+        eventId: String,
+        zoneName: String,
+        actorDeviceId: String,
+        actorName: String,
+        creatorUid: String,
+        groupId: String,
+        transition: String,
+        eventTsMs: Long,
+        lat: Double,
+        lng: Double,
+        mutedSilent: Boolean,
+        isInitialInside: Boolean,
+        source: String = "DEVICE_TRANSITION"
+    ) {
+        val shortTime = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(eventTsMs))
+        val verb = when (transition.uppercase(Locale.ROOT)) {
+            "EXIT", "EXITED" -> "exited"
+            "DWELL", "DWELLING" -> "remained inside"
+            "ALREADY_INSIDE" -> "is already inside"
+            else -> "entered"
+        }
+        val packet = mapOf<String, Any>(
+            "schema_version" to 1,
+            "zone_id" to zoneId,
+            "zone_name" to zoneName,
+            "actor_device_id" to actorDeviceId,
+            "actor_name" to actorName,
+            "creator_uid" to creatorUid,
+            "group_id" to groupId,
+            "transition" to transition.uppercase(Locale.ROOT),
+            "event_ts_ms" to eventTsMs,
+            "ingested_ts_ms" to System.currentTimeMillis(),
+            "lat" to lat,
+            "lng" to lng,
+            "muted_silent" to mutedSilent,
+            "is_initial" to isInitialInside,
+            "source" to source,
+            "short_title" to zoneName,
+            "short_body" to "$actorName $verb $zoneName at $shortTime",
+            "time_zone" to java.util.TimeZone.getDefault().id
+        )
+        FirebaseComm.getZoneEventRef(zoneId, eventId).setValue(packet)
+            .addOnSuccessListener {
+                SystemLogger.i(TAG, "RTDB_V2_EVENT_WRITTEN: zone=$zoneId eventId=$eventId transition=$transition")
+            }
+            .addOnFailureListener { err ->
+                SystemLogger.w(TAG, "RTDB_V2_EVENT_WRITE_FAILED: ${err.message}")
+            }
     }
 
     @JvmOverloads
@@ -401,16 +667,21 @@ object GeofenceTransitionDispatcher {
         shortDateTime: String,
         snapLat: Double? = null,
         snapLng: Double? = null,
-        onComplete: ((Boolean) -> Unit)? = null
+        onComplete: ((Boolean) -> Unit)? = null,
+        mutedSilent: Boolean = false,
+        isInitialInside: Boolean = false
     ) {
         val treeNotificationPacket = mapOf(
             "event_id" to eventId,
             "transition" to transitionTag,
-            "event_type" to when (transitionTag) {
-                "IN" -> "ENTER"
-                "DWELL" -> "DWELL"
+            "event_type" to when {
+                isInitialInside && transitionTag == "IN" -> "ALREADY_INSIDE"
+                transitionTag == "IN" -> "ENTER"
+                transitionTag == "DWELL" -> "DWELL"
                 else -> "EXIT"
             },
+            "muted_silent" to mutedSilent,
+            "is_initial" to isInitialInside,
             "timestamp" to now,
             "date" to dateFormatted,
             "time" to timeFormatted,
@@ -481,26 +752,38 @@ object GeofenceTransitionDispatcher {
         now: Long,
         dateFormatted: String,
         timeFormatted: String,
-        dateTimeFormatted: String
-    ): Map<String, Any> = mapOf(
-        "targetGroupId" to cleanGroupId,
-        "creator_uid" to cleanHostCode,
-        "target_uid" to cleanTargetCode,
-        "title" to "Safe Zone $transitionName • $timeFormatted",
-        "body" to "$userName has $transitionName the $zoneName Safe Zone on $dateFormatted at $timeFormatted.",
-        "type" to when (transitionName) {
-            "EXITED" -> "GEOFENCE_EXIT"
-            "DWELLING" -> "GEOFENCE_DWELL"
-            else -> "GEOFENCE_ENTER"
-        },
-        "zone_id" to zoneId,
-        "zone_name" to zoneName,
-        "avatar_name" to userName,
-        "timestamp" to now,
-        "date" to dateFormatted,
-        "time" to timeFormatted,
-        "datetime" to dateTimeFormatted
-    )
+        dateTimeFormatted: String,
+        mutedSilent: Boolean = false
+    ): Map<String, Any> {
+        val shortTime = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(now))
+        val verb = when (transitionName) {
+            "ALREADY_INSIDE" -> "is already inside"
+            "EXITED" -> "exited"
+            "DWELLING" -> "remained inside"
+            else -> "entered"
+        }
+        return mapOf(
+            "targetGroupId" to cleanGroupId,
+            "creator_uid" to cleanHostCode,
+            "target_uid" to cleanTargetCode,
+            "title" to zoneName,
+            "body" to "$userName $verb $zoneName at $shortTime",
+            "type" to when (transitionName) {
+                "EXITED" -> "GEOFENCE_EXIT"
+                "DWELLING" -> "GEOFENCE_DWELL"
+                else -> "GEOFENCE_ENTER"
+            },
+            "is_initial" to (transitionName == "ALREADY_INSIDE").toString(),
+            "muted_silent" to mutedSilent.toString(),
+            "zone_id" to zoneId,
+            "zone_name" to zoneName,
+            "avatar_name" to userName,
+            "timestamp" to now,
+            "date" to dateFormatted,
+            "time" to timeFormatted,
+            "datetime" to dateTimeFormatted
+        )
+    }
 
     private fun enqueueGeofenceAlertFallback(
         context: Context,
