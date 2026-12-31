@@ -39,15 +39,11 @@ class AppUpgradeReceiver : BroadcastReceiver() {
             RegistryManager.putString(context, RegistryManager.KEY_LAST_UPDATE_TS, "$currentVer on $dateStr")
             RegistryManager.putBoolean(context, RegistryManager.KEY_IS_UPDATED, true)
 
-            // 2. Clean temporary APK cache
+            // 2. Clean temporary APK cache & purge older downloaded APKs (keep only latest installed in /sdcard/Download/)
             try {
-                val apkFile = File(context.cacheDir, "update_jfindme.apk")
-                if (apkFile.exists()) {
-                    val deleted = apkFile.delete()
-                    SystemLogger.i(TAG, "Temporary update APK cache purged: $deleted")
-                }
+                com.jdroidx.jfindme.utils.ApkInstallerHelper.cleanupPostInstall(context)
             } catch (e: Exception) {
-                SystemLogger.w(TAG, "Failed to clean update APK cache: ${e.message}")
+                SystemLogger.w(TAG, "Failed to run post-install APK cleanup: ${e.message}")
             }
 
             // 3. Sync Cloud Metadata to Firebase & Close Loop on Pending Push

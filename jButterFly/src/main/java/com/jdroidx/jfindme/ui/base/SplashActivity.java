@@ -33,6 +33,7 @@ public class SplashActivity extends Activity {
     private final android.os.Handler transitionHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable transitionRunnable;
     private boolean isSyncInProgress = false;
+    private volatile boolean isMigrationInProgress = false;
     private int syncRetries = 0;
 
     @Override
@@ -106,6 +107,7 @@ public class SplashActivity extends Activity {
         }).start();
 
         // 🔄 Zero-Data-Loss Migration State Restore (Debug to Release Upgrade) in Background Thread
+        isMigrationInProgress = true;
         new Thread(() -> {
             try {
                 java.io.File downloadDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
@@ -132,6 +134,7 @@ public class SplashActivity extends Activity {
                         }
                         migrationFile.delete();
                         com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Successfully restored migration state from debug upgrade!");
+                        isMigrationInProgress = false;
                     } else {
                         // Secondary Cloud Fallback Restore
                         String agentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(SplashActivity.this);
@@ -140,8 +143,9 @@ public class SplashActivity extends Activity {
                                 .child(agentId)
                                 .child("migration_backup")
                                 .get()
-                                .addOnSuccessListener(backupSnap -> {
-                                    if (backupSnap.exists()) {
+                                .addOnCompleteListener(backupTask -> {
+                                    if (backupTask.isSuccessful() && backupTask.getResult() != null && backupTask.getResult().exists()) {
+                                        com.google.firebase.database.DataSnapshot backupSnap = backupTask.getResult();
                                         android.content.SharedPreferences prefs = getSharedPreferences("system_registry", MODE_PRIVATE);
                                         android.content.SharedPreferences.Editor editor = prefs.edit();
                                         for (com.google.firebase.database.DataSnapshot child : backupSnap.getChildren()) {
@@ -156,45 +160,37 @@ public class SplashActivity extends Activity {
                                         editor.apply();
                                         com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Successfully restored migration state from Cloud node!");
                                     }
+                                    isMigrationInProgress = false;
                                 });
+                        } else {
+                            isMigrationInProgress = false;
                         }
                     }
+                } else {
+                    isMigrationInProgress = false;
                 }
             } catch (Exception e) {
+                isMigrationInProgress = false;
                 com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "Migration restore note: " + e.getMessage());
             }
         }).start();
 
-        // Start Firebase sync if user is logged in to recover profile data seamlessly
+        // Start Firebase sync ONLY if an authenticated non-anonymous session already exists.
+        // On a fresh installation (user == null) or anonymous state, route to AuthActivity
+        // so the Auto Setup Authorization and Login screen is always presented.
         com.google.firebase.auth.FirebaseUser user = com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser();
         final String localHardwareId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
-        final boolean isExistingHardware = isKnownRosterDevice(localHardwareId) || com.jdroidx.jfindme.utils.DeviceIdentityHelper.isExistingDevice(this);
 
         if (user != null && !user.isAnonymous()) {
             startBackgroundProfileSync(user.getUid());
-        } else if (isExistingHardware || (user != null && user.isAnonymous())) {
-            // 🛡️ REA/RCA Existing Device Reinstall Auto-Verification & Anonymous Upgrade:
-            // Authenticate using deterministic node_<id>@<domain> credentials (never anonymous).
-            isSyncInProgress = true;
-            com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Existing Hardware Reinstall: Auto-authenticating node " + localHardwareId);
-            com.jdroidx.jfindme.engine.sync.FirebasePairingManager.ensureNodeAuthReady(this, authed -> {
-                com.google.firebase.auth.FirebaseUser current = com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser();
-                if (authed && current != null) {
-                    com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Reinstall Auto-Authentication Success. UID: " + current.getUid());
-                    startBackgroundProfileSync(current.getUid());
-                } else {
-                    isSyncInProgress = false;
-                }
-                return kotlin.Unit.INSTANCE;
-            });
         }
 
         // Lightweight, Non-Blocking Splash Transition (Smooth 1.2s Display)
         transitionRunnable = () -> {
             if (isFinishing() || isDestroyed()) return;
             
-            // If sync is in progress for an existing verified hardware device, await recovery up to 1.0s (non-blocking)
-            if (isSyncInProgress && syncRetries < 2) {
+            // If sync or migration restore is in progress, await completion up to 1.0s (non-blocking)
+            if ((isSyncInProgress || isMigrationInProgress) && syncRetries < 2) {
                 syncRetries++;
                 com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Awaiting cloud profile sync completion (retry " + syncRetries + "/2)...");
                 transitionHandler.postDelayed(transitionRunnable, 500);
@@ -218,8 +214,8 @@ public class SplashActivity extends Activity {
             String agentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
             boolean isKnownDevice = isKnownRosterDevice(agentId) || com.jdroidx.jfindme.utils.DeviceIdentityHelper.isExistingDevice(this);
 
-            if (currentUser != null || isKnownDevice) {
-                com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Identity Detected / Verified Hardware (" + agentId + "). Verifying Forensic Integrity.");
+            if (currentUser != null && !currentUser.isAnonymous()) {
+                com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Authenticated Session Detected (" + agentId + "). Verifying Forensic Integrity.");
                 
                 boolean bypassNudge = getSharedPreferences("system_registry", MODE_PRIVATE).getBoolean("profile_bypass_nudge", false);
                 boolean profileOnboarded = getSharedPreferences("system_registry", MODE_PRIVATE).getBoolean("profile_onboarded", false);
@@ -229,11 +225,11 @@ public class SplashActivity extends Activity {
                     com.jdroidx.jfindme.utils.SystemLogger.w(TAG, "Incomplete Profile Detected. Redirecting to Identity Hub.");
                     nextIntent = new Intent(SplashActivity.this, ProfileActivity.class);
                 } else {
-                    com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Session / Hardware Verified. Granting Dashboard Access.");
+                    com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Session Verified. Granting Dashboard Access.");
                     nextIntent = new Intent(SplashActivity.this, MapActivity.class);
                 }
             } else {
-                com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Unauthenticated Hardware. Routing to Auth Hub.");
+                com.jdroidx.jfindme.utils.SystemLogger.i(TAG, "Fresh Install / Unauthenticated Session. Routing to AuthActivity (Auto Setup & Login).");
                 nextIntent = new Intent(SplashActivity.this, AuthActivity.class);
             }
             
@@ -420,6 +416,7 @@ public class SplashActivity extends Activity {
                          .putString("active_group", activeGroup)
                          .putBoolean("profile_onboarded", true)
                          .putBoolean("profile_bypass_nudge", true)
+                         .putBoolean("fresh_install_onboarding_pending", false)
                          .apply();
                     
                     // 🔄 Also trigger background sync & metadata reconciliation to restore relationships and roster

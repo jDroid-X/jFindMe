@@ -67,14 +67,19 @@ class PersonDetailsViewModel : ViewModel() {
                 prefsMap["role_friend"] = prefs.getString("role_friend", "None") ?: "None"
                 
                 val effectiveSelfUid = myUid ?: localAgentId ?: targetUid
+                val localAcl = com.jdroidx.jfindme.data.model.ProfileAclDossier.loadFromLocal(context)
                 val permMask = localDb.getMemberPermissionsMask(effectiveSelfUid)
-                prefsMap["acl_live_tracking"] = if ((permMask and 0x01) != 0) "GRANTED" else "DENIED"
-                prefsMap["acl_history_audit"] = if ((permMask and 0x02) != 0) "GRANTED" else "DENIED"
-                prefsMap["acl_geofence"] = if ((permMask and 0x04) != 0) "GRANTED" else "DENIED"
-                prefsMap["acl_admin"] = if ((permMask and 0x08) != 0) "GRANTED" else "DENIED"
-                prefsMap["acl_ghost_override"] = if ((permMask and 0x10) != 0) "GRANTED" else "DENIED"
-                prefsMap["acl_biometrics"] = if ((permMask and 0x20) != 0) "GRANTED" else "DENIED"
-                prefsMap["cloud_sync_enabled"] = if ((permMask and 0x40) != 0) "TRUE" else "FALSE"
+                if (permMask != 0) {
+                    prefsMap["acl_live_tracking"] = if ((permMask and 0x01) != 0) "GRANTED" else "DENIED"
+                    prefsMap["acl_history_audit"] = if ((permMask and 0x02) != 0) "GRANTED" else "DENIED"
+                    prefsMap["acl_geofence"] = if ((permMask and 0x04) != 0) "GRANTED" else "DENIED"
+                    prefsMap["acl_admin"] = if ((permMask and 0x08) != 0) "GRANTED" else "DENIED"
+                    prefsMap["acl_ghost_override"] = if ((permMask and 0x10) != 0) "GRANTED" else "DENIED"
+                    prefsMap["acl_biometrics"] = if ((permMask and 0x20) != 0) "GRANTED" else "DENIED"
+                    prefsMap["cloud_sync_enabled"] = if ((permMask and 0x40) != 0) "TRUE" else "FALSE"
+                } else {
+                    prefsMap.putAll(localAcl.toPayloadMap())
+                }
 
                 if (prefsMap["fullName"]?.isNotEmpty() == true) {
                     _dossierLiveData.postValue(prefsMap)
@@ -396,7 +401,13 @@ class PersonDetailsViewModel : ViewModel() {
             
             val targetRef = FirebaseComm.getProfileRef(finalAgentId)
 
-            targetRef.setValue(finalPayload).addOnSuccessListener {
+            val cloudTask = if (cloudSyncEnabled == "FALSE") {
+                targetRef.setValue(finalPayload)
+            } else {
+                @Suppress("UNCHECKED_CAST")
+                targetRef.updateChildren(finalPayload as Map<String, Any>)
+            }
+            cloudTask.addOnSuccessListener {
                 SystemLogger.i(TAG, if(cloudSyncEnabled == "FALSE") "Private Skeleton Saved to Cloud." else "Full Dossier Successfully Saved to Cloud Matrix for $finalAgentId")
                 
                 // 🚀 QA Fix: Global Identity Mirror!

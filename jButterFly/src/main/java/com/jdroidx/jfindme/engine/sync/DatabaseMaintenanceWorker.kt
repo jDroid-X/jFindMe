@@ -39,6 +39,9 @@ open class DatabaseMaintenanceWorker(
             val rowsDeleted = db.pruneExpiredData(retentionDays)
             val cacheReclaimed = db.pruneCacheAndTempFiles()
 
+            // Cloud RTDB Quota (>90%) & Retention Sweep
+            CloudQuotaRetentionEngine.runCloudRetentionAndQuotaCheck(applicationContext)
+
             // Record execution timestamp
             prefs.edit()
                 .putLong("pref_last_run_JOB_STORAGE_PRUNE", System.currentTimeMillis())

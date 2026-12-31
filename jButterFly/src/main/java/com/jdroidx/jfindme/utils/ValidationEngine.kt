@@ -118,10 +118,11 @@ object ValidationEngine {
 
     fun validateDateOfBirth(dob: String?): ValidationResult {
         if (dob.isNullOrBlank()) return ValidationResult.OK // DOB is optional
+        val normalized = com.jdroidx.jfindme.engine.domain.DateFormatHelper.normalizeIsoDate(dob)
         return try {
-            val sdf = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US)
+            val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
             sdf.isLenient = false
-            val parsed = sdf.parse(dob) ?: return ValidationResult.error("Invalid date format. Use DD/MM/YYYY.")
+            val parsed = sdf.parse(normalized) ?: return ValidationResult.error("Invalid date format. Use YYYY-MM-DD or DD/MM/YYYY.")
             val today = java.util.Calendar.getInstance()
             val dobCal = java.util.Calendar.getInstance().also { it.time = parsed }
             val age = today.get(java.util.Calendar.YEAR) - dobCal.get(java.util.Calendar.YEAR)
@@ -132,7 +133,7 @@ object ValidationEngine {
                 else -> ValidationResult.OK
             }
         } catch (e: Exception) {
-            ValidationResult.error("Invalid date format. Please use DD/MM/YYYY.")
+            ValidationResult.error("Invalid date format. Please use YYYY-MM-DD or DD/MM/YYYY.")
         }
     }
 

@@ -3266,12 +3266,14 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
             UserProfileTable.upsert(db, iId, profileData)
             
             if (orgData != null) {
-                val orgName = orgData["orgName"] ?: "UNASSIGNED"
-                val orgId = "ORG_" + orgName.hashCode().toString(16)
+                val orgName = orgData["orgName"]?.trim()?.takeIf { it.isNotEmpty() } ?: "UNASSIGNED"
+                val orgId = buildCanonicalOrgId(orgName)
                 OrganizationTable.upsert(db, orgId, orgName, orgData["userAddress"])
                 val v = ContentValues().apply {
-                    put("department", orgData["deptName"])
-                    put("designation", orgData["designation"])
+                    val dept = orgData["deptName"]
+                    if (dept != null) put("department", dept)
+                    val desig = orgData["designation"]
+                    if (!desig.isNullOrBlank()) put("designation", desig)
                 }
                 UserOrgMapTable.mapUserToOrg(db, iId, orgId, v)
             }
@@ -3353,9 +3355,9 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                 UserProfileTable.upsert(db, iId, data)
                 
                 // If org info exists, sync it too
-                val orgName = data["orgName"] ?: data["org_name"]
+                val orgName = (data["orgName"] ?: data["org_name"])?.trim()
                 if (!orgName.isNullOrEmpty()) {
-                    val orgId = "ORG_" + orgName.hashCode().toString(16)
+                    val orgId = buildCanonicalOrgId(orgName)
                     OrganizationTable.upsert(db, orgId, orgName, data["userAddress"] ?: data["work_location"])
                     val v = ContentValues()
                     data.forEach { (k, valStr) -> v.put(k, valStr) }
@@ -4308,13 +4310,18 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
 
     // --- ORGANIZATION & CORPORATE DOSSIER BRIDGES ---
 
+    private fun buildCanonicalOrgId(orgName: String?): String {
+        val clean = orgName?.trim()?.takeIf { it.isNotEmpty() } ?: "UNASSIGNED"
+        return "ORG_" + clean.uppercase(java.util.Locale.ROOT).hashCode().toString(16)
+    }
+
     fun saveOrgDossier(v: android.content.ContentValues) {
         val db = writableDatabase
         db.beginTransaction()
         try {
             val uid = v.getAsString("uid") ?: return
-            val orgName = v.getAsString("org_name") ?: "UNASSIGNED"
-            val orgId = "ORG_" + orgName.hashCode().toString(16)
+            val orgName = v.getAsString("org_name")?.trim()?.takeIf { it.isNotEmpty() } ?: "UNASSIGNED"
+            val orgId = buildCanonicalOrgId(orgName)
             
             // 1. Upsert Organization
             OrganizationTable.upsert(db, orgId, orgName, v.getAsString("work_location"))
@@ -4397,7 +4404,7 @@ class DatabaseHelper private constructor(val context: Context) : SQLiteOpenHelpe
                    OR i.${UserIdentityTable.COL_AUTH_UID} IN ($placeholders) 
                    OR i.${UserIdentityTable.COL_CONNECTED_ID} IN ($placeholders) 
                    OR i.${UserIdentityTable.COL_UID_2} IN ($placeholders)
-                ORDER BY gm.${GroupMemberTable.COL_JOINED_AT} DESC
+                ORDER BY m.${UserOrgMapTable.COL_UPDATED_AT} DESC, gm.${GroupMemberTable.COL_JOINED_AT} DESC
                 LIMIT 1
             """.trimIndent()
             

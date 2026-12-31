@@ -420,6 +420,41 @@ object AlertManager {
     // [Constants] None | [Dependencies] NotificationCompat, NotificationManager, SystemLogger
     // [Integration Points] TrackingService, FCMService, DeviceSharingHub
     @JvmStatic
+    fun showProfileIncompleteNotification(context: Context, missingFieldsSummary: String) {
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "profile_completion_reminder"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(channelId, "Profile Completion Alerts", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Reminds operator of pending mandatory profile fields after partial save"
+            }
+            notificationManager.createNotificationChannel(channel)
+        }
+        val intent = android.content.Intent().apply {
+            setClassName(context, "com.jdroidx.jfindme.ui.settings.ProfileActivity")
+            flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = android.app.PendingIntent.getActivity(
+            context,
+            9042,
+            intent,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            else
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("⚠️ Profile Saved (Missing Mandatory Items)")
+            .setContentText("Pending: $missingFieldsSummary")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("All entered details were saved. Mandatory items not updated yet:\n$missingFieldsSummary"))
+            .setContentIntent(pendingIntent)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .build()
+        notificationManager.notify(9042, notification)
+    }
+
+    @JvmStatic
     fun showDeviceSharingNotification(context: Context, title: String, message: String) {
         val policy = NotificationPolicyController.getInstance(context)
         if (!policy.isDeviceSharingAllowed()) {

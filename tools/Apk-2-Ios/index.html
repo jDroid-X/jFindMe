@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>jDroid-X-Apk2Ios — Apk-2-Ios Parity &amp; iOS Build Workbench (2010–2026)</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- HEADER: 3D Mode Buttons + iOS Era Selector -->
+    <header class="app-header">
+      <div class="brand-group">
+        <div class="brand-badge">X2i</div>
+        <div>
+          <div class="brand-title">jDroid-X-Apk2Ios — APK → IPA Parity &amp; Build Workbench</div>
+          <div class="brand-sub">jButterFly (com.jdroidx.jfindme) · v1.0.0 (Build 44) · XcodeGen + SwiftUI + SpatialMathUtil.swift · jDroid-X</div>
+        </div>
+      </div>
+
+      <nav class="mode-tabs" aria-label="Workspace modes">
+        <button class="mode-btn active" data-view="parity" type="button">Parity Board</button>
+        <button class="mode-btn" data-view="dedupe" type="button">Dedupe Audit</button>
+        <button class="mode-btn" data-view="sop" type="button">HITL SOP (8 Steps)</button>
+        <button class="mode-btn" data-view="telemetry" type="button">Inspector &amp; Plist</button>
+        <button class="mode-btn" data-view="converter" type="button">APK → IPA Builder</button>
+        <button class="mode-btn" data-view="settings" type="button">Settings</button>
+      </nav>
+
+      <div class="era-control">
+        <label for="era-select">iOS Era</label>
+        <select id="era-select" class="era-select" aria-label="Select target iOS release era"></select>
+      </div>
+    </header>
+
+    <!-- ACTION BAR: Filters + Toggles + Switches + 3-Column Triggers -->
+    <section class="action-bar" aria-label="Controls">
+      <div class="filter-group">
+        <input id="search-input" class="input-search" type="search" placeholder="Search Activity, ROCAS, blocker..." />
+        <select id="type-filter" class="select-filter" aria-label="Filter by component type">
+          <option value="ALL">All Types</option>
+          <option value="Activity">Activities</option>
+          <option value="Service">Services</option>
+          <option value="Receiver">Receivers</option>
+          <option value="Provider">Providers</option>
+          <option value="Native/Python">Native / Python</option>
+        </select>
+        <select id="rocas-filter" class="select-filter" aria-label="Filter by ROCAS rule">
+          <option value="ALL">All ROCAS</option>
+          <option value="R">R — Reuse / Dedupe</option>
+          <option value="O">O — OS Compat</option>
+          <option value="C">C — Closed Loop</option>
+          <option value="A">A — Affordance</option>
+          <option value="S">S — Safety / Security</option>
+        </select>
+
+        <!-- Left/Right Segmented Toggle: Track A vs Track B -->
+        <div class="toggle-lr" role="group" aria-label="Delivery Track">
+          <button id="toggle-track-ipa" class="active" type="button" title="Track A: Native SwiftUI/KMP .ipa">Native .ipa</button>
+          <button id="toggle-track-pwa" type="button" title="Track B: Legacy Safari PWA fallback">Legacy PWA</button>
+        </div>
+
+        <!-- Left/Right Segmented Toggle: Density -->
+        <div class="toggle-lr" role="group" aria-label="Card Density">
+          <button id="toggle-density-detailed" class="active" type="button">Detailed</button>
+          <button id="toggle-density-compact" type="button">Compact</button>
+        </div>
+
+        <!-- On/Off Switches -->
+        <span class="switch-wrap">
+          <button id="switch-strict" class="switch" type="button" role="switch" aria-checked="false" aria-label="Strict Era Mode"></button>
+          <span>Strict</span>
+        </span>
+        <span class="switch-wrap">
+          <button id="switch-drift-only" class="switch" type="button" role="switch" aria-checked="false" aria-label="Show only NEW or drift items"></button>
+          <span>New Only</span>
+        </span>
+        <span class="switch-wrap" title="Scroll all 3 columns together proportionally">
+          <button id="switch-sync-scroll" class="switch" type="button" role="switch" aria-checked="true" aria-label="Sync Scroll all 3 columns"></button>
+          <span>Sync Scroll</span>
+        </span>
+        <button id="btn-scroll-top" class="btn btn-ghost" type="button" title="Jump all 3 columns to top">↑ Top</button>
+        <button id="btn-scroll-bottom" class="btn btn-ghost" type="button" title="Jump all 3 columns to bottom">↓ End</button>
+      </div>
+
+      <div class="trigger-group">
+        <button id="btn-sync-android" class="btn btn-col1" type="button">1. Sync Android</button>
+        <button id="btn-paste-manifest" class="btn btn-ghost" type="button">+ Import XML</button>
+        <button id="btn-refresh-col2" class="btn btn-col2" type="button">2. Refresh Col 2</button>
+        <button id="btn-refresh-col3" class="btn btn-col3" type="button">3. Refresh Col 3</button>
+        <button id="btn-convert-apk-ipa" class="btn btn-convert" type="button" title="Run transformation splash pipeline and download real macOS Xcode .ipa build kit">⚡ APK → IPA Convert</button>
+        <button id="btn-export-json" class="btn btn-ghost" type="button">JSON</button>
+        <button id="btn-export-csv" class="btn btn-ghost" type="button">CSV</button>
+        <button id="btn-reset" class="btn btn-ghost" type="button">Reset</button>
+      </div>
+    </section>
+
+    <!-- ERA WARNING BANNER -->
+    <div id="era-banner" class="era-banner" role="status">
+      <span id="era-banner-text">Loading iOS era compatibility profile...</span>
+      <strong id="era-banner-arch"></strong>
+    </div>
+
+    <!-- BODY -->
+    <main class="main-body">
+      <!-- VIEW 1: 3-COLUMN PARITY BOARD (Click any card to FLIP front/back!) -->
+      <section id="view-parity" class="view-panel active" aria-label="Three-column parity board">
+        <div class="three-col-grid">
+          <div class="parity-col">
+            <div class="col-header c1">
+              <div>
+                <div class="col-title">1. Android OS — All Working Activities</div>
+                <div class="col-subtitle">Click card to flip for iOS validation details</div>
+              </div>
+              <span id="count-col1" class="col-count">0</span>
+            </div>
+            <div id="list-col1" class="col-scroll"></div>
+          </div>
+
+          <div class="parity-col">
+            <div class="col-header c2">
+              <div>
+                <div class="col-title">2. NOT Working in iOS (Blocked / Degraded)</div>
+                <div class="col-subtitle">Verified by Refresh Col 2 against selected era</div>
+              </div>
+              <span id="count-col2" class="col-count">0</span>
+            </div>
+            <div id="list-col2" class="col-scroll"></div>
+          </div>
+
+          <div class="parity-col">
+            <div class="col-header c3">
+              <div>
+                <div class="col-title">3. Working in iOS (&lt;app&gt;.ipa Suitable)</div>
+                <div class="col-subtitle">Promoted by Refresh Col 3 · HITL sign-off ready</div>
+              </div>
+              <span id="count-col3" class="col-count">0</span>
+            </div>
+            <div id="list-col3" class="col-scroll"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: DEDUPE AUDIT -->
+      <section id="view-dedupe" class="view-panel" aria-label="Deduplication audit">
+        <div class="scroll-panel">
+          <div class="section-card">
+            <div class="card-top">
+              <div>
+                <h3>Non-Destructive Deduplication &amp; Redundancy Audit (ROCAS-R · Prime Directive 1)</h3>
+                <p class="card-note">Nothing is deleted blindly. Every finding recommends safe proxying, consolidation, or shared KMP/Swift extraction so Android stays intact while eliminating iOS duplicate work.</p>
+              </div>
+              <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                <span id="dedupe-review-status" class="chip chip-deg">Pending Review</span>
+                <button id="btn-confirm-dedupe" class="btn btn-col3" type="button">Confirm Dedupe Review Complete</button>
+              </div>
+            </div>
+          </div>
+          <div id="list-dedupe" style="display:grid; gap:10px;"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: HITL SOP -->
+      <section id="view-sop" class="view-panel" aria-label="Human-in-the-loop SOP">
+        <div class="scroll-panel">
+          <div class="section-card">
+            <h3>Ordered Scenario-Based HITL SOP (Start → End → Start)</h3>
+            <p class="card-note">Sequential gates enforced: out-of-order completion opens a multi-option override dialog requiring documented rationale.</p>
+          </div>
+          <div id="list-sop" class="section-card"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: INSPECTOR (LISTBOX + DETAILS) & PLIST -->
+      <section id="view-telemetry" class="view-panel" aria-label="Inspector and Info.plist">
+        <div class="scroll-panel">
+          <div class="section-card">
+            <h3>Component Listbox Inspector</h3>
+            <div class="listbox-grid">
+              <select id="component-listbox" class="component-listbox" size="8" aria-label="Component list details"></select>
+              <div id="listbox-detail" class="comp-card">Select a component from the listbox to inspect full Android → iOS parity details.</div>
+            </div>
+          </div>
+
+          <div class="section-card">
+            <div class="card-top" style="margin-bottom:6px;">
+              <h3>Generated <code>Info.plist</code> Permissions Hint (Target iOS Era)</h3>
+              <div style="display:flex; gap:6px;">
+                <button id="btn-copy-plist" class="btn btn-ghost" type="button">Copy Plist</button>
+                <button id="btn-download-plist" class="btn btn-col1" type="button">Download .plist</button>
+              </div>
+            </div>
+            <pre id="plist-preview" class="code-box"></pre>
+          </div>
+
+          <div class="section-card">
+            <h3>Closed-Loop Audit Trail (Start → End → Start)</h3>
+            <div id="action-log" style="display:grid; gap:5px; font-family:Consolas, monospace; font-size:11px;"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4B: REAL APK -> IPA BUILDER (Honest Pipeline — Zero Fake Binary Rename) -->
+      <section id="view-converter" class="view-panel" aria-label="APK to IPA Builder">
+        <div class="scroll-panel">
+          <div class="section-card" style="border-left:4px solid #dc2626;">
+            <h3>Why Free "Online APK → IPA Converters" Are Fake — And What Actually Works</h3>
+            <p class="card-note">
+              Android <code>.apk</code> files contain Linux/JVM DEX bytecode and <code>AndroidManifest.xml</code>. iOS <code>.ipa</code> files contain Darwin Mach-O ARM executables, <code>Info.plist</code>, and Apple cryptographic signatures. <strong>No free or open-source tool can convert an APK binary directly into a working IPA.</strong> Instead, this builder generates the <strong>real, free cloud-build kit</strong> (GitHub Actions <code>macos-latest</code> Xcode workflow + <code>Info.plist</code> + <code>PrivacyInfo.xcprivacy</code> + OTA <code>manifest.plist</code>) from your verified Col 3 components.
+            </p>
+          </div>
+
+          <div class="section-card">
+            <div class="card-top">
+              <div>
+                <h3>1. Optional Local <code>.apk</code> Inspection (Client-Side Only — Never Uploaded)</h3>
+                <p class="card-note">Select an <code>.apk</code> file to record its exact filename &amp; size alongside your generated iOS build kit.</p>
+              </div>
+              <input id="apk-file-input" type="file" accept=".apk,application/vnd.android.package-archive" />
+            </div>
+            <div id="apk-inspect-summary" class="card-note" style="margin-top:6px;">No local .apk selected — using active 52-node And2Io registry.</div>
+            <div class="card-note" style="margin-top:4px;"><strong>Source APK path:</strong> <code>apk/jButterfly/jButterFly-release.apk</code> &nbsp;|&nbsp; <strong>Target signed .ipa path:</strong> <code>apk/GitHub/jButterFly_iOS/jButterFly.ipa</code></div>
+          </div>
+
+          <div class="section-card">
+            <div class="card-top" style="margin-bottom:6px;">
+              <h3>2. Real Free Build Kit Downloads (Track A: Native <code>.ipa</code>)</h3>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button id="btn-convert-in-tab" class="btn btn-convert" type="button">⚡ Run Convert Splash &amp; Prepare Kit</button>
+                <button id="btn-dl-workflow" class="btn btn-col3" type="button">Download ios-build.yml</button>
+                <button id="btn-dl-privacy" class="btn btn-col1" type="button">Download PrivacyInfo.xcprivacy</button>
+                <button id="btn-dl-manifest-plist" class="btn btn-ghost" type="button">Download manifest.plist</button>
+              </div>
+            </div>
+            <pre id="workflow-preview" class="code-box"></pre>
+          </div>
+
+          <div class="section-card">
+            <h3>3. Privacy Manifest Preview (<code>PrivacyInfo.xcprivacy</code> — Required iOS 17+)</h3>
+            <pre id="privacy-preview" class="code-box"></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: EDITABLE VALUEBASE SETTINGS (3 GROUPS · 12 EDITABLE ITEMS · ZERO HARDCODE) -->
+      <section id="view-settings" class="view-panel" aria-label="Valuebase Settings">
+        <div class="scroll-panel">
+          <div class="section-card">
+            <h3>Group 1: Pipeline &amp; Classification (4 Editable Items)</h3>
+            <p class="card-note">Controls default era targeting, automated closed-loop chaining, strict shim gating, and Track A/B delivery.</p>
+            <div class="settings-grid">
+              <label class="setting-field">1. Default Target iOS Era
+                <select id="set-default-era" class="select-filter"></select>
+              </label>
+              <label class="setting-field">2. Default Delivery Track
+                <select id="set-delivery-track" class="select-filter">
+                  <option value="native_ipa">Track A: Native .ipa (iOS 15/16+)</option>
+                  <option value="legacy_pwa">Track B: Legacy PWA (iOS 4–14)</option>
+                </select>
+              </label>
+              <label class="setting-field">3. Auto-Run Col 2 + Col 3 on Sync
+                <button id="set-autorun-switch" class="switch" type="button" role="switch" aria-checked="true"></button>
+              </label>
+              <label class="setting-field">4. Strict Era Mode (Flag Shims in Col 2)
+                <button id="set-strict-switch" class="switch" type="button" role="switch" aria-checked="false"></button>
+              </label>
+            </div>
+          </div>
+
+          <div class="section-card">
+            <h3>Group 2: App Identity &amp; Export Templates (4 Editable Items)</h3>
+            <p class="card-note">All app names, bundle IDs, export filenames, and iOS region limits are editable variables — zero hardcoded strings in export/plist generators.</p>
+            <div class="settings-grid">
+              <label class="setting-field">5. App Display Name
+                <input id="set-app-name" class="input-text" type="text" />
+              </label>
+              <label class="setting-field">6. Package / Bundle Identifier
+                <input id="set-package-id" class="input-text" type="text" />
+              </label>
+              <label class="setting-field">7. Export Filename Prefix
+                <input id="set-export-prefix" class="input-text" type="text" />
+              </label>
+              <label class="setting-field">8. iOS Geofence Region Cap (CLCircularRegion)
+                <input id="set-geofence-cap" class="input-text" type="number" min="1" max="100" step="1" />
+              </label>
+            </div>
+          </div>
+
+          <div class="section-card">
+            <h3>Group 3: UI, Telemetry &amp; Notifications (4 Editable Items)</h3>
+            <p class="card-note">Controls search responsiveness, audit ring-buffer size, toast auto-dismiss timer, and card density.</p>
+            <div class="settings-grid">
+              <label class="setting-field">9. Search Debounce (ms)
+                <input id="set-debounce" class="input-text" type="number" min="0" max="1000" step="20" />
+              </label>
+              <label class="setting-field">10. Max Audit Log Entries
+                <input id="set-max-logs" class="input-text" type="number" min="20" max="500" step="10" />
+              </label>
+              <label class="setting-field">11. Toast Notification Duration (ms)
+                <input id="set-toast-ms" class="input-text" type="number" min="1000" max="15000" step="200" />
+              </label>
+              <label class="setting-field">12. Default Card Density
+                <select id="set-density-mode" class="select-filter">
+                  <option value="detailed">Detailed</option>
+                  <option value="compact">Compact</option>
+                </select>
+              </label>
+            </div>
+            <div class="dialog-actions">
+              <button id="btn-settings-defaults" class="btn btn-ghost" type="button">Restore Defaults</button>
+              <button id="btn-settings-save" class="btn btn-col3" type="button">Save All 12 Settings</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- FOOTER TELEMETRY -->
+    <footer class="app-footer">
+      <div class="kpi-strip">
+        <span class="kpi">Android: <span id="kpi-total">0</span></span>
+        <span class="kpi">Col 2: <span id="kpi-col2">0</span></span>
+        <span class="kpi">Col 3: <span id="kpi-col3">0</span></span>
+        <span class="kpi">Unclassified: <span id="kpi-unclassified">0</span></span>
+        <span class="kpi">Ready: <span id="kpi-pct">0%</span></span>
+        <span class="kpi">Hash: <code id="kpi-hash">-</code></span>
+      </div>
+      <div>
+        <span id="loop-status-badge" class="loop-badge loop-synced">SYNCED</span>
+        <span id="footer-last-action" style="margin-left:8px; color:var(--muted);">Ready</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- DIALOG 1: Import / Paste AndroidManifest.xml -->
+  <dialog id="manifest-dialog" class="app-dialog">
+    <h3>Import / Upload <code>AndroidManifest.xml</code></h3>
+    <p class="card-note">Choose a local <code>.xml</code> file or paste raw manifest XML below. Malformed XML is rejected safely with inline validation.</p>
+    <input id="manifest-file-input" type="file" accept=".xml,text/xml,application/xml" style="margin-top:8px;" />
+    <textarea id="manifest-textarea" class="manifest-textarea" placeholder='<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <activity android:name=".ui.demo.NewSampleActivity" />
+    <receiver android:name=".receiver.CustomBootReceiver" />
+  </application>
+</manifest>'></textarea>
+    <div id="manifest-error" style="color:var(--danger); font-size:11.5px;"></div>
+    <div class="dialog-actions">
+      <button id="btn-manifest-cancel" class="btn btn-ghost" type="button">Cancel</button>
+      <button id="btn-manifest-import" class="btn btn-col1" type="button">Parse &amp; Sync into Col 1</button>
+    </div>
+  </dialog>
+
+  <!-- DIALOG 2: Multi-Option Validation / Confirm / Override Dialog -->
+  <dialog id="confirm-dialog" class="app-dialog">
+    <h3 id="confirm-title">Confirm Action</h3>
+    <p id="confirm-message" class="card-note" style="margin:6px 0;"></p>
+    <input id="confirm-input" class="input-text" type="text" style="width:100%; display:none; margin-top:6px;" placeholder="Enter rationale (required for override)..." />
+    <div id="confirm-actions" class="dialog-actions"></div>
+  </dialog>
+
+  <!-- BOTTOM-RIGHT SLIDE-IN/OUT TOAST NOTIFICATIONS -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- TRANSFORMATION SPLASH OVERLAY (Honest Real-Time APK -> iOS Kit Pipeline) -->
+  <div id="build-splash-overlay" class="splash-overlay" role="dialog" aria-modal="true" aria-labelledby="splash-title">
+    <div class="splash-card">
+      <div class="splash-header">
+        <div id="splash-spinner" class="splash-spinner"></div>
+        <div>
+          <h3 id="splash-title">APK → IPA Transformation Pipeline</h3>
+          <div id="splash-subtitle" class="card-note">Preparing parity analysis &amp; real iOS build kit...</div>
+        </div>
+      </div>
+      <div class="splash-progress-track">
+        <div id="splash-progress-bar" class="splash-progress-bar"></div>
+      </div>
+      <div id="splash-steps" class="splash-steps"></div>
+      <div class="splash-note" id="splash-result-note" style="display:none;">
+        <strong>Honest Status (No Fake <code>.ipa</code> Created on Windows):</strong> Real Swift source (<code>iosApp/Shared/SpatialMathUtil.swift</code>), SwiftUI shell (<code>iosApp/jButterFly/</code>), XcodeGen spec (<code>iosApp/project.yml</code>), and CI workflow (<code>.github/workflows/ios-build.yml</code>) are scaffolded in this repo. Push to GitHub to run <code>macos-latest</code> Xcode build → <code>jButterFly-v1.0.0-b42-unsigned.ipa</code>, add Apple Developer signing secrets for iPhone install, and place signed <code>.ipa</code> at <code>apk/GitHub/jButterFly_iOS/jButterFly.ipa</code>.
+      </div>
+      <div class="splash-actions">
+        <button id="splash-btn-wf" class="btn btn-col3" type="button" style="display:none;">Download ios-build.yml</button>
+        <button id="splash-btn-privacy" class="btn btn-col1" type="button" style="display:none;">Download PrivacyInfo.xcprivacy</button>
+        <button id="splash-btn-manifest" class="btn btn-ghost" type="button" style="display:none;">Download manifest.plist</button>
+        <button id="splash-btn-plist" class="btn btn-ghost" type="button" style="display:none;">Download Info.plist</button>
+        <button id="splash-btn-close" class="btn btn-ghost" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./model.js"></script>
+  <script src="./controller.js"></script>
+</body>
+</html>

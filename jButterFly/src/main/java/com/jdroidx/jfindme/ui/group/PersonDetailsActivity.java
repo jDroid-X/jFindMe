@@ -54,6 +54,8 @@ public class PersonDetailsActivity extends BaseActivityJava {
     private android.widget.LinearLayout dynamicTaggingContainer;
     private android.widget.LinearLayout formBox;
     private com.google.firebase.database.ChildEventListener syncTriggerListener; // 🔧 THR-001: Lifecycle-aware listener
+    private final java.util.Map<String, String> initialValues = new java.util.HashMap<>();
+    private boolean isDossierLoaded = false;
 
     @Override
     protected void onResume() {
@@ -251,7 +253,12 @@ public class PersonDetailsActivity extends BaseActivityJava {
         int formPad = getResponsivePaddingQuota();
         formBox.setPadding(formPad, getResponsiveHeaderTopQuota(), formPad, formPad * 4);
         
-        isSelf = targetUid != null && targetUid.equals(com.google.firebase.auth.FirebaseAuth.getInstance().getUid());
+        // Preserve authoritative self-check (supports both FirebaseAuth UID and hardware Agent ID)
+        String localAgentIdCheck = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(this);
+        isSelf = targetUid != null && (
+                targetUid.equals(com.google.firebase.auth.FirebaseAuth.getInstance().getUid())
+                || (localAgentIdCheck != null && targetUid.equals(localAgentIdCheck))
+        );
         
         if (isSelf) {
             formBox.addView(createSectionHeaderWithEdit("PERSONAL IDENTITY & SECURITY"));
@@ -268,7 +275,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
         // Add real-time validation for critical fields
         etPhone.addTextChangedListener(UiArchitect.createValidationWatcher(etPhone, "phone", "Mobile Number"));
         etEmailId.addTextChangedListener(UiArchitect.createValidationWatcher(etEmailId, "email", "Email Identity"));
-        etDob = createFormField("BirthDay", "DD/MM/YYYY Protocol", InputType.TYPE_CLASS_DATETIME, android.R.drawable.ic_menu_today, true, true);
+        etDob = createFormField("BirthDay", "YYYY-MM-DD", InputType.TYPE_CLASS_DATETIME, android.R.drawable.ic_menu_today, true, true);
         etDob.setFocusable(false);
         etDob.setClickable(true);
         etDob.setOnClickListener(v -> showDatePicker(etDob));
@@ -318,11 +325,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
         });
         formBox.addView(btnEstablish, btnLpD);
 
-        formBox.addView(createSectionHeader("ENTERPRISE ACCESS CONTROL (ACL)"));
-        
-        android.widget.GridLayout aclGrid = new android.widget.GridLayout(this);
-        aclGrid.setColumnCount(1); // 🚀 UX FIX: Single Column for detailed descriptions
-        aclGrid.setPadding(0, 10, 0, 10);
+        formBox.addView(createSectionHeader("ENTERPRISE ACCESS CONTROL (ACL) & PRIVACY"));
         
         cbAclLiveTracking = createPermissionCheckbox("Live Tracking Protocol", "Authorize real-time synchronization of GPS and sensor data with the tracking engine.");
         cbAclLiveTracking.setChecked(true); // Default App Requirement: Enabled for live tracking
@@ -335,22 +338,20 @@ public class PersonDetailsActivity extends BaseActivityJava {
 
         cbAclAdminStatus = createPermissionCheckbox("Administrative Overrides", "Grant global administrative permissions to modify profile settings remotely.");
         
-        cbAclGhostOverride = createPermissionCheckbox("Stealth Oversite Logic", "Allow the system to override 'Ghost Mode' when an emergency protocol is triggered.");
+        cbAclGhostOverride = createPermissionCheckbox("Stealth Oversight Logic", "Allow the system to override 'Ghost Mode' when an emergency protocol is triggered.");
         cbAclGhostOverride.setChecked(true); // Default App Requirement: Enabled for emergency SOS override
         
         cbAclBiometrics = createPermissionCheckbox("Biometric Identity Lock", "Securely store and verify fingerprint, face, or iris biometric signatures for identity handshake.");
         
+        cbGlobalCloudSync = createPermissionCheckbox("Synchronize Profile to Cloud Hub", "If disabled, heavily sensitive profiles (Biometrics, Medical, Insurance) stay offline locally on this hardware.");
+        cbGlobalCloudSync.setChecked(true); // Enterprise Default: Sync all data
+
         formBox.addView(cbAclLiveTracking);
         formBox.addView(cbAclHistoryAudit);
         formBox.addView(cbAclGeofence);
         formBox.addView(cbAclAdminStatus);
         formBox.addView(cbAclGhostOverride);
         formBox.addView(cbAclBiometrics);
-
-        // 🚀 PHASE 8 GLOBAL PRIVACY DIRECTIVE: GDPR Data Minimization
-        formBox.addView(createSectionHeader("GLOBAL CLOUD PRIVACY"));
-        cbGlobalCloudSync = createPermissionCheckbox("Synchronize Profile to Cloud Hub", "If disabled, heavily sensitive profiles (Biometrics, Medical, Insurance) stay offline locally on this hardware.");
-        cbGlobalCloudSync.setChecked(true); // Enterprise Default: Sync all data
         formBox.addView(cbGlobalCloudSync);
 
         // 🚀 THE UNIVERSAL DEVICE NETWORK (Hierarchical Tagging Hub)
@@ -463,24 +464,24 @@ public class PersonDetailsActivity extends BaseActivityJava {
             formBox.addView(saveDossierBtn, btnLp);
             
             if (targetAgentId != null && !targetAgentId.isEmpty()) {
-                com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(targetAgentId).child("force_cloud_sync_trigger")
-                    .addChildEventListener(new com.google.firebase.database.ChildEventListener() {
-                        @Override
-                        public void onChildAdded(com.google.firebase.database.DataSnapshot snapshot, String previousChildName) {
-                            if (snapshot.getValue() != null) {
-                                saveCitizenData();
-                                android.widget.Toast.makeText(PersonDetailsActivity.this, getString(com.jdroidx.jfindme.R.string.notif_persondetails_remote_group_administrator_forced_profile), android.widget.Toast.LENGTH_SHORT).show();
-                                com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(targetAgentId).child("force_cloud_sync_trigger").removeEventListener(this);
-                                syncTriggerListener = null; // 🔧 Mark as consumed
-                            }
+                syncTriggerListener = new com.google.firebase.database.ChildEventListener() {
+                    @Override
+                    public void onChildAdded(com.google.firebase.database.DataSnapshot snapshot, String previousChildName) {
+                        if (snapshot.getValue() != null) {
+                            saveCitizenData();
+                            android.widget.Toast.makeText(PersonDetailsActivity.this, getString(com.jdroidx.jfindme.R.string.notif_persondetails_remote_group_administrator_forced_profile), android.widget.Toast.LENGTH_SHORT).show();
+                            com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(targetAgentId).child("force_cloud_sync_trigger").removeEventListener(this);
+                            syncTriggerListener = null; // 🔧 Mark as consumed
                         }
-                        @Override public void onChildChanged(com.google.firebase.database.DataSnapshot snapshot, String previousChildName) {}
-                        @Override public void onChildRemoved(com.google.firebase.database.DataSnapshot snapshot) {}
-                        @Override public void onChildMoved(com.google.firebase.database.DataSnapshot snapshot, String previousChildName) {}
-                        @Override public void onCancelled(com.google.firebase.database.DatabaseError error) {}
-                    });
+                    }
+                    @Override public void onChildChanged(com.google.firebase.database.DataSnapshot snapshot, String previousChildName) {}
+                    @Override public void onChildRemoved(com.google.firebase.database.DataSnapshot snapshot) {}
+                    @Override public void onChildMoved(com.google.firebase.database.DataSnapshot snapshot, String previousChildName) {}
+                    @Override public void onCancelled(com.google.firebase.database.DatabaseError error) {}
+                };
+                com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(targetAgentId).child("force_cloud_sync_trigger")
+                    .addChildEventListener(syncTriggerListener);
             }
-            syncTriggerListener = null; // Store reference for cleanup (no-op removed; listener auto-nulls after trigger)
         }
         
         LinearLayout.LayoutParams stdLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -892,8 +893,8 @@ public class PersonDetailsActivity extends BaseActivityJava {
             et.setEnabled(false); // Non-editable if data is managed in main Profile
             android.graphics.drawable.GradientDrawable border = new android.graphics.drawable.GradientDrawable();
             border.setColor(getCardColor());
-            border.setStroke(4, getGradientStart()); // Global Identity Border
-            border.setCornerRadius(30f);
+            border.setStroke(3, getGradientStart()); // Unified Identity Border
+            border.setCornerRadius(scaleRadius(20f));
             et.setBackground(border);
         } else {
             applySolidCardGeometry(et, getCardColor(), 30f);
@@ -940,11 +941,15 @@ public class PersonDetailsActivity extends BaseActivityJava {
         getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (!hasUnsavedChanges()) {
+                    finish();
+                    return;
+                }
                 UiArchitect.showConfirmationDialog(PersonDetailsActivity.this, 
                     "Exit Dossier?", 
                     "Do you want to save any pending modifications before exiting?", 
                     "SAVE & EXIT", "DISCARD", 
-                    () -> { saveCitizenData(); finish(); }, 
+                    () -> { if (saveCitizenData()) finish(); }, 
                     () -> finish());
             }
         });
@@ -1016,6 +1021,10 @@ public class PersonDetailsActivity extends BaseActivityJava {
             cbAclBiometrics.setChecked(parsedAcl.getBiometricLock() == com.jdroidx.jfindme.data.model.AclPermissionState.GRANTED);
             cbGlobalCloudSync.setChecked(parsedAcl.getCloudSyncEnabled());
             
+            if (!isDossierLoaded) {
+                captureInitialState();
+                isDossierLoaded = true;
+            }
             // 🚀 Trigger Country fetch after data Load to initialize dropdowns if needed
             viewModel.fetchCountriesList();
         });
@@ -1123,8 +1132,8 @@ public class PersonDetailsActivity extends BaseActivityJava {
             actv.setEnabled(false); // Non-editable
             android.graphics.drawable.GradientDrawable border = new android.graphics.drawable.GradientDrawable();
             border.setColor(getCardColor());
-            border.setStroke(4, getGradientStart()); // Global Identity Border
-            border.setCornerRadius(30f);
+            border.setStroke(3, getGradientStart()); // Unified Identity Border
+            border.setCornerRadius(scaleRadius(20f));
             actv.setBackground(border);
         } else {
             applySolidCardGeometry(actv, getCardColor(), 30f);
@@ -1147,6 +1156,65 @@ public class PersonDetailsActivity extends BaseActivityJava {
     }
 
 
+    private android.graphics.drawable.GradientDrawable createActiveEditBorder() {
+        android.graphics.drawable.GradientDrawable activeBorder = new android.graphics.drawable.GradientDrawable();
+        activeBorder.setColor(getCardColor());
+        activeBorder.setStroke(4, getGradientMid()); // Theme-aware active edit highlight
+        activeBorder.setCornerRadius(scaleRadius(20f));
+        return activeBorder;
+    }
+
+    private void captureInitialState() {
+        initialValues.clear();
+        if (etPhone != null) initialValues.put("phone", etPhone.getText().toString().trim());
+        if (etEmailId != null) initialValues.put("email", etEmailId.getText().toString().trim());
+        if (etDob != null) initialValues.put("dob", etDob.getText().toString().trim());
+        if (etGender != null) initialValues.put("gender", etGender.getText().toString().trim());
+        if (etOrgName != null) initialValues.put("org", etOrgName.getText().toString().trim());
+        if (etDeptName != null) initialValues.put("dept", etDeptName.getText().toString().trim());
+        if (etCountry != null) initialValues.put("country", etCountry.getText().toString().trim());
+        if (etState != null) initialValues.put("state", etState.getText().toString().trim());
+        if (etCity != null) initialValues.put("city", etCity.getText().toString().trim());
+        if (etPincode != null) initialValues.put("pincode", etPincode.getText().toString().trim());
+        if (etAddress != null) initialValues.put("address", etAddress.getText().toString().trim());
+        if (etEmergencyNote != null) initialValues.put("emergency", etEmergencyNote.getText().toString().trim());
+        if (etSafeZoneName != null) initialValues.put("sz_name", etSafeZoneName.getText().toString().trim());
+        if (etSafeZoneRadius != null) initialValues.put("sz_rad", etSafeZoneRadius.getText().toString().trim());
+        if (cbAclLiveTracking != null) initialValues.put("acl_live", String.valueOf(cbAclLiveTracking.isChecked()));
+        if (cbAclHistoryAudit != null) initialValues.put("acl_hist", String.valueOf(cbAclHistoryAudit.isChecked()));
+        if (cbAclGeofence != null) initialValues.put("acl_geo", String.valueOf(cbAclGeofence.isChecked()));
+        if (cbAclAdminStatus != null) initialValues.put("acl_admin", String.valueOf(cbAclAdminStatus.isChecked()));
+        if (cbAclGhostOverride != null) initialValues.put("acl_ghost", String.valueOf(cbAclGhostOverride.isChecked()));
+        if (cbAclBiometrics != null) initialValues.put("acl_bio", String.valueOf(cbAclBiometrics.isChecked()));
+        if (cbGlobalCloudSync != null) initialValues.put("acl_cloud", String.valueOf(cbGlobalCloudSync.isChecked()));
+    }
+
+    private boolean hasUnsavedChanges() {
+        if (!isDossierLoaded) return false;
+        if (etPhone != null && !etPhone.getText().toString().trim().equals(initialValues.getOrDefault("phone", ""))) return true;
+        if (etEmailId != null && !etEmailId.getText().toString().trim().equals(initialValues.getOrDefault("email", ""))) return true;
+        if (etDob != null && !etDob.getText().toString().trim().equals(initialValues.getOrDefault("dob", ""))) return true;
+        if (etGender != null && !etGender.getText().toString().trim().equals(initialValues.getOrDefault("gender", ""))) return true;
+        if (etOrgName != null && !etOrgName.getText().toString().trim().equals(initialValues.getOrDefault("org", ""))) return true;
+        if (etDeptName != null && !etDeptName.getText().toString().trim().equals(initialValues.getOrDefault("dept", ""))) return true;
+        if (etCountry != null && !etCountry.getText().toString().trim().equals(initialValues.getOrDefault("country", ""))) return true;
+        if (etState != null && !etState.getText().toString().trim().equals(initialValues.getOrDefault("state", ""))) return true;
+        if (etCity != null && !etCity.getText().toString().trim().equals(initialValues.getOrDefault("city", ""))) return true;
+        if (etPincode != null && !etPincode.getText().toString().trim().equals(initialValues.getOrDefault("pincode", ""))) return true;
+        if (etAddress != null && !etAddress.getText().toString().trim().equals(initialValues.getOrDefault("address", ""))) return true;
+        if (etEmergencyNote != null && !etEmergencyNote.getText().toString().trim().equals(initialValues.getOrDefault("emergency", ""))) return true;
+        if (etSafeZoneName != null && !etSafeZoneName.getText().toString().trim().equals(initialValues.getOrDefault("sz_name", ""))) return true;
+        if (etSafeZoneRadius != null && !etSafeZoneRadius.getText().toString().trim().equals(initialValues.getOrDefault("sz_rad", ""))) return true;
+        if (cbAclLiveTracking != null && !String.valueOf(cbAclLiveTracking.isChecked()).equals(initialValues.getOrDefault("acl_live", "true"))) return true;
+        if (cbAclHistoryAudit != null && !String.valueOf(cbAclHistoryAudit.isChecked()).equals(initialValues.getOrDefault("acl_hist", "true"))) return true;
+        if (cbAclGeofence != null && !String.valueOf(cbAclGeofence.isChecked()).equals(initialValues.getOrDefault("acl_geo", "true"))) return true;
+        if (cbAclAdminStatus != null && !String.valueOf(cbAclAdminStatus.isChecked()).equals(initialValues.getOrDefault("acl_admin", "false"))) return true;
+        if (cbAclGhostOverride != null && !String.valueOf(cbAclGhostOverride.isChecked()).equals(initialValues.getOrDefault("acl_ghost", "true"))) return true;
+        if (cbAclBiometrics != null && !String.valueOf(cbAclBiometrics.isChecked()).equals(initialValues.getOrDefault("acl_bio", "false"))) return true;
+        if (cbGlobalCloudSync != null && !String.valueOf(cbGlobalCloudSync.isChecked()).equals(initialValues.getOrDefault("acl_cloud", "true"))) return true;
+        return false;
+    }
+
     private void toggleEditMode(boolean enabled) {
         etFullName.setEnabled(enabled);
         etPhone.setEnabled(enabled);
@@ -1162,25 +1230,19 @@ public class PersonDetailsActivity extends BaseActivityJava {
         etEmergencyNote.setEnabled(enabled);
         
         if (enabled) {
-            // Change identity borders to "Active Edit" orange/gold
-            android.graphics.drawable.GradientDrawable activeBorder = new android.graphics.drawable.GradientDrawable();
-            activeBorder.setColor(getCardColor());
-            activeBorder.setStroke(6, android.graphics.Color.parseColor("#FFD600")); // Warn: Identity modification in progress
-            activeBorder.setCornerRadius(30f);
-            
-            // Apply to all core fields
-            etFullName.setBackground(activeBorder);
-            etOrgName.setBackground(activeBorder);
-            etDeptName.setBackground(activeBorder);
-            etPhone.setBackground(activeBorder);
-            etDob.setBackground(activeBorder);
-            etGender.setBackground(activeBorder);
-            etCountry.setBackground(activeBorder);
-            etState.setBackground(activeBorder);
-            etCity.setBackground(activeBorder);
-            etPincode.setBackground(activeBorder);
-            etAddress.setBackground(activeBorder);
-            etEmergencyNote.setBackground(activeBorder);
+            // Fresh drawable per field to avoid shared-state mutation across 12 inputs
+            etFullName.setBackground(createActiveEditBorder());
+            etOrgName.setBackground(createActiveEditBorder());
+            etDeptName.setBackground(createActiveEditBorder());
+            etPhone.setBackground(createActiveEditBorder());
+            etDob.setBackground(createActiveEditBorder());
+            etGender.setBackground(createActiveEditBorder());
+            etCountry.setBackground(createActiveEditBorder());
+            etState.setBackground(createActiveEditBorder());
+            etCity.setBackground(createActiveEditBorder());
+            etPincode.setBackground(createActiveEditBorder());
+            etAddress.setBackground(createActiveEditBorder());
+            etEmergencyNote.setBackground(createActiveEditBorder());
         }
     }
 
@@ -1190,26 +1252,27 @@ public class PersonDetailsActivity extends BaseActivityJava {
         int m = cal.get(java.util.Calendar.MONTH);
         int d = cal.get(java.util.Calendar.DAY_OF_MONTH);
 
-        String current = target.getText().toString().trim();
-        if (!current.isEmpty() && current.contains("/")) {
+        String current = com.jdroidx.jfindme.engine.domain.DateFormatHelper.normalizeIsoDate(target.getText().toString().trim());
+        if (current.matches("\\d{4}-\\d{2}-\\d{2}")) {
             try {
-                String[] parts = current.split("/");
-                d = Integer.parseInt(parts[0]);
+                String[] parts = current.split("-");
+                y = Integer.parseInt(parts[0]);
                 m = Integer.parseInt(parts[1]) - 1;
-                y = Integer.parseInt(parts[2]);
+                d = Integer.parseInt(parts[2]);
             } catch (Exception ignored) {}
         }
 
         android.app.DatePickerDialog dp = new android.app.DatePickerDialog(this, (view, year, month, dayOfMonth) -> {
-            target.setText(String.format(java.util.Locale.getDefault(), "%02d/%02d/%04d", dayOfMonth, month + 1, year));
+            target.setText(String.format(java.util.Locale.US, "%04d-%02d-%02d", year, month + 1, dayOfMonth));
         }, y, m, d);
+        dp.getDatePicker().setMaxDate(System.currentTimeMillis());
         showSafeDialog(dp);
     }
 
-    private void saveCitizenData() {
+    private boolean saveCitizenData() {
         if (targetUid == null) {
             Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_persondetails_cannot_synchronize_ghost_target), Toast.LENGTH_SHORT).show();
-            return;
+            return false;
         }
         
         String inputName = etFullName != null ? etFullName.getText().toString().trim() : "";
@@ -1218,7 +1281,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
             UiArchitect.showConditionActionDialog(this, "Name Required", nameResult.getErrorMessage(),
                 "FIX INPUT", "DISMISS",
                 () -> { if (etFullName != null) { etFullName.requestFocus(); } }, null);
-            return;
+            return false;
         }
 
         String phone = etPhone != null ? etPhone.getText().toString().trim() : "";
@@ -1227,7 +1290,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
             UiArchitect.showConditionActionDialog(this, "Invalid Phone", phoneResult.getErrorMessage(),
                 "FIX PHONE", "DISMISS",
                 () -> { if (etPhone != null) { etPhone.requestFocus(); } }, null);
-            return;
+            return false;
         }
 
         String email = etEmailId != null ? etEmailId.getText().toString().trim() : "";
@@ -1237,7 +1300,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
                 UiArchitect.showConditionActionDialog(this, "Invalid Email", emailResult.getErrorMessage(),
                     "FIX EMAIL", "DISMISS",
                     () -> { if (etEmailId != null) { etEmailId.requestFocus(); } }, null);
-                return;
+                return false;
             }
         }
 
@@ -1248,7 +1311,27 @@ public class PersonDetailsActivity extends BaseActivityJava {
                 UiArchitect.showConditionActionDialog(this, "Invalid Pincode", pinResult.getErrorMessage(),
                     "FIX PINCODE", "DISMISS",
                     () -> { if (etPincode != null) { etPincode.requestFocus(); } }, null);
-                return;
+                return false;
+            }
+        }
+
+        String radiusStr = etSafeZoneRadius != null ? etSafeZoneRadius.getText().toString().trim() : "";
+        if (!radiusStr.isEmpty()) {
+            try {
+                int rMeters = Integer.parseInt(radiusStr);
+                if (rMeters < 50 || rMeters > 5000) {
+                    UiArchitect.showConditionActionDialog(this, "Invalid Siren Radius",
+                        "Safe Zone radius must be between 50 and 5000 meters.",
+                        "FIX RADIUS", "DISMISS",
+                        () -> { if (etSafeZoneRadius != null) etSafeZoneRadius.requestFocus(); }, null);
+                    return false;
+                }
+            } catch (NumberFormatException nfe) {
+                UiArchitect.showConditionActionDialog(this, "Invalid Siren Radius",
+                    "Please enter a valid number in meters (50 - 5000).",
+                    "FIX RADIUS", "DISMISS",
+                    () -> { if (etSafeZoneRadius != null) etSafeZoneRadius.requestFocus(); }, null);
+                return false;
             }
         }
 
@@ -1314,6 +1397,8 @@ public class PersonDetailsActivity extends BaseActivityJava {
                 .putString("user_emergency_note", etEmergencyNote.getText().toString())
                 .putString("org_name", etOrgName.getText().toString())
                 .putString("department", etDeptName.getText().toString())
+                .putString("user_org", etOrgName.getText().toString())
+                .putString("user_dept", etDeptName.getText().toString())
                 .apply();
         }
         
@@ -1323,6 +1408,7 @@ public class PersonDetailsActivity extends BaseActivityJava {
         }
         
         viewModel.saveDossier(this, groupId, targetUid, payload);
+        return true;
     }
 
     @Override

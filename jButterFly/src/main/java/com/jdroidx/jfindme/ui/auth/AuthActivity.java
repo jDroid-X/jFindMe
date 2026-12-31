@@ -49,6 +49,8 @@ public class AuthActivity extends BaseActivityJava {
     private String savedEmail = "";
     private String savedPassword = "";
     private android.content.BroadcastReceiver gpsProviderReceiver;
+    private final android.os.Handler permissionHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable pendingPermissionRunnable;
 
     // 🛡️ Forensic Stability: Explicit LocationListener implementation to prevent AbstractMethodError onProviderDisabled
     private final android.location.LocationListener safeLocationListener = new android.location.LocationListener() {
@@ -426,52 +428,30 @@ public class AuthActivity extends BaseActivityJava {
     }
 
     private void performAutoSetup() {
+        if (pendingPermissionRunnable != null) {
+            permissionHandler.removeCallbacks(pendingPermissionRunnable);
+            pendingPermissionRunnable = null;
+        }
         String canonicalAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
         if (etNick != null) etNick.setText(canonicalAgentId.toUpperCase());
         if (etEmail != null) etEmail.setText(com.jdroidx.jfindme.engine.sync.FirebasePairingManager.buildNodeEmail(this, canonicalAgentId));
-        if (etPass != null) etPass.setText(com.jdroidx.jfindme.engine.sync.FirebasePairingManager.buildNodePassword(canonicalAgentId));
-        
-        // 🚀 QA Fix: Resolve Geographic Anchor for Registration Field
-        try {
-            android.location.LocationManager lm = (android.location.LocationManager) getSystemService(android.content.Context.LOCATION_SERVICE);
-            if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasAnyLocationPermission(this)) {
-                com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestMandatoryBatch(this, 100);
-                return;
-            }
-            
-            // 🧬 Multi-Provider Probe Sequence (V66.2 Optimization)
-            boolean hasFineLoc = androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
-            boolean hasCoarseLoc = androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
-            android.location.Location last = null;
-            if (hasFineLoc) {
-                last = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER);
-            }
-            if (last == null && (hasFineLoc || hasCoarseLoc)) last = lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER);
-            if (last == null && (hasFineLoc || hasCoarseLoc)) last = lm.getLastKnownLocation(android.location.LocationManager.PASSIVE_PROVIDER);
-            
-            if (last != null) {
-                updateGeoMatrix(last);
-            } else {
-                // 📡 Active Burst: Request fresh update if last known is null (Cold Start)
-                SystemLogger.i(TAG, "Cold Start: Requesting fresh GNSS/Network baseline.");
-                if ((hasFineLoc || hasCoarseLoc) && lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)) {
-                    lm.requestSingleUpdate(android.location.LocationManager.NETWORK_PROVIDER, safeLocationListener, null);
-                } else if (hasFineLoc && lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)) {
-                    lm.requestSingleUpdate(android.location.LocationManager.GPS_PROVIDER, safeLocationListener, null);
-                } else if (!com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isLocationServicesEnabledCompat(this)) {
-                    UiArchitect.showConfirmationDialog(this, "Enable Location", 
-                        "Device location service is turned off. Would you like to open settings to enable GPS?",
-                        "SETTINGS", "LATER", 
-                        () -> startActivity(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)), null);
-                }
-            }
-        } catch (Exception e) {
-            if (tvLocationBaseline != null) tvLocationBaseline.setText("📍 Location Sync Denied");
-            SystemLogger.e(TAG, "Auto-Setup Location Probe Failure", e);
-        }
+        if (etPass != null) etPass.setText(com.jdroidx.jfindme.engine.sync.FirebasePairingManager.buildNodePassword(this, canonicalAgentId));
 
         SystemLogger.i(TAG, "Forensic Auto-Setup Executed. Identity Matrix Synced.");
         Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_auth_identity_matrix_synced), Toast.LENGTH_SHORT).show();
+
+        // 🚀 QA Fix: Resolve Geographic Anchor for Registration Field (reuses probeLocation SSOT)
+        if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasAnyLocationPermission(this)) {
+            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestMandatoryBatch(this, 100);
+            return;
+        }
+        probeLocation();
+        if (!com.jdroidx.jfindme.platform.PlatformCompatibilityGateway.isLocationServicesEnabledCompat(this)) {
+            UiArchitect.showConfirmationDialog(this, "Enable Location",
+                "Device location service is turned off. Would you like to open settings to enable GPS?",
+                "SETTINGS", "LATER",
+                () -> startActivity(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)), null);
+        }
     }
 
     private void showAutoSetupDialog() {
@@ -522,7 +502,11 @@ public class AuthActivity extends BaseActivityJava {
         if (etAddr != null) etAddr.setText("");
 
         // 🧬 V63.5: Reactive Geolocation Auto-Sync (Display as per current location)
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+        if (pendingPermissionRunnable != null) {
+            permissionHandler.removeCallbacks(pendingPermissionRunnable);
+        }
+        pendingPermissionRunnable = () -> {
+            if (isFinishing() || isDestroyed()) return;
             try {
                 if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasAnyLocationPermission(this)) {
                     com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestMandatoryBatch(this, 100);
@@ -532,7 +516,8 @@ public class AuthActivity extends BaseActivityJava {
             } catch (Exception e) {
                 SystemLogger.e(TAG, "Forensic Location Probe Failed", e);
             }
-        }, 2000); // 2.0s Debounce for GNSS stability on fresh install
+        };
+        permissionHandler.postDelayed(pendingPermissionRunnable, 2000); // 2.0s Debounce for GNSS stability on fresh install
 
         viewModel.getUser().observe(this, user -> {
             if (user != null && !isFinalizing.get()) {
@@ -564,37 +549,14 @@ public class AuthActivity extends BaseActivityJava {
         });
     }
 
-    private void showPermissionOnboardingDialog() {
-        UiArchitect.showConfirmationDialog(
-            this,
-            "Required Permissions",
-            "jFindMe requires Location ('Allow all the time') and Notification permissions to provide live tracking, geofence alerts, and emergency SOS services.",
-            "GRANT PERMISSIONS",
-            "LATER",
-            () -> {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                    androidx.core.app.ActivityCompat.requestPermissions(
-                        this,
-                        new String[]{
-                            android.Manifest.permission.ACCESS_FINE_LOCATION,
-                            android.Manifest.permission.ACCESS_COARSE_LOCATION,
-                            android.Manifest.permission.POST_NOTIFICATIONS
-                        },
-                        100
-                    );
-                } else {
-                    androidx.core.app.ActivityCompat.requestPermissions(
-                        this,
-                        new String[]{
-                            android.Manifest.permission.ACCESS_FINE_LOCATION,
-                            android.Manifest.permission.ACCESS_COARSE_LOCATION
-                        },
-                        100
-                    );
-                }
-            },
-            null
-        );
+    @Override
+    protected void onDestroy() {
+        permissionHandler.removeCallbacksAndMessages(null);
+        if (gpsProviderReceiver != null) {
+            try { unregisterReceiver(gpsProviderReceiver); } catch (Exception ignored) {}
+            gpsProviderReceiver = null;
+        }
+        super.onDestroy();
     }
 
     @Override
@@ -669,6 +631,7 @@ public class AuthActivity extends BaseActivityJava {
                     SystemLogger.w(TAG, "Incomplete Profile Detected. Redirecting to Identity Hub.");
                     startActivity(new Intent(AuthActivity.this, com.jdroidx.jfindme.ui.settings.ProfileActivity.class));
                 } else {
+                    com.jdroidx.jfindme.utils.DeviceIdentityHelper.markOnboardingComplete(AuthActivity.this);
                     SystemLogger.i(TAG, "Profile Verified or Existing Device. Granting Dashboard Access.");
                     startActivity(new Intent(AuthActivity.this, com.jdroidx.jfindme.ui.map.MapActivity.class));
                 }

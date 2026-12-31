@@ -86,7 +86,8 @@
     <h1>jFindMe</h1>
     <p class="subtitle">Real-time Circle &amp; Butterfly Rendezvous Tracker</p>
     <div id="os-badge" class="os-badge">Detecting device...</div>
-    <button id="open-dialog-btn" class="btn" type="button">Install jFindMe</button>
+    <div id="release-badge" class="os-badge" style="background:#ecfdf5;color:#047857;margin-left:6px;">Latest: V1.0.0 (Build 97)</div>
+    <button id="open-dialog-btn" class="btn" type="button">Install / Update jFindMe</button>
     <p id="os-note" class="note"></p>
   </main>
 
@@ -110,7 +111,7 @@
 
   <script>
     (function () {
-      const ANDROID_APK_URL = "https://media.githubusercontent.com/media/jDroid-X/jButterfly/main/jButterFly/jButterFly.apk";
+      const ANDROID_APK_URL = "https://media.githubusercontent.com/media/jDroid-X/jButterfly/main/jButterFly/jButterFly_V97.apk?v=97";
       const IOS_PWA_URL = "./pwa.html" + (window.location.search || "");
       const IOS_TESTFLIGHT_URL = "";
 
@@ -129,7 +130,7 @@
       const cancelBtn = document.getElementById("cancel-btn");
 
       badge.textContent = isAndroid ? "Detected: Android" : isIOS ? "Detected: iOS" : "Detected: Desktop / Other";
-      note.textContent = "Click Install jFindMe to confirm your device OS and start download.";
+      note.textContent = "Fresh install or in-place update (preserves your existing data). Tap above to confirm your device OS.";
 
       function syncDialogState() {
         const selected = optIos.checked ? "ios" : "android";
@@ -137,17 +138,20 @@
         if (selected === "ios") {
           dialogMsg.className = "note";
           dialogMsg.textContent = IOS_TESTFLIGHT_URL
-            ? "Ready to install jButterFly for iOS via TestFlight."
-            : "Opens jButterFly Instant Web App (PWA) for iPhone/iPad. Tap Share → Add to Home Screen in Safari to install.";
+            ? "Ready to install or update jButterFly for iOS via TestFlight."
+            : "Opens jButterFly Instant Web App (PWA) for iPhone/iPad. New users: tap Share → Add to Home Screen. Existing users: opening refreshes to the latest version automatically.";
           startBtn.textContent = "Open iOS Web App";
         } else {
           dialogMsg.className = "note";
-          dialogMsg.textContent = "Ready to download jButterFly.apk for Android from GitHub.";
+          dialogMsg.textContent = "Downloads jButterFly_V97.apk from GitHub. Supports both fresh install and in-place update (keeps existing data).";
           startBtn.textContent = "Download APK";
         }
       }
 
+      let downloadInProgress = false;
+
       openBtn.addEventListener("click", function () {
+        if (downloadInProgress) return;
         optAndroid.checked = !isIOS;
         optIos.checked = isIOS;
         syncDialogState();
@@ -158,10 +162,20 @@
       optIos.addEventListener("change", syncDialogState);
       cancelBtn.addEventListener("click", function () { dialog.close(); });
       startBtn.addEventListener("click", function () {
+        if (downloadInProgress) return;
         if (optIos.checked) {
           window.location.href = IOS_TESTFLIGHT_URL || IOS_PWA_URL;
         } else {
+          downloadInProgress = true;
+          openBtn.classList.add("disabled");
+          openBtn.textContent = "Download in Progress...";
+          note.textContent = "Download started. Only one download is allowed at a time — please wait for it to finish and tap the APK in Notifications/Downloads.";
           window.location.href = ANDROID_APK_URL;
+          setTimeout(function () {
+            downloadInProgress = false;
+            openBtn.classList.remove("disabled");
+            openBtn.textContent = "Install / Update jFindMe";
+          }, 15000);
         }
         dialog.close();
       });

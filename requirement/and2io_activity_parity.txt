@@ -1,0 +1,48 @@
+# Screen-Action-Affordance Contract: And2Io (Android → iOS Activity Parity Workbench)
+# File: requirement/and2io_activity_parity.txt
+# Purpose: Upgrading/Updating APK (jButterFly / com.jdroidx.jfindme) into IPA (<app>.ipa) across iOS releases (2010 -> Current 2026)
+# Architecture: Dynamic OOPS MVC (View: tools/and2io/index.html | Controller: tools/and2io/controller.js | Model: tools/and2io/model.js)
+# Date: 2026-12-23 | Operator: JEET | Assistant: jDroid-X
+
+[HEADER: 3D Mode Buttons]
+- Brand: And2Io — APK → IPA Activity Parity Workbench
+- Era Selector (2010 -> Current):
+  1. iOS 4–6 (2010–2012, Legacy 32-bit, Obj-C, UIWebView, APNs v1)
+  2. iOS 7–10 (2013–2016, Flat UI, NSURLSession, TouchID, 32/64-bit)
+  3. iOS 11–12 (2017–2018, 64-bit ONLY, CoreML, ARKit, Files API)
+  4. iOS 13–15 (2019–2021, SwiftUI, BGTaskScheduler, Sign in with Apple, SceneDelegate)
+  5. iOS 16–17 (2022–2023, Live Activities, Privacy Manifest, Dynamic Island, Passkeys)
+  6. iOS 18–26 (2024–Current, App Intents, RCS, Apple Intelligence, Swift 6 Strict Concurrency)
+- Mode Toggles: [Parity Board] | [Dedupe Audit] | [HITL SOP (8 Steps)] | [Inspector & Plist] | [Settings]
+- UX Controls: On/Off Switches (Strict, New Only, Auto-Run) | L/R Segmented Toggles (Native .ipa / Legacy PWA, Detailed / Compact) | 3D Card Flipper | Listbox Detail Inspector | Bottom-Right Slide Toasts | Multi-Option Confirm/Override Dialog | Manifest .xml File Picker
+- Exports: JSON | CSV | Info.plist Hint (Copy & Download)
+- Launcher: tools/and2io/open_and2io.bat | Regression Gate: node tools/and2io/verify_and2io.js (dom=76, tabs=6, e2e=8/8) | Persistence: 3-Tier And2IoStorageAdapter (and2io_master_v2 / and2io_submaster_v2 / and2io_tx_v2 w/ migration from and2io_state_v2 & and2io_state_v1, FK cleanup) | Builder Tab: APK metadata inspector + ios-build.yml + PrivacyInfo.xcprivacy + manifest.plist (real GitHub OTA URL) | Gates: explicit Dedupe Review button (SOP Step 4), loopStatus === SYNCED lock (SOP Step 8), Export Drift Guard confirmDialog, renderAll() dropdown sync
+
+[ACTION BAR: Input + Primary Triggers]
+- Search input (filter by Activity name, package, category, blocker, ROCAS tag)
+- Category filter (All, Activity, Service, Receiver, Provider, Native/Python)
+- Primary Buttons:
+  1. [Sync Android] — Updates Column 1 from baseline + optional AndroidManifest.xml paste/upload (auto-discovers new components)
+  2. [Refresh Col 2 (iOS Check)] — Verifies newly added/updated components for iOS applicability against selected Era (2010–2026) and flags/adds blocked/inapplicable items
+  3. [Refresh Col 3 (IPA Balance)] — Computes and promotes remaining suitable activities into <app>.ipa ready list, runs start -> end -> start parity checksum
+  4. [Export Parity JSON] / [Reset Baseline]
+
+[BODY: 3-Column Responsive Card Grid (Compact-Fit / SmartFit)]
+- Column 1: Android OS — All Activities & Components Working (Baseline: 52 nodes — 51 AndroidManifest entries + 1 Chaquopy Python module)
+  - Shows: Name, Type badge, Package path, Status, Added/Synced marker, Dedupe badge
+- Column 2: NOT Working in iOS (Blocked / Inapplicable / Degraded for selected iOS Era)
+  - Shows: Root cause, Blocked Era range, ROCAS tag, Required alternative/shim, Severity (HARD_BLOCK / DEGRADED / ERA_GATED)
+- Column 3: Working in iOS (<app>.ipa Suitable / Promoted)
+  - Shows: iOS Equivalent (SwiftUI/UIKit/BGTask/APNs/PWA), Target Min iOS, Parity Status (NATIVE_READY / SHIM_READY / PWA_FALLBACK), HITL sign-off toggle
+
+[FOOTER: Closed-Loop Inspector & Telemetry]
+- Live Parity Counters: Android Total | Col 2 Blocked | Col 3 Ready | Unclassified Delta | Dedupe Findings | Closed-Loop Sync Hash
+- Start -> End -> Start Loop Status: SYNCED / DRIFT_DETECTED
+- Last Action Log (timestamped audit trail)
+- Residual Risk & Era Warning Banner
+
+[VALIDATION & CONSTRAINTS]
+- Zero external CDN dependencies (100% offline-capable local HTML/CSS/JS)
+- Light-First Theme with high-contrast WCAG AA typography
+- Compact-Fit viewport lock at 100% zoom with internal column scrolling (overflow-y: auto)
+- Non-destructive deduplication: flags MapActivity2, legacy HTTP, duplicate permissions, never deletes source files

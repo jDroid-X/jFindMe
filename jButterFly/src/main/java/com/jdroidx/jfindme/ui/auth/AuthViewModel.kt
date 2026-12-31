@@ -72,11 +72,68 @@ class AuthViewModel(application: Application) : BaseViewModel(application) {
         auth.signInWithEmailAndPassword(cleanEmail, cleanPass)
             .addOnCompleteListener { task ->
                 if (task.isSuccessful) {
-                    val authUid = auth.currentUser?.uid ?: ""
-                    
-                    // [Variables] authUid, resolvedCloudId, localAgentId, isLocalRoster, agentId, rawId, hardwareUid | [Constants] CANONICAL_ROSTER_IDS | [Dependencies] DeviceIdentityHelper, FirebaseComm | [Integration Points] Login Canonical Re-anchoring
-                    // 🛡️ Forensic Bridge: Reclaim Canonical Cloud Agent ID on Login
-                    FirebaseComm.resolveHardwareIdentity(authUid) { resolvedCloudId ->
+                    completeAuthenticatedSession(cleanEmail, nick, autoLoginEnabled, lat, lng, addr, dbHelper)
+                } else {
+                    val exception = task.exception
+                    val errorCode = (exception as? com.google.firebase.auth.FirebaseAuthException)?.errorCode
+                    val isNewNode = exception is com.google.firebase.auth.FirebaseAuthInvalidUserException ||
+                                    errorCode == "ERROR_USER_NOT_FOUND" ||
+                                    errorCode == "ERROR_INVALID_CREDENTIAL"
+
+                    if (isSystemNode) {
+                        val localAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(getApplication())
+                        com.jdroidx.jfindme.engine.sync.FirebasePairingManager.attemptLegacyNodeSignInAndUpgrade(
+                            getApplication(), cleanEmail, cleanPass, localAgentId
+                        ) { legacyOk, _ ->
+                            if (legacyOk) {
+                                completeAuthenticatedSession(cleanEmail, nick, autoLoginEnabled, lat, lng, addr, dbHelper)
+                            } else if (isNewNode) {
+                                auth.createUserWithEmailAndPassword(cleanEmail, cleanPass)
+                                    .addOnCompleteListener { regTask ->
+                                        if (regTask.isSuccessful) {
+                                            val uid = auth.currentUser?.uid ?: ""
+                                            initializeNodeProfile(getApplication(), uid, cleanEmail, nick, lat, lng, addr)
+                                            _isLoading.value = false
+                                            _user.value = auth.currentUser
+                                            _isManualStartTriggered.value = true
+                                        } else {
+                                            val regEx = regTask.exception
+                                            val regCode = (regEx as? FirebaseAuthException)?.errorCode
+                                            _isLoading.value = false
+                                            if (regEx is com.google.firebase.auth.FirebaseAuthUserCollisionException ||
+                                                regCode == "ERROR_EMAIL_ALREADY_IN_USE") {
+                                                _errorMessage.value = "This hardware node ($cleanEmail) is already registered from a previous installation. Enter your existing password or use a different email."
+                                            } else {
+                                                _errorMessage.value = FirebaseErrorMapper.mapAuthError(regCode, regEx?.message)
+                                            }
+                                        }
+                                    }
+                            } else {
+                                _isLoading.value = false
+                                _errorMessage.value = FirebaseErrorMapper.mapAuthError(errorCode, exception?.message)
+                            }
+                        }
+                    } else {
+                        _isLoading.value = false
+                        _errorMessage.value = FirebaseErrorMapper.mapAuthError(errorCode, exception?.message)
+                    }
+                }
+            }
+    }
+
+    private fun completeAuthenticatedSession(
+        cleanEmail: String,
+        nick: String,
+        autoLoginEnabled: Boolean,
+        lat: Double,
+        lng: Double,
+        addr: String,
+        dbHelper: DeviceRepository
+    ) {
+        val authUid = auth.currentUser?.uid ?: ""
+        // [Variables] authUid, resolvedCloudId, localAgentId, isLocalRoster, agentId, rawId, hardwareUid | [Constants] CANONICAL_ROSTER_IDS | [Dependencies] DeviceIdentityHelper, FirebaseComm | [Integration Points] Login Canonical Re-anchoring
+        // 🛡️ Forensic Bridge: Reclaim Canonical Cloud Agent ID on Login
+        FirebaseComm.resolveHardwareIdentity(authUid) { resolvedCloudId ->
                         val localAgentId = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(getApplication())
                         val isLocalRoster = com.jdroidx.jfindme.utils.DeviceIdentityHelper.isCanonicalRosterId(localAgentId)
                         val agentId = if (isLocalRoster) {
@@ -314,36 +371,6 @@ class AuthViewModel(application: Application) : BaseViewModel(application) {
                         _isManualStartTriggered.value = true // Login success triggers manual start parity
                     }
                 }
-                } else {
-                    val exception = task.exception
-                    val errorCode = (exception as? com.google.firebase.auth.FirebaseAuthException)?.errorCode
-
-                    val isNewNode = exception is com.google.firebase.auth.FirebaseAuthInvalidUserException ||
-                                    errorCode == "ERROR_USER_NOT_FOUND" ||
-                                    errorCode == "ERROR_INVALID_CREDENTIAL"
-
-                    if (isSystemNode && isNewNode) {
-                        auth.createUserWithEmailAndPassword(cleanEmail, cleanPass)
-                            .addOnCompleteListener { regTask ->
-                                if (regTask.isSuccessful) {
-                                     val uid = auth.currentUser?.uid ?: ""
-                                     initializeNodeProfile(getApplication(), uid, cleanEmail, nick, lat, lng, addr)
-                                    _isLoading.value = false
-                                    _user.value = auth.currentUser
-                                    _isManualStartTriggered.value = true // Registration success triggers manual start parity
-                                } else {
-                                    _isLoading.value = false
-                                    _errorMessage.value = "Handshake Failed: ${regTask.exception?.message}"
-                                }
-                            }
-                    } else {
-                        _isLoading.value = false
-                        // AUDIT FIX [AUD-010]: Map raw Firebase error to user-friendly message
-                        val errorCode = (exception as? FirebaseAuthException)?.errorCode
-                        _errorMessage.value = FirebaseErrorMapper.mapAuthError(errorCode, exception?.message)
-                    }
-                }
-            }
     }
 
     private fun initializeNodeProfile(context: Context, uid: String, email: String, nick: String,

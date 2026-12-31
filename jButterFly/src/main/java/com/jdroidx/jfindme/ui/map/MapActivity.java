@@ -3164,6 +3164,9 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         // 🚀 QA Fix: Master Hardware Enforcement (V14.1)
         validateLocationHardwareStatus();
 
+        // 🔗 First-Install Onboarding Gate: Prompt once to pair another device if no peers are linked
+        promptFirstInstallPairingIfEmpty();
+
         // 🔄 Universal /Access RTDB Sync on Settings Return: Only pushes when OS permission fingerprint changed
         try {
             android.content.SharedPreferences permPrefs = getSharedPreferences("system_registry", MODE_PRIVATE);
@@ -3211,6 +3214,39 @@ public class MapActivity extends BaseActivityJava implements OnMapReadyCallback 
         updateButterflyBadge();
         // ⚡ 30-Second Open Handshake Protocol: Host immediately uploads own fresh telemetry & syncs all peer devices
         executeInstant30SecondHandshakeBurst();
+    }
+
+    /**
+     * 🔗 First-Install Onboarding Gate:
+     * On first installation, if zero paired/connected peer devices exist, prompts the user once
+     * to pair another device via NetworkGatewayActivity.
+     */
+    private void promptFirstInstallPairingIfEmpty() {
+        final android.content.SharedPreferences regPrefs = getSharedPreferences("system_registry", MODE_PRIVATE);
+        if (regPrefs.getBoolean("first_install_pairing_prompted", false)) return;
+
+        new Thread(() -> {
+            try {
+                java.util.List<com.jdroidx.jfindme.engine.roster.ConnectedDeviceItem> scoped =
+                        com.jdroidx.jfindme.engine.roster.ConnectedDeviceCatalog.getScopedConnectedDevices(this);
+                java.util.Set<String> paired =
+                        com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(this).getAllPairedDeviceIds();
+                boolean hasPeers = (scoped != null && !scoped.isEmpty()) || (paired != null && !paired.isEmpty());
+                regPrefs.edit().putBoolean("first_install_pairing_prompted", true).apply();
+                if (hasPeers) return;
+
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    showSafeDialog(new android.app.AlertDialog.Builder(this)
+                        .setTitle("🔗 Pair Another Device")
+                        .setMessage("Welcome to jButterFly! No paired devices are linked yet.\n\nWould you like to pair another device now via QR code or Device ID?")
+                        .setPositiveButton("🔗 PAIR DEVICE", (d, w) -> {
+                            startActivity(new Intent(this, com.jdroidx.jfindme.ui.group.NetworkGatewayActivity.class));
+                        })
+                        .setNegativeButton("LATER", null));
+                });
+            } catch (Exception ignored) {}
+        }).start();
     }
 
     // [Variables] db, myAgentId, myUid, epochId, activeGrp, battery, isCharging, bm, status, hostLat, hostLng, lm, gps, net, now, hostLoc, fused, freshLoc, uid | [Constants] PRIORITY_HIGH_ACCURACY | [Dependencies] BatteryManager, LocationManager, FusedLocationProviderClient, FirebaseComm, DatabaseHelper, LocationRepository, SystemLogger | [Integration Points] 30-Second Rapid Host-Peer Synchronization Handshake

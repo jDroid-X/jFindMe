@@ -137,8 +137,8 @@ object UserProfileTable {
         if (data.containsKey("orgName") || data.containsKey("org_name")) 
             v.put(COL_ORG_NAME, data["orgName"] ?: data["org_name"])
             
-        if (data.containsKey("deptName") || data.containsKey("department")) 
-            v.put(COL_DEPT_NAME, data["deptName"] ?: data["department"])
+        if (data.containsKey("deptName") || data.containsKey("department") || data.containsKey("dept_name")) 
+            v.put(COL_DEPT_NAME, data["deptName"] ?: data["department"] ?: data["dept_name"])
             
         if (data.containsKey("avatar_id")) 
             v.put(COL_AVATAR_ID, data["avatar_id"])

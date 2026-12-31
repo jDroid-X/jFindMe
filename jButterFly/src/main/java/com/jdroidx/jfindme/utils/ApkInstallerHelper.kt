@@ -43,6 +43,37 @@ import java.util.regex.Pattern
 object ApkInstallerHelper {
 
     private const val TAG = "ApkInstallerHelper"
+    private val activeDownloadLock = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    @JvmStatic
+    fun hasActiveSystemDownload(context: Context): Boolean {
+        return try {
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? android.app.DownloadManager ?: return false
+            val query = android.app.DownloadManager.Query().setFilterByStatus(
+                android.app.DownloadManager.STATUS_RUNNING or android.app.DownloadManager.STATUS_PENDING
+            )
+            dm.query(query)?.use { cursor ->
+                val uriCol = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_URI)
+                val titleCol = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_TITLE)
+                while (cursor.moveToNext()) {
+                    val activeUri = if (uriCol >= 0) cursor.getString(uriCol) ?: "" else ""
+                    val activeTitle = if (titleCol >= 0) cursor.getString(titleCol) ?: "" else ""
+                    if (activeUri.contains("jButterFly", ignoreCase = true) ||
+                        activeUri.contains("update_jfindme", ignoreCase = true) ||
+                        activeTitle.contains("jButterFly", ignoreCase = true)) {
+                        return true
+                    }
+                }
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @JvmStatic
+    fun isAnyDownloadInProgress(context: Context): Boolean =
+        activeDownloadLock.get() || hasActiveSystemDownload(context)
     const val NOTIFICATION_ID_UPDATE_PROGRESS = 7787
     const val NOTIFICATION_ID_UPDATE_READY = 7788
     const val CHANNEL_ID_UPDATES = "system_updates_channel"
@@ -295,7 +326,8 @@ object ApkInstallerHelper {
     }
 
     /**
-     * 🧹 Single-Slot Storage Shield: Deletes older jButterFly/update_jfindme APKs in cacheDir and public Downloads,
+     * 🧹 Single-Slot Storage Shield: Deletes older jButterFly/update_jfindme APKs in cacheDir,
+     * app-external Downloads, public Downloads, and DownloadManager entries,
      * preserving only keepFileName to save device storage.
      */
     @JvmStatic
@@ -303,7 +335,7 @@ object ApkInstallerHelper {
         val isTargetApk: (String) -> Boolean = { name ->
             name.endsWith(".apk", ignoreCase = true) &&
                 (name.startsWith("jButterFly", ignoreCase = true) || name.startsWith("update_jfindme", ignoreCase = true)) &&
-                !name.equals(keepFileName, ignoreCase = true)
+                (keepFileName.isEmpty() || !name.equals(keepFileName, ignoreCase = true))
         }
         try {
             context.cacheDir?.listFiles { _, name -> isTargetApk(name) }?.forEach { oldApk ->
@@ -315,6 +347,16 @@ object ApkInstallerHelper {
             SystemLogger.w(TAG, "Cache APK cleanup notice: ${e.message}")
         }
         try {
+            val extDir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+            extDir?.listFiles { _, name -> isTargetApk(name) }?.forEach { oldApk ->
+                if (oldApk.delete()) {
+                    SystemLogger.i(TAG, "🧹 Deleted old external-files APK: ${oldApk.name}")
+                }
+            }
+        } catch (e: Exception) {
+            SystemLogger.w(TAG, "External-files APK cleanup notice: ${e.message}")
+        }
+        try {
             val pubDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
             pubDir?.listFiles { _, name -> isTargetApk(name) }?.forEach { oldApk ->
                 if (oldApk.delete()) {
@@ -324,6 +366,76 @@ object ApkInstallerHelper {
         } catch (e: Exception) {
             SystemLogger.w(TAG, "Public Downloads APK cleanup notice: ${e.message}")
         }
+        // Android 10+ Scoped Storage: remove older completed DownloadManager entries for jButterFly/update_jfindme APKs
+        try {
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? android.app.DownloadManager
+            if (dm != null) {
+                val query = android.app.DownloadManager.Query().setFilterByStatus(android.app.DownloadManager.STATUS_SUCCESSFUL)
+                dm.query(query)?.use { cursor ->
+                    val idIdx = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_ID)
+                    val uriIdx = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_LOCAL_URI)
+                    while (cursor.moveToNext()) {
+                        val id = if (idIdx >= 0) cursor.getLong(idIdx) else -1L
+                        val localUri = if (uriIdx >= 0) cursor.getString(uriIdx) else null
+                        val fileName = localUri?.let { android.net.Uri.parse(it).lastPathSegment } ?: ""
+                        if (id > 0L && fileName.isNotEmpty() && isTargetApk(fileName)) {
+                            dm.remove(id)
+                            SystemLogger.i(TAG, "🧹 Removed old DownloadManager entry #$id ($fileName)")
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            SystemLogger.w(TAG, "DownloadManager APK cleanup notice: ${e.message}")
+        }
+    }
+
+    /**
+     * 🧹 Post-Install Single-Latest Cleanup:
+     * Purges all cached APKs and delta patches in cacheDir/externalFilesDir, and ensures
+     * at most ONE latest installed APK (jButterFly_V<VERSION_CODE>.apk or jButterFly.apk) remains in /sdcard/Download/.
+     */
+    @JvmStatic
+    fun cleanupPostInstall(context: Context) {
+        // 1. Purge all APKs and delta patches from internal & app-external cache
+        try {
+            context.cacheDir?.listFiles { _, name ->
+                (name.endsWith(".apk", ignoreCase = true) &&
+                    (name.startsWith("jButterFly", ignoreCase = true) || name.startsWith("update_jfindme", ignoreCase = true))) ||
+                    name.equals("update_patch.delta", ignoreCase = true)
+            }?.forEach { f ->
+                if (f.delete()) SystemLogger.i(TAG, "🧹 Post-install purged cache file: ${f.name}")
+            }
+        } catch (e: Exception) {
+            SystemLogger.w(TAG, "Post-install cache purge notice: ${e.message}")
+        }
+        try {
+            val extDir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+            extDir?.listFiles { _, name ->
+                name.endsWith(".apk", ignoreCase = true) &&
+                    (name.startsWith("jButterFly", ignoreCase = true) || name.startsWith("update_jfindme", ignoreCase = true))
+            }?.forEach { f ->
+                if (f.delete()) SystemLogger.i(TAG, "🧹 Post-install purged external-files APK: ${f.name}")
+            }
+        } catch (e: Exception) {
+            SystemLogger.w(TAG, "Post-install external-files purge notice: ${e.message}")
+        }
+
+        // 2. Keep only the single latest installed APK in /sdcard/Download/ (if present); delete all older ones
+        var keepPublicName = ""
+        try {
+            val pubDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+            if (pubDir != null && pubDir.exists()) {
+                val versionedLatest = File(pubDir, "jButterFly_V${com.jdroidx.jfindme.BuildConfig.VERSION_CODE}.apk")
+                val canonicalLatest = File(pubDir, "jButterFly.apk")
+                keepPublicName = when {
+                    versionedLatest.exists() -> versionedLatest.name
+                    canonicalLatest.exists() -> canonicalLatest.name
+                    else -> ""
+                }
+            }
+        } catch (_: Exception) {}
+        cleanupOldApks(context, keepPublicName)
     }
 
     fun downloadAndInstall(
@@ -332,6 +444,12 @@ object ApkInstallerHelper {
         metadata: UpdatePackageMetadata? = null,
         onComplete: ((Boolean) -> Unit)? = null
     ) {
+        if (isAnyDownloadInProgress(activity)) {
+            SystemLogger.w(TAG, "📥 Download already in progress. Suppressing duplicate downloadAndInstall request.")
+            Toast.makeText(activity, "Download already in progress. Please wait for it to finish.", Toast.LENGTH_SHORT).show()
+            onComplete?.invoke(false)
+            return
+        }
         val directUrl = resolveDirectDownloadUrl(downloadUrl)
         val targetCode = metadata?.targetVersionCode ?: 0
         val targetFileName = resolveVersionedApkFileName(targetCode, directUrl)
@@ -628,6 +746,12 @@ object ApkInstallerHelper {
         metadata: UpdatePackageMetadata? = null,
         onComplete: ((Boolean) -> Unit)?
     ) {
+        if (!activeDownloadLock.compareAndSet(false, true)) {
+            SystemLogger.w(TAG, "📥 Stream download already locked. Suppressing duplicate startDownloadStream.")
+            Toast.makeText(activity, "Download already in progress. Please wait for it to finish.", Toast.LENGTH_SHORT).show()
+            onComplete?.invoke(false)
+            return
+        }
         val prefs = activity.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
         val themeId = ThemeManager.resolveThemeId(activity)
         val cardBg = ThemeManager.getCardBackgroundColor(themeId)
@@ -645,6 +769,7 @@ object ApkInstallerHelper {
 
             val updatedFree = getAvailableCacheSpaceBytes(activity)
             if (updatedFree < 100L * 1024 * 1024) {
+                activeDownloadLock.set(false)
                 com.jdroidx.jfindme.ui.base.BaseActivityJava.showSafeAlert(
                     activity,
                     AlertDialog.Builder(activity)
@@ -824,6 +949,7 @@ object ApkInstallerHelper {
                     onComplete?.invoke(false)
                 }
             } finally {
+                activeDownloadLock.set(false)
                 try { outputStream?.close() } catch (ignored: Exception) {}
                 try { inputStream?.close() } catch (ignored: Exception) {}
                 connection?.disconnect()
@@ -1497,6 +1623,11 @@ object ApkInstallerHelper {
         targetVersionCode: Int = 0,
         onComplete: ((Boolean, File?) -> Unit)? = null
     ) {
+        if (hasActiveSystemDownload(context) || !activeDownloadLock.compareAndSet(false, true)) {
+            SystemLogger.w(TAG, "📥 Another APK download is already in progress. Suppressing duplicate background download.")
+            onComplete?.invoke(false, null)
+            return
+        }
         val directUrl = resolveDirectDownloadUrl(downloadUrl)
         CoroutineScope(Dispatchers.IO).launch {
             var connection: HttpURLConnection? = null
@@ -1578,6 +1709,7 @@ object ApkInstallerHelper {
                     onComplete?.invoke(false, null)
                 }
             } finally {
+                activeDownloadLock.set(false)
                 try { outputStream?.close() } catch (ignored: Exception) {}
                 try { inputStream?.close() } catch (ignored: Exception) {}
                 connection?.disconnect()
@@ -1600,6 +1732,10 @@ object ApkInstallerHelper {
         isWifiOnly: Boolean = false
     ): Long {
         return try {
+            if (activeDownloadLock.get() || hasActiveSystemDownload(context)) {
+                SystemLogger.w(TAG, "📥 Download already in progress. Suppressing duplicate DownloadManager enqueue.")
+                return 0L
+            }
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? android.app.DownloadManager ?: return -1L
             val directUrl = resolveDirectDownloadUrl(downloadUrl)
             val effectiveFileName = resolveVersionedApkFileName(0, fileName.ifEmpty { directUrl })

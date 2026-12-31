@@ -94,8 +94,8 @@ public class NetworkGatewayActivity extends BaseActivityJava {
     private int selectedTab = TAB_ACTIVE_ROSTER;
 
     // UI Tab Containers & Segment Buttons
-    private LinearLayout tabRosterBtn, tabRemoteBtn, tabNearbyBtn;
-    private TextView tvTabRoster, tvTabRemote, tvTabNearby;
+    private LinearLayout tabRemoteBtn, tabNearbyBtn;
+    private TextView tvTabRemote, tvTabNearby;
     private LinearLayout panelRoster, panelRemote, panelNearby;
     private LinearLayout rosterContainer;
     private LinearLayout masterScrollRoot;
@@ -104,18 +104,26 @@ public class NetworkGatewayActivity extends BaseActivityJava {
     private TextView ownerMetaView;
 
     // Option A (Remote Cloud) Fields
-    private TextView tvCode, tvSyncStatus;
+    private TextView tvCode, tvSyncStatus, tvTtlChip;
     private ProgressBar pbCodeLoading;
     private ImageView ivQrCode;
     private View qrPlaceholderCloud;
     private EditText etCode;
 
     // Option B (Nearby P2P) Fields
-    private TextView tvLocalCode, tvLocalSyncStatus;
+    private TextView tvLocalCode, tvLocalSyncStatus, tvLocalTtlChip;
     private ProgressBar pbLocalLoading;
     private ImageView ivLocalQrCode;
     private View qrPlaceholderLocal;
     private EditText etLocalCode;
+    private EditText etRosterSearch;
+
+    // State & Performance Guards
+    private boolean activeTimerIsLocal = false;
+    private boolean isSpinningUpCloud = false;
+    private boolean isSpinningUpLocal = false;
+    private final Handler searchDebounceHandler = new Handler(Looper.getMainLooper());
+    private Runnable pendingSearchRunnable = null;
 
     // [Variables] | [Constants] | [Dependencies] | [Integration Points]
     // Clean Alphanumeric Filter: Uppercases characters and strips invalid symbols for PINs and tokens
@@ -245,22 +253,30 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         // 3. Ultra-Compact Owner Identity Banner
         masterScrollRoot.addView(buildCompactIdentityStrip());
 
-        // 4. Segmented Control Switcher (ROSTER FIRST)
-        masterScrollRoot.addView(buildSegmentedTabSwitcher());
+        // 4. Device Pairing Section (Remote & Nearby Buttons -> Slide Down Panels)
+        masterScrollRoot.addView(buildDevicePairingSection());
 
-        // 5. Modality Panels (In-Place Swapping)
-        panelRoster = buildActiveRosterPanel();
+        // 5. Slide-Down Pairing Panels & Always-Visible Roster Section
         panelRemote = buildRemoteOptionPanel();
-        panelNearby = buildNearbyOptionPanel();
+        LinearLayout.LayoutParams remoteLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        remoteLp.setMargins(0, 0, 0, scale(12));
+        panelRemote.setLayoutParams(remoteLp);
 
-        masterScrollRoot.addView(panelRoster);
+        panelNearby = buildNearbyOptionPanel();
+        LinearLayout.LayoutParams nearbyLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nearbyLp.setMargins(0, 0, 0, scale(12));
+        panelNearby.setLayoutParams(nearbyLp);
+
+        panelRoster = buildActiveRosterPanel();
+
         masterScrollRoot.addView(panelRemote);
         masterScrollRoot.addView(panelNearby);
+        masterScrollRoot.addView(panelRoster);
 
         scroll.addView(masterScrollRoot);
         mainRoot.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
-        // Initialize state to Roster tab (First Item)
+        // Initialize state: Device Pairing panels collapsed, Roster visible
         updateTabVisibility();
 
         return mainRoot;
@@ -281,8 +297,11 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         // Reactive Observers
         viewModel.getSyncStatus().observe(this, status -> {
             if (status != null) {
-                if (tvSyncStatus != null) tvSyncStatus.setText(status);
-                if (tvLocalSyncStatus != null) tvLocalSyncStatus.setText(status);
+                if (!activeTimerIsLocal && tvSyncStatus != null) {
+                    tvSyncStatus.setText(status);
+                } else if (activeTimerIsLocal && tvLocalSyncStatus != null) {
+                    tvLocalSyncStatus.setText(status);
+                }
             }
         });
 
@@ -295,11 +314,11 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         viewModel.getRosterData().observe(this, this::rebuildRosterView);
 
         viewModel.getTimerDisplay().observe(this, timeStr -> {
-            if (timeStr != null && !timeStr.isEmpty()) {
-                if (selectedTab == TAB_REMOTE_CLOUD && tvSyncStatus != null) {
+            if (timeStr != null && !timeStr.isEmpty() && !"00:00".equals(timeStr)) {
+                if (!activeTimerIsLocal && tvSyncStatus != null) {
                     tvSyncStatus.setText("🟢 ACTIVE PIN (EXPIRES IN " + timeStr + ")");
                     tvSyncStatus.setTextColor(Color.parseColor("#00E676"));
-                } else if (selectedTab == TAB_NEARBY_P2P && tvLocalSyncStatus != null) {
+                } else if (activeTimerIsLocal && tvLocalSyncStatus != null) {
                     tvLocalSyncStatus.setText("🟢 ACTIVE TOKEN (EXPIRES IN " + timeStr + ")");
                     tvLocalSyncStatus.setTextColor(Color.parseColor("#00E676"));
                 }
@@ -309,7 +328,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         // 🚀 Unified Live Location Observer: Re-evaluates active/inactive vitals in real time
         if (locationObserver == null) {
             locationObserver = locations -> {
-                if (selectedTab == TAB_ACTIVE_ROSTER && !isFinishing() && !isDestroyed()) {
+                if (!isFinishing() && !isDestroyed()) {
                     rebuildRosterView(currentCachedRoster);
                 }
             };
@@ -319,13 +338,24 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         viewModel.isTimerExpired().observe(this, expired -> {
             if (Boolean.TRUE.equals(expired)) {
-                if (tvCode != null) tvCode.setText("EXPIRED");
-                if (tvLocalCode != null) tvLocalCode.setText("EXPIRED");
-                if (ivQrCode != null) ivQrCode.setVisibility(View.GONE);
-                if (qrPlaceholderCloud != null) qrPlaceholderCloud.setVisibility(View.VISIBLE);
-                if (ivLocalQrCode != null) ivLocalQrCode.setVisibility(View.GONE);
-                if (qrPlaceholderLocal != null) qrPlaceholderLocal.setVisibility(View.VISIBLE);
-                FirebasePairingManager.INSTANCE.cancelActiveSession();
+                if (!activeTimerIsLocal) {
+                    if (tvCode != null) tvCode.setText("EXPIRED");
+                    if (tvSyncStatus != null) {
+                        tvSyncStatus.setText("🔴 SESSION EXPIRED — TAP GENERATE TO RENEW");
+                        tvSyncStatus.setTextColor(Color.parseColor("#EF4444"));
+                    }
+                    if (ivQrCode != null) ivQrCode.setVisibility(View.GONE);
+                    if (qrPlaceholderCloud != null) qrPlaceholderCloud.setVisibility(View.VISIBLE);
+                    FirebasePairingManager.INSTANCE.cancelActiveSession();
+                } else {
+                    if (tvLocalCode != null) tvLocalCode.setText("EXPIRED");
+                    if (tvLocalSyncStatus != null) {
+                        tvLocalSyncStatus.setText("🔴 SESSION EXPIRED — TAP BROADCAST TO RENEW");
+                        tvLocalSyncStatus.setTextColor(Color.parseColor("#EF4444"));
+                    }
+                    if (ivLocalQrCode != null) ivLocalQrCode.setVisibility(View.GONE);
+                    if (qrPlaceholderLocal != null) qrPlaceholderLocal.setVisibility(View.VISIBLE);
+                }
             }
         });
 
@@ -361,6 +391,13 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         // 🚀 Deep Link Universal Pairing Handler (jfindme://pair?code=... or https://jfindme.app/pair?code=...)
         handleDeepLinkIntent(getIntent());
+
+        // ⚡ Auto-generate & display default Cloud PIN on page load (unless deep-link join or Nearby tab)
+        boolean hasDeepLink = getIntent().getData() != null
+                || (getIntent().getStringExtra("PAIRING_CODE") != null && !getIntent().getStringExtra("PAIRING_CODE").trim().isEmpty());
+        if (!hasDeepLink && selectTab != TAB_REMOTE_CLOUD && selectTab != TAB_NEARBY_P2P) {
+            executeHostSessionSpinup(false);
+        }
     }
 
     @Override
@@ -565,40 +602,51 @@ public class NetworkGatewayActivity extends BaseActivityJava {
     }
 
     // =========================================================================
-    // II. SEGMENTED MODALITY CONTROLLER (ROSTER FIRST)
+    // II. DEVICE PAIRING SECTION (REMOTE & NEARBY SLIDE-DOWN BUTTONS)
     // =========================================================================
 
-    private View buildSegmentedTabSwitcher() {
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.HORIZONTAL);
-        container.setGravity(Gravity.CENTER);
-        UiArchitect.applyCard(this, container, "CARD_STANDARD");
-        container.setPadding(scale(4), scale(4), scale(4), scale(4));
+    private View buildDevicePairingSection() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        UiArchitect.applyCard(this, card, "CARD_STANDARD");
+        int pad = scale(12);
+        card.setPadding(pad, scale(10), pad, pad);
 
-        // Tab 1: Active Roster (FIRST ITEM)
-        tabRosterBtn = buildSegmentButton("📋 ROSTER", true);
-        tvTabRoster = (TextView) tabRosterBtn.getChildAt(0);
-        tabRosterBtn.setOnClickListener(v -> switchToTab(TAB_ACTIVE_ROSTER));
+        TextView heading = new TextView(this);
+        heading.setText("🔗 DEVICE PAIRING");
+        heading.setTextColor(getGradientStart());
+        heading.setTypeface(null, Typeface.BOLD);
+        UiArchitect.applyText(this, heading, "TEXT_LABEL");
+        heading.setPadding(scale(2), 0, 0, scale(8));
+        card.addView(heading);
 
-        // Tab 2: Remote Cloud
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER);
+
+        // Button 1: Remote Cloud Pairing (Slide-Down Toggle)
         tabRemoteBtn = buildSegmentButton("☁️ REMOTE", false);
         tvTabRemote = (TextView) tabRemoteBtn.getChildAt(0);
-        tabRemoteBtn.setOnClickListener(v -> switchToTab(TAB_REMOTE_CLOUD));
+        tabRemoteBtn.setOnClickListener(v -> togglePairingPanel(TAB_REMOTE_CLOUD));
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+        rLp.setMargins(0, 0, scale(6), 0);
+        btnRow.addView(tabRemoteBtn, rLp);
 
-        // Tab 3: Nearby P2P
+        // Button 2: Nearby P2P Pairing (Slide-Down Toggle)
         tabNearbyBtn = buildSegmentButton("🛰️ NEARBY", false);
         tvTabNearby = (TextView) tabNearbyBtn.getChildAt(0);
-        tabNearbyBtn.setOnClickListener(v -> switchToTab(TAB_NEARBY_P2P));
+        tabNearbyBtn.setOnClickListener(v -> togglePairingPanel(TAB_NEARBY_P2P));
+        LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+        nLp.setMargins(scale(6), 0, 0, 0);
+        btnRow.addView(tabNearbyBtn, nLp);
 
-        container.addView(tabRosterBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        container.addView(tabRemoteBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        container.addView(tabNearbyBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        card.addView(btnRow);
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, 0, 0, scale(12));
-        container.setLayoutParams(lp);
+        card.setLayoutParams(lp);
 
-        return container;
+        return card;
     }
 
     private LinearLayout buildSegmentButton(String label, boolean isActive) {
@@ -623,6 +671,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
     }
 
     private void applySegmentStyle(LinearLayout btn, TextView tv, boolean isActive) {
+        if (btn == null || tv == null) return;
         GradientDrawable gd = new GradientDrawable();
         gd.setCornerRadius(16f);
         if (isActive) {
@@ -631,9 +680,19 @@ public class NetworkGatewayActivity extends BaseActivityJava {
             tv.setTextColor(getGradientOverlayText());
         } else {
             gd.setColor(Color.TRANSPARENT);
-            tv.setTextColor(getSecondaryTextColor());
+            if (btn == tabRemoteBtn || btn == tabNearbyBtn) {
+                gd.setStroke(scale(1), getGradientStart());
+                tv.setTextColor(getTextColor());
+            } else {
+                tv.setTextColor(getSecondaryTextColor());
+            }
         }
         btn.setBackground(gd);
+    }
+
+    private void togglePairingPanel(int tabIndex) {
+        int nextTab = (selectedTab == tabIndex) ? TAB_ACTIVE_ROSTER : tabIndex;
+        switchToTab(nextTab);
     }
 
     private void switchToTab(int tabIndex) {
@@ -645,20 +704,42 @@ public class NetworkGatewayActivity extends BaseActivityJava {
             viewModel.refreshLocalRoster();
         }
         updateTabVisibility();
+        autoGenerateDefaultCodeForTab(selectedTab);
+    }
+
+    private void autoGenerateDefaultCodeForTab(int tabIndex) {
+        if (tabIndex == TAB_REMOTE_CLOUD) {
+            String joinInput = (etCode != null && etCode.getText() != null) ? etCode.getText().toString().trim() : "";
+            String currentCode = (tvCode != null && tvCode.getText() != null) ? tvCode.getText().toString().trim() : "";
+            if (joinInput.isEmpty() && !isValidPairingCode(currentCode) && !"NEGOTIATING...".equalsIgnoreCase(currentCode)) {
+                executeHostSessionSpinup();
+            }
+        } else if (tabIndex == TAB_NEARBY_P2P) {
+            String joinInput = (etLocalCode != null && etLocalCode.getText() != null) ? etLocalCode.getText().toString().trim() : "";
+            String currentLocal = (tvLocalCode != null && tvLocalCode.getText() != null) ? tvLocalCode.getText().toString().trim() : "";
+            if (joinInput.isEmpty() && !isValidPairingCode(currentLocal) && !"SPINNING UP...".equalsIgnoreCase(currentLocal)) {
+                executeLocalHostSessionSpinup();
+            }
+        }
     }
 
     private void updateTabVisibility() {
         if (masterScrollRoot != null) {
-            TransitionManager.beginDelayedTransition(masterScrollRoot, new AutoTransition().setDuration(200));
+            TransitionManager.beginDelayedTransition(masterScrollRoot, new AutoTransition().setDuration(220));
         }
 
-        applySegmentStyle(tabRosterBtn, tvTabRoster, selectedTab == TAB_ACTIVE_ROSTER);
-        applySegmentStyle(tabRemoteBtn, tvTabRemote, selectedTab == TAB_REMOTE_CLOUD);
-        applySegmentStyle(tabNearbyBtn, tvTabNearby, selectedTab == TAB_NEARBY_P2P);
+        boolean remoteOpen = (selectedTab == TAB_REMOTE_CLOUD);
+        boolean nearbyOpen = (selectedTab == TAB_NEARBY_P2P);
 
-        if (panelRoster != null) panelRoster.setVisibility(selectedTab == TAB_ACTIVE_ROSTER ? View.VISIBLE : View.GONE);
-        if (panelRemote != null) panelRemote.setVisibility(selectedTab == TAB_REMOTE_CLOUD ? View.VISIBLE : View.GONE);
-        if (panelNearby != null) panelNearby.setVisibility(selectedTab == TAB_NEARBY_P2P ? View.VISIBLE : View.GONE);
+        if (tvTabRemote != null) tvTabRemote.setText(remoteOpen ? "☁️ REMOTE ▴" : "☁️ REMOTE ▾");
+        if (tvTabNearby != null) tvTabNearby.setText(nearbyOpen ? "🛰️ NEARBY ▴" : "🛰️ NEARBY ▾");
+
+        applySegmentStyle(tabRemoteBtn, tvTabRemote, remoteOpen);
+        applySegmentStyle(tabNearbyBtn, tvTabNearby, nearbyOpen);
+
+        if (panelRoster != null) panelRoster.setVisibility(View.VISIBLE);
+        if (panelRemote != null) panelRemote.setVisibility(remoteOpen ? View.VISIBLE : View.GONE);
+        if (panelNearby != null) panelNearby.setVisibility(nearbyOpen ? View.VISIBLE : View.GONE);
     }
 
     // =========================================================================
@@ -750,12 +831,12 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         qrPlaceholder.setGravity(Gravity.CENTER);
         ImageView ivQrPlaceIcon = new ImageView(this);
         ivQrPlaceIcon.setImageResource(android.R.drawable.ic_menu_camera);
-        ivQrPlaceIcon.setColorFilter(Color.DKGRAY);
+        ivQrPlaceIcon.setColorFilter(getSecondaryTextColor());
         int qrIconSize = scale(44);
         qrPlaceholder.addView(ivQrPlaceIcon, new LinearLayout.LayoutParams(qrIconSize, qrIconSize));
         TextView tvQrPlaceText = new TextView(this);
         tvQrPlaceText.setText("QR MATRIX\nPREVIEW");
-        tvQrPlaceText.setTextColor(Color.DKGRAY);
+        tvQrPlaceText.setTextColor(getSecondaryTextColor());
         tvQrPlaceText.setTextSize(scaleText(11.5f));
         tvQrPlaceText.setTypeface(null, Typeface.BOLD);
         tvQrPlaceText.setGravity(Gravity.CENTER);
@@ -836,7 +917,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         grid.addView(row2);
         hostCard.addView(grid);
 
-        TextView tvTtlChip = new TextView(this);
+        tvTtlChip = new TextView(this);
         int curTtl = RegistryManager.getPairingPinTtlMinutes(this, 5);
         tvTtlChip.setText("⏱️ PIN Expiry TTL: " + curTtl + " mins (Tap to adjust)");
         tvTtlChip.setTextColor(getSecondaryTextColor());
@@ -845,11 +926,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         tvTtlChip.setPadding(0, scale(8), 0, 0);
         tvTtlChip.setFocusable(true);
         tvTtlChip.setClickable(true);
-        tvTtlChip.setOnClickListener(v -> {
-            showPinTtlSelectionDialog();
-            int updatedTtl = RegistryManager.getPairingPinTtlMinutes(this, 5);
-            tvTtlChip.setText("⏱️ PIN Expiry TTL: " + updatedTtl + " mins (Tap to adjust)");
-        });
+        tvTtlChip.setOnClickListener(v -> showPinTtlSelectionDialog());
         hostCard.addView(tvTtlChip);
 
         container.addView(hostCard);
@@ -885,7 +962,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         Button btnLink = new Button(this);
         btnLink.setText("🔗 CONNECT");
-        btnLink.setTextColor(Color.WHITE);
+        btnLink.setTextColor(getGradientOverlayText());
         btnLink.setTypeface(null, Typeface.BOLD);
         UiArchitect.applyCardWithOverride(this, btnLink, "CARD_CAPSULE_BUTTON", 0.9f);
         btnLink.setOnClickListener(v -> validateAndShowRoleDialog(etCode.getText().toString(), 6, false));
@@ -893,7 +970,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         Button btnScan = new Button(this);
         btnScan.setText(getString(com.jdroidx.jfindme.R.string.title_networkgateway_scan_qr));
-        btnScan.setTextColor(Color.WHITE);
+        btnScan.setTextColor(getGradientOverlayText());
         btnScan.setTypeface(null, Typeface.BOLD);
         LinearLayout.LayoutParams scanLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
         scanLp.setMargins(scale(10), 0, 0, 0);
@@ -988,7 +1065,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         // R1C2: Square Local QR Box (Exact same square size)
         FrameLayout qrBox = new FrameLayout(this);
-        applySolidCardGeometry(qrBox, Color.WHITE, 20f);
+        applySolidCardGeometry(qrBox, getCardColor(), 20f);
         qrBox.setPadding(scale(10), scale(10), scale(10), scale(10));
 
         LinearLayout qrPlaceholder = new LinearLayout(this);
@@ -996,12 +1073,12 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         qrPlaceholder.setGravity(Gravity.CENTER);
         ImageView ivQrPlaceIcon = new ImageView(this);
         ivQrPlaceIcon.setImageResource(android.R.drawable.ic_menu_camera);
-        ivQrPlaceIcon.setColorFilter(Color.DKGRAY);
+        ivQrPlaceIcon.setColorFilter(getSecondaryTextColor());
         int qrIconSize = scale(44);
         qrPlaceholder.addView(ivQrPlaceIcon, new LinearLayout.LayoutParams(qrIconSize, qrIconSize));
         TextView tvQrPlaceText = new TextView(this);
         tvQrPlaceText.setText("P2P MATRIX\nPREVIEW");
-        tvQrPlaceText.setTextColor(Color.DKGRAY);
+        tvQrPlaceText.setTextColor(getSecondaryTextColor());
         tvQrPlaceText.setTextSize(scaleText(11.5f));
         tvQrPlaceText.setTypeface(null, Typeface.BOLD);
         tvQrPlaceText.setGravity(Gravity.CENTER);
@@ -1034,7 +1111,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         Button btnLocalCopy = new Button(this);
         btnLocalCopy.setText("📋 COPY");
-        btnLocalCopy.setTextColor(Color.WHITE);
+        btnLocalCopy.setTextColor(getGradientOverlayText());
         btnLocalCopy.setTextSize(scaleText(11f));
         btnLocalCopy.setTypeface(null, Typeface.BOLD);
         UiArchitect.applyCardWithOverride(this, btnLocalCopy, "CARD_CAPSULE_BUTTON", 0.9f);
@@ -1043,7 +1120,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         Button btnLocalShare = new Button(this);
         btnLocalShare.setText("📤 SHARE");
-        btnLocalShare.setTextColor(Color.WHITE);
+        btnLocalShare.setTextColor(getGradientOverlayText());
         btnLocalShare.setTextSize(scaleText(11f));
         btnLocalShare.setTypeface(null, Typeface.BOLD);
         LinearLayout.LayoutParams shareLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
@@ -1080,7 +1157,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         grid.addView(row2);
         hostCard.addView(grid);
 
-        TextView tvLocalTtlChip = new TextView(this);
+        tvLocalTtlChip = new TextView(this);
         int curLocalTtl = RegistryManager.getPairingPinTtlMinutes(this, 5);
         tvLocalTtlChip.setText("⏱️ PIN Expiry TTL: " + curLocalTtl + " mins (Tap to adjust)");
         tvLocalTtlChip.setTextColor(getSecondaryTextColor());
@@ -1089,11 +1166,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         tvLocalTtlChip.setPadding(0, scale(8), 0, 0);
         tvLocalTtlChip.setFocusable(true);
         tvLocalTtlChip.setClickable(true);
-        tvLocalTtlChip.setOnClickListener(v -> {
-            showPinTtlSelectionDialog();
-            int updatedTtl = RegistryManager.getPairingPinTtlMinutes(this, 5);
-            tvLocalTtlChip.setText("⏱️ PIN Expiry TTL: " + updatedTtl + " mins (Tap to adjust)");
-        });
+        tvLocalTtlChip.setOnClickListener(v -> showPinTtlSelectionDialog());
         hostCard.addView(tvLocalTtlChip);
 
         container.addView(hostCard);
@@ -1128,7 +1201,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         Button btnLink = new Button(this);
         btnLink.setText("🔗 CONNECT");
-        btnLink.setTextColor(Color.WHITE);
+        btnLink.setTextColor(getGradientOverlayText());
         btnLink.setTypeface(null, Typeface.BOLD);
         UiArchitect.applyCardWithOverride(this, btnLink, "CARD_CAPSULE_BUTTON", 0.9f);
         btnLink.setOnClickListener(v -> validateAndShowRoleDialog(etLocalCode.getText().toString(), 8, true));
@@ -1136,7 +1209,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         Button btnScan = new Button(this);
         btnScan.setText(getString(com.jdroidx.jfindme.R.string.title_networkgateway_scan_qr));
-        btnScan.setTextColor(Color.WHITE);
+        btnScan.setTextColor(getGradientOverlayText());
         btnScan.setTypeface(null, Typeface.BOLD);
         LinearLayout.LayoutParams scanLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
         scanLp.setMargins(scale(10), 0, 0, 0);
@@ -1168,7 +1241,18 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
 
-        // 1. Roster Sub-Tab Controller: [ 👨‍👩‍👧 FAMILY ]  [ 🤝 FRIENDS ]
+        // 1. Real-Time Search / Filter Input (Above Roster Tab Section)
+        container.addView(buildRosterSearchBar());
+
+        // 2. Roster Section & Sub-Tab Controller: [ 👨‍👩‍👧 FAMILY ]  [ 🤝 FRIENDS ]
+        TextView rosterHeading = new TextView(this);
+        rosterHeading.setText("📋 ROSTER");
+        rosterHeading.setTextColor(getGradientStart());
+        rosterHeading.setTypeface(null, Typeface.BOLD);
+        UiArchitect.applyText(this, rosterHeading, "TEXT_LABEL");
+        rosterHeading.setPadding(scale(4), 0, 0, scale(6));
+        container.addView(rosterHeading);
+
         LinearLayout subTabController = new LinearLayout(this);
         subTabController.setOrientation(LinearLayout.HORIZONTAL);
         subTabController.setGravity(Gravity.CENTER);
@@ -1191,9 +1275,6 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         subTabController.setLayoutParams(stLp);
         container.addView(subTabController);
 
-        // 2. Real-Time Search / Filter Input
-        container.addView(buildRosterSearchBar());
-
         // 3. Dynamic Roster List Container
         rosterContainer = new LinearLayout(this);
         rosterContainer.setOrientation(LinearLayout.VERTICAL);
@@ -1202,7 +1283,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         // 4. Reclaim Legacy Cloud Assets Button
         Button btnRestore = new Button(this);
         btnRestore.setText("🔄 RECLAIM / RESTORE LEGACY GROUP");
-        btnRestore.setTextColor(Color.WHITE);
+        btnRestore.setTextColor(getGradientOverlayText());
         btnRestore.setTextSize(scaleText(11));
         UiArchitect.applyCardWithOverride(this, btnRestore, "CARD_CAPSULE_BUTTON", 0.9f);
         btnRestore.setOnClickListener(v -> showRestoreOldGroupDialog());
@@ -1260,25 +1341,33 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         icon.setPadding(sPad, sPad, sPad, sPad);
         bar.addView(icon, new LinearLayout.LayoutParams(iSize, iSize));
 
-        EditText etSearch = new EditText(this);
-        etSearch.setHint("Search by name or device ID...");
-        etSearch.setHintTextColor(Color.GRAY);
-        etSearch.setTextColor(getTextColor());
-        etSearch.setTextSize(scaleText(11.5f));
-        etSearch.setBackground(null);
-        etSearch.setPadding(scale(10), scale(4), scale(10), scale(4));
-        etSearch.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        etRosterSearch = new EditText(this);
+        etRosterSearch.setHint("Search by name or device ID...");
+        etRosterSearch.setHintTextColor(getSecondaryTextColor());
+        etRosterSearch.setTextColor(getTextColor());
+        etRosterSearch.setTextSize(scaleText(11.5f));
+        etRosterSearch.setBackground(null);
+        etRosterSearch.setPadding(scale(10), scale(4), scale(10), scale(4));
+        etRosterSearch.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
-        etSearch.addTextChangedListener(new android.text.TextWatcher() {
+        etRosterSearch.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 rosterSearchFilter = (s != null) ? s.toString().trim() : "";
-                rebuildRosterView(currentCachedRoster);
+                if (pendingSearchRunnable != null) {
+                    searchDebounceHandler.removeCallbacks(pendingSearchRunnable);
+                }
+                pendingSearchRunnable = () -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        rebuildRosterView(currentCachedRoster);
+                    }
+                };
+                searchDebounceHandler.postDelayed(pendingSearchRunnable, 180L);
             }
             @Override public void afterTextChanged(android.text.Editable s) {}
         });
 
-        bar.addView(etSearch);
+        bar.addView(etRosterSearch);
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, 0, 0, scale(10));
@@ -1403,7 +1492,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
     private void clearLiveDeviceListeners() {
         for (Map.Entry<String, ValueEventListener> entry : liveDeviceListeners.entrySet()) {
             try {
-                FirebaseComm.INSTANCE.getDevicesRef().child(entry.getKey()).child("device").child("live").removeEventListener(entry.getValue());
+                FirebaseComm.INSTANCE.getDevicesRef().child(entry.getKey()).removeEventListener(entry.getValue());
             } catch (Exception ignored) {}
         }
         liveDeviceListeners.clear();
@@ -1608,7 +1697,11 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                         : "Pair a family member using the Remote Cloud or Nearby P2P tab.";
                 String action = isFiltered ? "CLEAR SEARCH" : "GENERATE CLOUD PIN";
                 Runnable run = isFiltered 
-                        ? () -> { rosterSearchFilter = ""; rebuildRosterView(currentCachedRoster); }
+                        ? () -> {
+                            rosterSearchFilter = "";
+                            if (etRosterSearch != null) etRosterSearch.setText("");
+                            else rebuildRosterView(currentCachedRoster);
+                        }
                         : () -> switchToTab(TAB_REMOTE_CLOUD);
 
                 View empty = UiArchitect.createEmptyStateCard(
@@ -1635,7 +1728,11 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                         : "Pair a friend using the Nearby P2P or Remote Cloud tab.";
                 String action = isFiltered ? "CLEAR SEARCH" : "START P2P SESSION";
                 Runnable run = isFiltered 
-                        ? () -> { rosterSearchFilter = ""; rebuildRosterView(currentCachedRoster); }
+                        ? () -> {
+                            rosterSearchFilter = "";
+                            if (etRosterSearch != null) etRosterSearch.setText("");
+                            else rebuildRosterView(currentCachedRoster);
+                        }
                         : () -> switchToTab(TAB_NEARBY_P2P);
 
                 View empty = UiArchitect.createEmptyStateCard(
@@ -1833,7 +1930,9 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         delBtn.setImageResource(android.R.drawable.ic_menu_delete);
         delBtn.setColorFilter(Color.parseColor("#FF5252"));
         delBtn.setPadding(actIconPad, actIconPad, actIconPad, actIconPad);
-        delBtn.setLayoutParams(iLp);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(actTouchSize, actTouchSize);
+        dLp.setMargins(scale(2), 0, scale(2), 0);
+        delBtn.setLayoutParams(dLp);
         delBtn.setFocusable(true);
         delBtn.setClickable(true);
         delBtn.setOnClickListener(v -> promptPurgeMemberDialog(finalUid, finalName));
@@ -1894,6 +1993,9 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                     if (cloudName == null) cloudName = live.child("userName").getValue(String.class);
                     // [Variables] resolvedLiveName | [Constants] None | [Dependencies] DevicePresentationResolver | [Integration Points] NetworkGatewayActivity live name observer
                     String resolvedLiveName = com.jdroidx.jfindme.utils.DevicePresentationResolver.resolveDisplayName(NetworkGatewayActivity.this, finalUid, cloudName);
+                    if (isSelfNode(finalUid, node)) {
+                        resolvedLiveName = resolvedLiveName + " (YOU)";
+                    }
                     tvName.setText(resolvedLiveName.toUpperCase());
 
                     long ts = 0L;
@@ -1977,7 +2079,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                     tvStatus.setText(rag.getStatusText() + (isTrackingActive ? "" : " (Paused)"));
                     tvStatus.setTextColor(rag.getStatusColor());
                     card.setAlpha(rag.getCardAlpha());
-                    avBg.setStroke(2, rag.getStrokeColor());
+                    avBg.setStroke(scale(2), rag.getStrokeColor());
                     // [Variables] finalUid, avId, rag | [Constants] None | [Dependencies] AvatarLoader | [Integration Points] SSOT Desaturated Live Gateway Avatar
                     AvatarLoader.bindAvatar(NetworkGatewayActivity.this, avatar, finalUid, avId, rag.isDesaturated());
 
@@ -2038,21 +2140,37 @@ public class NetworkGatewayActivity extends BaseActivityJava {
      */
     private void showPinTtlSelectionDialog() {
         com.jdroidx.jfindme.ui.base.SecurityDialogManager.showPinTtlSelectionDialog(this, chosen -> {
+            String ttlLabel = "⏱️ PIN Expiry TTL: " + chosen + " mins (Tap to adjust)";
+            if (tvTtlChip != null) tvTtlChip.setText(ttlLabel);
+            if (tvLocalTtlChip != null) tvLocalTtlChip.setText(ttlLabel);
             if (viewModel != null) {
-                viewModel.startCountdown(chosen, selectedTab == TAB_NEARBY_P2P, () -> {
-                    Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_networkgateway_pin_token_expired), Toast.LENGTH_SHORT).show();
-                    return kotlin.Unit.INSTANCE;
-                });
+                boolean isNearby = selectedTab == TAB_NEARBY_P2P;
+                String activeCodeText = isNearby
+                        ? (tvLocalCode != null ? tvLocalCode.getText().toString() : "")
+                        : (tvCode != null ? tvCode.getText().toString() : "");
+                if (isValidPairingCode(activeCodeText)) {
+                    activeTimerIsLocal = isNearby;
+                    viewModel.startCountdown(chosen, isNearby, () -> {
+                        Toast.makeText(this, getString(com.jdroidx.jfindme.R.string.notif_networkgateway_pin_token_expired), Toast.LENGTH_SHORT).show();
+                        return kotlin.Unit.INSTANCE;
+                    });
+                }
             }
         });
     }
 
     private void executeHostSessionSpinup() {
-        triggerHapticFeedback();
+        executeHostSessionSpinup(true);
+    }
+
+    private void executeHostSessionSpinup(boolean withHaptic) {
+        if (isSpinningUpCloud) return;
+        isSpinningUpCloud = true;
+        if (withHaptic) triggerHapticFeedback();
         if (tvCode != null) tvCode.setText("NEGOTIATING...");
         if (tvSyncStatus != null) {
             tvSyncStatus.setText("ALLOCATING CLOUD PIN...");
-            tvSyncStatus.setTextColor(Color.YELLOW);
+            tvSyncStatus.setTextColor(Color.parseColor("#F59E0B"));
         }
         if (pbCodeLoading != null) pbCodeLoading.setVisibility(View.VISIBLE);
 
@@ -2060,9 +2178,11 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         FirebasePairingManager.INSTANCE.startHostPairingSession(this, (qrBitmap, code) -> {
             runOnUiThread(() -> {
+                isSpinningUpCloud = false;
                 if (pbCodeLoading != null) pbCodeLoading.setVisibility(View.GONE);
                 if (code != null && !code.isEmpty()) {
                     if (tvCode != null) tvCode.setText(code);
+                    activeTimerIsLocal = false;
                     viewModel.startCountdown(ttlMinutes, false, () -> {
                         AlertDialog dialog = new AlertDialog.Builder(this)
                             .setTitle("🔴 Cloud Pairing PIN Expired")
@@ -2094,6 +2214,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
     }
 
     private void executeLocalHostSessionSpinup() {
+        if (isSpinningUpLocal) return;
         if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(
                 this, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_BLUETOOTH_MESH)) {
             Toast.makeText(this, "Grant Bluetooth & Nearby P2P Mesh permission to host local session.", Toast.LENGTH_SHORT).show();
@@ -2103,6 +2224,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
             );
             return;
         }
+        isSpinningUpLocal = true;
         triggerHapticFeedback();
         if (tvLocalCode != null) tvLocalCode.setText("SPINNING UP...");
         if (pbLocalLoading != null) pbLocalLoading.setVisibility(View.VISIBLE);
@@ -2120,8 +2242,18 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         LocalPairingManager.INSTANCE.startLocalHostSession(this, localToken -> {
             runOnUiThread(() -> {
+                isSpinningUpLocal = false;
                 if (pbLocalLoading != null) pbLocalLoading.setVisibility(View.GONE);
+                if (localToken == null || localToken.trim().isEmpty()) {
+                    if (tvLocalCode != null) tvLocalCode.setText("RETRY");
+                    if (tvLocalSyncStatus != null) {
+                        tvLocalSyncStatus.setText("LOCAL P2P ALLOCATION FAILED");
+                        tvLocalSyncStatus.setTextColor(Color.RED);
+                    }
+                    return;
+                }
                 if (tvLocalCode != null) tvLocalCode.setText(localToken);
+                activeTimerIsLocal = true;
                 viewModel.startCountdown(ttlMinutes, true, () -> {
                     AlertDialog dialog = new AlertDialog.Builder(this)
                         .setTitle("🔴 Local P2P Token Expired")
@@ -2448,16 +2580,16 @@ public class NetworkGatewayActivity extends BaseActivityJava {
         container.addView(t2);
 
         List<String> validHostRoles = new ArrayList<>();
-        if ("Friends".equals(childPrelimRole)) validHostRoles.add("Friends");
-        else if ("Spouse".equals(childPrelimRole)) validHostRoles.add("Spouse");
-        else if ("Child".equals(childPrelimRole)) {
+        if (com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(childPrelimRole)) validHostRoles.add("Friends");
+        else if ("Spouse".equalsIgnoreCase(childPrelimRole) || childPrelimRole.toUpperCase().contains("SPOUSE")) validHostRoles.add("Spouse");
+        else if ("Child".equalsIgnoreCase(childPrelimRole) || childPrelimRole.toUpperCase().contains("CHILD")) {
             validHostRoles.add("Father");
             validHostRoles.add("Mother");
             validHostRoles.add("Guardian");
         } else if (Arrays.asList("Father", "Mother", "Guardian").contains(childPrelimRole)) {
             validHostRoles.add("Child");
         } else {
-            validHostRoles.addAll(Arrays.asList("Guardian", "Family Member", "Friends"));
+            validHostRoles.addAll(Arrays.asList("Family Member", "Friends", "Guardian"));
         }
 
         AlertDialog dialog = new AlertDialog.Builder(this).create();
@@ -2502,12 +2634,13 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                 } else if ("Spouse".equalsIgnoreCase(childPrelimRole)) {
                     childRoleToSave = "Spouse";
                     hostRoleToSave = "Spouse";
-                } else if ("Friends".equalsIgnoreCase(childPrelimRole) || "Friend".equalsIgnoreCase(childPrelimRole)) {
-                    childRoleToSave = "Friends";
+                } else if (com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(childPrelimRole)) {
+                    childRoleToSave = (childPrelimRole != null && !childPrelimRole.trim().isEmpty()) ? childPrelimRole : "Friends";
                     hostRoleToSave = "Friends";
                 }
 
-                boolean isFriend = "Friends".equalsIgnoreCase(hostRole) || "Friend".equalsIgnoreCase(hostRole);
+                boolean isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(hostRole)
+                        || com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(childRoleToSave);
                 final String finalChild = childRoleToSave;
                 final boolean finalIsFriend = isFriend;
 
@@ -2520,7 +2653,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
                                     activeGroupId,
                                     childId,
                                     finalIsFriend ? "None" : finalChild,
-                                    finalIsFriend ? "Friends" : "None",
+                                    finalIsFriend ? finalChild : "None",
                                     finalIsFriend
                             );
                             androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(NetworkGatewayActivity.this)
@@ -2685,8 +2818,16 @@ public class NetworkGatewayActivity extends BaseActivityJava {
     // VIII. UTILITY & HELPER METHODS
     // =========================================================================
 
+    private boolean isValidPairingCode(String text) {
+        if (text == null) return false;
+        String trimmed = text.trim();
+        return (trimmed.length() == 6 || trimmed.length() == 8)
+                && trimmed.matches("^[A-Za-z0-9]+$")
+                && !"EXPIRED".equalsIgnoreCase(trimmed);
+    }
+
     private void copyToClipboard(String text, String label) {
-        if (text == null || text.contains("-") || text.contains(".")) {
+        if (!isValidPairingCode(text)) {
             Toast.makeText(this, "Generate a valid code first!", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -2699,7 +2840,7 @@ public class NetworkGatewayActivity extends BaseActivityJava {
     }
 
     private void sharePairingCode(String text) {
-        if (text == null || text.contains("-") || text.contains(".")) {
+        if (!isValidPairingCode(text)) {
             Toast.makeText(this, "Generate a valid code first!", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -2759,13 +2900,19 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
         ViewGroup root = (ViewGroup) getWindow().getDecorView().getRootView();
         root.addView(overlay, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        overlay.animate().alpha(0f).setDuration(300).setStartDelay(1200).withEndAction(() -> root.removeView(overlay));
+        overlay.animate().alpha(0f).setDuration(300).setStartDelay(1200).withEndAction(() -> {
+            if (!isFinishing() && !isDestroyed() && overlay.getParent() == root) {
+                root.removeView(overlay);
+            }
+        });
     }
 
     @Override
     protected void onSaveCurrentState(Bundle outState) {
         if (outState == null) return;
         outState.putInt("SAVED_TAB", selectedTab);
+        outState.putInt("SAVED_ROSTER_SUBTAB", selectedRosterSubTab);
+        outState.putString("SAVED_SEARCH_FILTER", rosterSearchFilter);
         if (etCode != null) outState.putString("SAVED_CODE", etCode.getText().toString());
         if (etLocalCode != null) outState.putString("SAVED_LOCAL_CODE", etLocalCode.getText().toString());
     }
@@ -2774,6 +2921,13 @@ public class NetworkGatewayActivity extends BaseActivityJava {
     protected void onUiRebuilt(Bundle savedState) {
         if (savedState == null) return;
         selectedTab = savedState.getInt("SAVED_TAB", TAB_ACTIVE_ROSTER);
+        selectedRosterSubTab = savedState.getInt("SAVED_ROSTER_SUBTAB", ROSTER_SUBTAB_FAMILY);
+        rosterSearchFilter = savedState.getString("SAVED_SEARCH_FILTER", "");
+        if (etRosterSearch != null && rosterSearchFilter != null && !rosterSearchFilter.isEmpty()) {
+            etRosterSearch.setText(rosterSearchFilter);
+        }
+        applySegmentStyle(subTabFamilyBtn, tvSubTabFamily, selectedRosterSubTab == ROSTER_SUBTAB_FAMILY);
+        applySegmentStyle(subTabFriendsBtn, tvSubTabFriends, selectedRosterSubTab == ROSTER_SUBTAB_FRIENDS);
         String c = savedState.getString("SAVED_CODE");
         if (etCode != null && c != null) etCode.setText(c);
         String lc = savedState.getString("SAVED_LOCAL_CODE");
@@ -2783,7 +2937,10 @@ public class NetworkGatewayActivity extends BaseActivityJava {
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
+        if (pendingSearchRunnable != null) {
+            searchDebounceHandler.removeCallbacks(pendingSearchRunnable);
+            pendingSearchRunnable = null;
+        }
         dismissActiveDialog();
         FirebasePairingManager.INSTANCE.cancelActiveSession();
         clearLiveDeviceListeners();
@@ -2794,5 +2951,6 @@ public class NetworkGatewayActivity extends BaseActivityJava {
             } catch (Exception ignored) {}
             locationObserver = null;
         }
+        super.onDestroy();
     }
 }

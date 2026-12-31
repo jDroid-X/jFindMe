@@ -2052,8 +2052,9 @@ public class SettingsActivity extends BaseActivityJava {
                 (sw, isChecked, g) -> {
                     RegistryManager.setRtdbV2PipelineEnabled(this, isChecked);
                     syncDefaultZoneConfigToCloud();
+                    com.jdroidx.jfindme.engine.alert.ZoneEventRtdbListener.syncListeners(this);
                     onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_GEOFENCING);
-                    UiArchitect.showSlideNotificationBanner(this, "RTDB V2 Pipeline", isChecked ? "Option A dual-run enabled." : "Legacy pipeline only.", false, 2200, null, null);
+                    UiArchitect.showSlideNotificationBanner(this, "RTDB V2 Pipeline", isChecked ? "Option A dual-run + F1 live listener enabled." : "Legacy pipeline only.", false, 2200, null, null);
                 }
             ));
         } else if ("SUB_GEO_CENTROID".equals(subId)) {
@@ -2582,8 +2583,30 @@ public class SettingsActivity extends BaseActivityJava {
                 this, bindingBridge, "pref_firebase_plan_tier",
                 "FIREBASE QUOTA & RESET RULES",
                 android.R.drawable.ic_dialog_info,
-                () -> "Plan: " + RegistryManager.getFirebasePlanTier(this) + " • Daily: " + RegistryManager.getSparkDailyDownloadMb(this) + " MB (Resets ~" + RegistryManager.getSparkDailyResetTimeIst(this) + ") • Monthly: " + RegistryManager.getSparkMonthlyDownloadGb(this) + " GB",
+                () -> {
+                    com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.QuotaStatus qs =
+                        com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.evaluateQuotaStatus(this);
+                    String warnTag = qs.isRetentionOver90Percent() ? " 🚨>" + qs.getThresholdPct() + "%!" : "";
+                    return "Plan: " + RegistryManager.getFirebasePlanTier(this)
+                        + " • Exch: " + String.format(java.util.Locale.US, "%.1f", qs.getExchangeUsagePct()) + "%"
+                        + " • Stored: " + String.format(java.util.Locale.US, "%.1f", qs.getStorageUsagePct()) + "%"
+                        + " • Proj: " + String.format(java.util.Locale.US, "%.1f", qs.getProjectedMonthlyFillPct()) + "%" + warnTag;
+                },
                 v -> showSparkPlanQuotaDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_RTDB_STORAGE_CAP_MB,
+                "RTDB STORAGE CAP & ALERT THRESHOLD",
+                android.R.drawable.ic_menu_save,
+                () -> "Storage Cap: " + RegistryManager.getRtdbStorageCapMb(this) + " MB • Warn/Trim Threshold: " + RegistryManager.getQuotaWarnThresholdPct(this) + "%",
+                v -> showRtdbStorageCapAndThresholdDialog()
+            ));
+            content.addView(PreferenceViewFactory.createBoundSettingTile(
+                this, bindingBridge, RegistryManager.KEY_CLOUD_PRUNE_INTERVAL_HOURS,
+                "CLOUD RTDB AUTO-PRUNE CADENCE & BATCH",
+                android.R.drawable.ic_menu_delete,
+                () -> "Sweep Every: " + RegistryManager.getCloudPruneIntervalHours(this) + "h • Batch Limit: " + RegistryManager.getCloudPruneBatchLimit(this) + " nodes",
+                v -> showCloudPruneCadenceBatchDialog()
             ));
             content.addView(PreferenceViewFactory.createBoundSwitchCard(
                 this, bindingBridge, RegistryManager.KEY_SPARK_BANDWIDTH_SAVER_ENABLED,
@@ -6062,37 +6085,46 @@ public class SettingsActivity extends BaseActivityJava {
         int currentDays = RegistryManager.getStorageRetentionDays(this);
         String[] options = {
             "⚡ 1 Day (Ultra Compact • 24h History)",
-            "⚡ 2 Days (High Efficiency • 48h History)",
-            "🛡️ 3 Days (Recommended Balanced • 72h History)",
-            "📅 7 Days (Standard Week • 168h History)",
-            "📅 14 Days (Extended Fortnight)",
+            "🛡️ 3 Days (Balanced • 72h History)",
+            "📅 7 Days (Standard Week • Default)",
+            "📅 15 Days (Extended Fortnight)",
             "📅 30 Days (Maximum Monthly History)",
-            "🧹 VACUUM & PURGE NOW (Force Compaction)"
+            "🧹 VACUUM & PURGE NOW (Local + Cloud RTDB)"
         };
         int selected = -1;
-        if (currentDays == 1) selected = 0;
-        else if (currentDays == 2) selected = 1;
-        else if (currentDays == 3) selected = 2;
-        else if (currentDays == 7) selected = 3;
-        else if (currentDays == 14) selected = 4;
-        else if (currentDays == 30) selected = 5;
+        if (currentDays <= 1) selected = 0;
+        else if (currentDays <= 3) selected = 1;
+        else if (currentDays <= 7) selected = 2;
+        else if (currentDays <= 15) selected = 3;
+        else selected = 4;
 
         showSafeDialog(new android.app.AlertDialog.Builder(this)
             .setTitle("🧹 Storage Retention & Compaction")
             .setSingleChoiceItems(options, selected, (dialog, which) -> {
-                if (which == 6) {
+                if (which == 5) {
                     dialog.dismiss();
-                    UiArchitect.showSlideNotificationBanner(this, "Compacting Database", "Executing SQLite WAL Truncate & VACUUM sweep...", false, 2500, null, null);
+                    UiArchitect.showSlideNotificationBanner(this, "Compacting Database", "Executing SQLite VACUUM & Cloud RTDB retention purge...", false, 2500, null, null);
                     java.util.concurrent.ExecutorService compactExec = java.util.concurrent.Executors.newSingleThreadExecutor();
                     compactExec.execute(() -> {
                         try {
                             com.jdroidx.jfindme.data.repository.DeviceRepository db = com.jdroidx.jfindme.data.repository.DeviceRepository.getInstance(getApplicationContext());
                             long deleted = db.pruneExpiredData(RegistryManager.getStorageRetentionDays(getApplicationContext()));
                             long cacheReclaimed = db.pruneCacheAndTempFiles();
-                            runOnUiThread(() -> {
-                                String msg = "Purged " + deleted + " records. Reclaimed " + String.format(java.util.Locale.US, "%.1f", cacheReclaimed / (1024.0 * 1024.0)) + " MB. DB Size: " + String.format(java.util.Locale.US, "%.2f", db.getDatabaseStorageSizeMb()) + " MB";
-                                UiArchitect.showSlideNotificationBanner(SettingsActivity.this, "Compaction Complete", msg, false, 3500, null, null);
-                            });
+                            com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.runCloudRetentionAndQuotaCheck(
+                                getApplicationContext(),
+                                true,
+                                (cloudPurged, qStatus) -> {
+                                    runOnUiThread(() -> {
+                                        String msg = "Local purged: " + deleted + " | Cloud RTDB purged: " + cloudPurged
+                                            + " | Reclaimed " + String.format(java.util.Locale.US, "%.1f", cacheReclaimed / (1024.0 * 1024.0)) + " MB";
+                                        UiArchitect.showSlideNotificationBanner(SettingsActivity.this, "Compaction Complete", msg, false, 4000, null, null);
+                                        if (qStatus.isRetentionOver90Percent()) {
+                                            showRetentionOver90WarningDialog(qStatus);
+                                        }
+                                    });
+                                    return kotlin.Unit.INSTANCE;
+                                }
+                            );
                         } catch (Exception e) {
                             runOnUiThread(() -> UiArchitect.showSlideNotificationBanner(SettingsActivity.this, "Compaction Failed", e.getMessage(), true, 3000, null, null));
                         } finally {
@@ -6101,18 +6133,45 @@ public class SettingsActivity extends BaseActivityJava {
                     });
                     return;
                 }
-                int[] daysArr = {1, 2, 3, 7, 14, 30};
+                int[] daysArr = {1, 3, 7, 15, 30};
                 int chosen = daysArr[which];
-                RegistryManager.setStorageRetentionDays(this, chosen);
-                if (settingsModel != null) settingsModel.setStorageRetentionDays(chosen);
-                if (tvStorageRetentionVal != null) {
-                    tvStorageRetentionVal.setText("Rolling Retention: " + chosen + " Days • WAL Compaction");
-                }
-                UiArchitect.showSlideNotificationBanner(this, "Retention Updated", "Rolling history retention set to " + chosen + " day(s).", false, 2500, null, null);
+                com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.QuotaStatus qStatus =
+                    com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.evaluateQuotaStatus(this, chosen);
+                applyStorageRetentionDays(chosen);
                 dialog.dismiss();
+                if (qStatus.isRetentionOver90Percent()) {
+                    showRetentionOver90WarningDialog(qStatus);
+                }
             })
             .setNegativeButton("CANCEL", null)
             );
+    }
+
+    private void applyStorageRetentionDays(int days) {
+        RegistryManager.setStorageRetentionDays(this, days);
+        if (settingsModel != null) settingsModel.setStorageRetentionDays(days);
+        if (tvStorageRetentionVal != null) {
+            tvStorageRetentionVal.setText("Rolling Retention: " + days + " Days • WAL & RTDB Trim");
+        }
+        UiArchitect.showSlideNotificationBanner(this, "Retention Updated", "Rolling history retention set to " + days + " day(s).", false, 2500, null, null);
+    }
+
+    private void showRetentionOver90WarningDialog(com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.QuotaStatus status) {
+        if (isFinishing() || isDestroyed()) return;
+        String msg = "⚠️ Projected monthly RTDB fill is "
+            + String.format(java.util.Locale.US, "%.1f", status.getProjectedMonthlyFillPct())
+            + "% (> " + status.getThresholdPct() + "% capacity on " + status.getPlanTier() + " plan).\n\n"
+            + "Selected retention (" + status.getRetentionDays() + " days) risks exhausting your monthly/storage quota.\n"
+            + "Recommended: Reduce retention period to " + status.getRecommendedRetentionDays() + " days and purge expired high-volume data.";
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
+            .setTitle("🚨 Quota > " + status.getThresholdPct() + "%: Reduce Retention")
+            .setMessage(msg)
+            .setPositiveButton("Reduce to " + status.getRecommendedRetentionDays() + " Days & Purge", (d, w) -> {
+                applyStorageRetentionDays(status.getRecommendedRetentionDays());
+                com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.runCloudRetentionAndQuotaCheck(getApplicationContext(), true, null);
+            })
+            .setNegativeButton("Keep " + status.getRetentionDays() + " Days", null)
+        );
     }
 
     private void showSparkPlanQuotaDialog() {
@@ -6120,30 +6179,58 @@ public class SettingsActivity extends BaseActivityJava {
         int dailyMb = RegistryManager.getSparkDailyDownloadMb(this);
         int monthlyGb = RegistryManager.getSparkMonthlyDownloadGb(this);
         String resetIst = RegistryManager.getSparkDailyResetTimeIst(this);
+        com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.QuotaStatus qStatus =
+            com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.evaluateQuotaStatus(this);
 
         String infoMessage = "📊 FIREBASE REALTIME DATABASE QUOTA SENTINEL\n\n"
-            + "• Plan Tier: " + currentTier + " Plan (Free Tier)\n"
-            + "• Daily Download Quota: " + dailyMb + " MB / day\n"
-            + "  - Reset Time: Midnight Pacific Time (PT)\n"
-            + "  - In IST: ~" + resetIst + " every day\n"
-            + "  - Automatic Resume: Access resumes automatically after daily reset.\n\n"
-            + "• Monthly Download Quota: " + monthlyGb + " GB / month\n"
-            + "  - Reset Time: 1st day of next calendar month (00:00 UTC)\n"
-            + "  - Fallback: Upgrade to Blaze (Pay-as-you-go) if 10 GB limit exceeded.\n\n"
+            + "• Plan Tier: " + currentTier + "\n"
+            + "• Exchange Quota Used: " + String.format(java.util.Locale.US, "%.1f", qStatus.getExchangeUsagePct()) + "% (Cap: " + monthlyGb + " GB/mo, " + dailyMb + " MB/day)\n"
+            + "• Stored Data Used: " + String.format(java.util.Locale.US, "%.1f", qStatus.getStorageUsagePct()) + "%\n"
+            + "• Projected Monthly Fill (" + qStatus.getRetentionDays() + "d retention): " + String.format(java.util.Locale.US, "%.1f", qStatus.getProjectedMonthlyFillPct()) + "%\n"
+            + (qStatus.isRetentionOver90Percent() ? "⚠️ WARNING: >" + qStatus.getThresholdPct() + "% monthly fill! Reduce retention to " + qStatus.getRecommendedRetentionDays() + " days.\n\n" : "• Reset Time: Midnight PT (~" + resetIst + " IST) / 1st of month\n\n")
             + "• Lean Payload Guard: Active (<80 bytes/push)\n"
-            + "• Stationary Deduplication: Active (10m / 30s threshold)\n";
+            + "• Stationary Deduplication: Active (15m / 180s threshold)\n";
 
         String[] actions = {
             "⚡ Switch Tier: " + (currentTier.equals("SPARK") ? "BLAZE (Pay-as-you-go)" : "SPARK (Free)"),
             "⚙️ Edit Daily Download Limit (Current: " + dailyMb + " MB)",
             "⚙️ Edit Monthly Download Limit (Current: " + monthlyGb + " GB)",
-            "ℹ️ Detailed Firebase Plan Rules & Documentation"
+            "🧹 Trim & Purge Cloud RTDB Now (" + qStatus.getRetentionDays() + "d Retention)"
         };
 
-        showSafeDialog(new android.app.AlertDialog.Builder(this)
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int pad = scale(18);
+        container.setPadding(pad, scale(10), pad, scale(8));
+
+        TextView tvInfo = new TextView(this);
+        tvInfo.setText(infoMessage);
+        tvInfo.setTextColor(getTextColor());
+        tvInfo.setTextSize(13f);
+        tvInfo.setPadding(0, 0, 0, scale(10));
+        container.addView(tvInfo);
+
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
             .setTitle("☁️ Firebase Spark Plan & Quotas")
-            .setMessage(infoMessage)
-            .setItems(actions, (d, which) -> {
+            .setView(scroll)
+            .setPositiveButton("OK", null)
+            .create();
+
+        for (int i = 0; i < actions.length; i++) {
+            final int which = i;
+            android.widget.Button btn = new android.widget.Button(this);
+            btn.setText(actions[i]);
+            btn.setAllCaps(false);
+            btn.setTextColor(getTextColor());
+            btn.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            lp.setMargins(0, scale(4), 0, scale(4));
+            btn.setLayoutParams(lp);
+            btn.setOnClickListener(v -> {
+                dialog.dismiss();
                 if (which == 0) {
                     String newTier = currentTier.equals("SPARK") ? "BLAZE" : "SPARK";
                     RegistryManager.setFirebasePlanTier(this, newTier);
@@ -6154,11 +6241,26 @@ public class SettingsActivity extends BaseActivityJava {
                 } else if (which == 2) {
                     showEditMonthlyLimitDialog();
                 } else if (which == 3) {
-                    UiArchitect.showSlideNotificationBanner(this, "Spark Rules", "Daily resets ~12:30 PM IST. Monthly resets 1st of month.", false, 3500, null, null);
+                    com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.runCloudRetentionAndQuotaCheck(
+                        getApplicationContext(),
+                        true,
+                        (purged, st) -> {
+                            runOnUiThread(() -> {
+                                UiArchitect.showSlideNotificationBanner(SettingsActivity.this, "Cloud Purge Complete", "Trimmed " + purged + " expired RTDB nodes.", false, 3000, null, null);
+                                if (st.isRetentionOver90Percent()) {
+                                    showRetentionOver90WarningDialog(st);
+                                }
+                            });
+                            return kotlin.Unit.INSTANCE;
+                        }
+                    );
                 }
-            })
-            .setPositiveButton("OK", null)
-            );
+            });
+            container.addView(btn);
+        }
+
+        scroll.addView(container);
+        showSafeDialog(dialog);
     }
 
     private void showEditDailyLimitDialog() {
@@ -6201,6 +6303,94 @@ public class SettingsActivity extends BaseActivityJava {
             })
             .setNegativeButton("CANCEL", null)
             );
+    }
+
+    private void showRtdbStorageCapAndThresholdDialog() {
+        String[] actions = {
+            "💾 Edit RTDB Storage Cap (Current: " + RegistryManager.getRtdbStorageCapMb(this) + " MB)",
+            "🚨 Edit Quota Alert/Trim Threshold (Current: " + RegistryManager.getQuotaWarnThresholdPct(this) + "%)"
+        };
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
+            .setTitle("💾 RTDB Storage Cap & Threshold")
+            .setItems(actions, (d, which) -> {
+                if (which == 0) {
+                    String[] opts = {"512 MB (Strict)", "1024 MB (1 GB Spark Cap • Default)", "2048 MB (2 GB)", "5120 MB (5 GB)", "10240 MB (10 GB Blaze)"};
+                    int[] vals = {512, 1024, 2048, 5120, 10240};
+                    int curr = RegistryManager.getRtdbStorageCapMb(this);
+                    int sel = 1;
+                    for (int i = 0; i < vals.length; i++) if (vals[i] == curr) { sel = i; break; }
+                    showSafeDialog(new android.app.AlertDialog.Builder(this)
+                        .setTitle("💾 RTDB Storage Cap (MB)")
+                        .setSingleChoiceItems(opts, sel, (dlg, w) -> {
+                            RegistryManager.setRtdbStorageCapMb(this, vals[w]);
+                            if (settingsModel != null) settingsModel.setRtdbStorageCapMb(vals[w]);
+                            updateSparkPlanQuotaSubtitle();
+                            UiArchitect.showSlideNotificationBanner(this, "RTDB Storage Cap Updated", "Cap set to " + vals[w] + " MB", false, 2500, null, null);
+                            dlg.dismiss();
+                        }).setNegativeButton("CANCEL", null));
+                } else {
+                    String[] opts = {"75% (Early Alert)", "80% (Conservative)", "85% (Proactive)", "90% (Standard • Default)", "95% (Late Alert)"};
+                    int[] vals = {75, 80, 85, 90, 95};
+                    int curr = RegistryManager.getQuotaWarnThresholdPct(this);
+                    int sel = 3;
+                    for (int i = 0; i < vals.length; i++) if (vals[i] == curr) { sel = i; break; }
+                    showSafeDialog(new android.app.AlertDialog.Builder(this)
+                        .setTitle("🚨 Quota Alert/Trim Threshold (%)")
+                        .setSingleChoiceItems(opts, sel, (dlg, w) -> {
+                            RegistryManager.setQuotaWarnThresholdPct(this, vals[w]);
+                            if (settingsModel != null) settingsModel.setQuotaWarnThresholdPct(vals[w]);
+                            updateSparkPlanQuotaSubtitle();
+                            UiArchitect.showSlideNotificationBanner(this, "Threshold Updated", "Quota warn/trim threshold set to " + vals[w] + "%", false, 2500, null, null);
+                            dlg.dismiss();
+                        }).setNegativeButton("CANCEL", null));
+                }
+            })
+            .setNegativeButton("CANCEL", null)
+        );
+    }
+
+    private void showCloudPruneCadenceBatchDialog() {
+        String[] actions = {
+            "⏱️ Edit Auto-Prune Interval (Current: " + RegistryManager.getCloudPruneIntervalHours(this) + "h)",
+            "📦 Edit Prune Batch Limit (Current: " + RegistryManager.getCloudPruneBatchLimit(this) + " nodes)"
+        };
+        showSafeDialog(new android.app.AlertDialog.Builder(this)
+            .setTitle("🧹 Cloud RTDB Auto-Prune Settings")
+            .setItems(actions, (d, which) -> {
+                if (which == 0) {
+                    String[] opts = {"1 Hour (Aggressive)", "3 Hours (Frequent)", "6 Hours (Balanced • Default)", "12 Hours (Twice Daily)", "24 Hours (Daily)"};
+                    int[] vals = {1, 3, 6, 12, 24};
+                    int curr = RegistryManager.getCloudPruneIntervalHours(this);
+                    int sel = 2;
+                    for (int i = 0; i < vals.length; i++) if (vals[i] == curr) { sel = i; break; }
+                    showSafeDialog(new android.app.AlertDialog.Builder(this)
+                        .setTitle("⏱️ Cloud Auto-Prune Interval")
+                        .setSingleChoiceItems(opts, sel, (dlg, w) -> {
+                            RegistryManager.setCloudPruneIntervalHours(this, vals[w]);
+                            if (settingsModel != null) settingsModel.setCloudPruneIntervalHours(vals[w]);
+                            onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                            UiArchitect.showSlideNotificationBanner(this, "Prune Cadence Updated", "Cloud RTDB prune interval set to " + vals[w] + "h", false, 2500, null, null);
+                            dlg.dismiss();
+                        }).setNegativeButton("CANCEL", null));
+                } else {
+                    String[] opts = {"100 Nodes (Ultra-Light)", "200 Nodes (Balanced • Default)", "350 Nodes (Fast)", "500 Nodes (Deep Sweep)"};
+                    int[] vals = {100, 200, 350, 500};
+                    int curr = RegistryManager.getCloudPruneBatchLimit(this);
+                    int sel = 1;
+                    for (int i = 0; i < vals.length; i++) if (vals[i] == curr) { sel = i; break; }
+                    showSafeDialog(new android.app.AlertDialog.Builder(this)
+                        .setTitle("📦 Cloud Prune Batch Limit")
+                        .setSingleChoiceItems(opts, sel, (dlg, w) -> {
+                            RegistryManager.setCloudPruneBatchLimit(this, vals[w]);
+                            if (settingsModel != null) settingsModel.setCloudPruneBatchLimit(vals[w]);
+                            onPreferenceUpdated(SettingsHierarchyRegistry.CATEGORY_VAULT_SPARK_FAILOVER);
+                            UiArchitect.showSlideNotificationBanner(this, "Batch Limit Updated", "Cloud prune batch limit set to " + vals[w] + " nodes", false, 2500, null, null);
+                            dlg.dismiss();
+                        }).setNegativeButton("CANCEL", null));
+                }
+            })
+            .setNegativeButton("CANCEL", null)
+        );
     }
 
     private void showButterflyArrivalRadiusDialog() {

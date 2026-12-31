@@ -678,6 +678,8 @@ def audit_role_sync_and_mvc_invariants():
         (os.path.join(jfindme_root, "ui", "management", "GeofenceNotificationViewModel.kt"), "canAccessSafeZoneNode", "GeofenceNotificationViewModel Strict Role Mask check"),
         (os.path.join(jfindme_root, "ui", "management", "GeofenceViewModel.kt"), "wildcardPermittedCodes", "GeofenceViewModel PERM_GEOFENCE wildcard exclusion"),
         (os.path.join(jfindme_root, "ui", "map", "MapViewModel.kt"), "getAllSafeZoneCreatorAgentIds", "MapViewModel multi-creator SafeZone overlay sync"),
+        (os.path.join(jfindme_root, "engine", "sync", "FirebasePairingManager.kt"), "PrivacyEngine.isFriendOrRestrictedRole(finalChildRole)", "FirebasePairingManager Friend role SSOT check"),
+        (os.path.join(repo_root, "database.rules.json"), "parentDeviceId", "database.rules.json pairing_requests parentDeviceId rule"),
         (os.path.join(jfindme_root, "service", "TrackingService.kt"), "zoneAlertsEnabled", "TrackingService mute/pause SafeZone alert guard"),
         (os.path.join(jfindme_root, "service", "FCMService.kt"), "saveGeofenceLog", "FCMService background Inbox persistence"),
         (os.path.join(jfindme_root, "engine", "security", "PrivacyEngine.kt"), "trimmedTarget.isBlank()", "PrivacyEngine revoked target cache guard"),

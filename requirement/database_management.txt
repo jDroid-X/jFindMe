@@ -58,3 +58,24 @@
   so MapActivity markers receive battery_pct, is_charging, is_sos, and last_heartbeat from devices/{id}/telemetry.
 - Pruned unused selfIdentity map in GroupViewModel.kt.
 - Verified with :jButterFly:compileDebugSources --no-daemon -> BUILD SUCCESSFUL (52s, 19-stage contracts PASS).
+
+================================================================================
+[2026-12-30] RTDB QUOTA (>90%) GUARD, RETENTION PRUNER & EDGE VALIDATION AUDIT
+================================================================================
+- Created CloudQuotaRetentionEngine.kt (OOPS MVC Model/Engine SSOT):
+  - Tracks monthly RTDB exchange bytes (YYYY-MM bucket) using actual UTF-8 payload sizing
+    (estimateUpdatesBytes) and group-relative stored bytes (RegistryManager.getEffectiveActiveGroup).
+  - Enforces configurable >threshold% (default 90%) capacity circuit breaker & monthly fill projection
+    for retention windows (1, 3, 7, 15, 30 days).
+  - Sweeps 6 high-volume RTDB paths (/History/{id}/history, /devices/{id}/history,
+    /devices/{id}/Change_Log, /devices/{id}/alerts, /Version_Update/{id}, /relationships/{grp}/signals)
+    via Spark-safe bounded limitToFirst(batchLimit) queries.
+- Eliminated HW_ duplicate telemetry writes in FirebaseComm.kt and wired CloudQuotaRetentionEngine
+  into FirebaseComm.kt, DatabaseMaintenanceWorker.kt, and OfflineSyncManager.kt.
+- Exposed 4 editable Settings parameters under CATEGORY_VAULT_SPARK_FAILOVER -> SUB_SPARK in
+  SettingsActivity.java, SettingsModel.kt, RegistryManager.kt, and SettingsHierarchyRegistry.kt:
+  pref_rtdb_storage_cap_mb, pref_quota_warn_threshold_pct, pref_cloud_prune_interval_hours,
+  and pref_cloud_prune_batch_limit, plus >threshold% retention reduction warning dialog.
+- Hardened database.rules.json & firebase/database.rules.json with null-island (0,0) history
+  rejection and alert message <=1000 char validation.
+- Verified with :jButterFly:assembleDebug --no-daemon -> BUILD SUCCESSFUL (1m 22s, 22-stage contracts PASS).

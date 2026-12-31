@@ -49,7 +49,7 @@ data class SettingsModel(
     var logVerbosity: String = "INFO",
 
     // Section 8: Database & Storage Engine Governance
-    var storageRetentionDays: Int = 3,
+    var storageRetentionDays: Int = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_STORAGE_RETENTION_DAYS,
     var deadReckoningRadiusMeters: Float = 15.0f,
     var presencePulseIntervalMs: Long = 180_000L,
     var antiJumpMaxSpeedMps: Float = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_ANTI_JUMP_MAX_SPEED_MPS,
@@ -68,6 +68,10 @@ data class SettingsModel(
     var sparkDailyDownloadMb: Int = 360,
     var sparkMonthlyDownloadGb: Int = 10,
     var sparkBandwidthSaver: Boolean = true,
+    var rtdbStorageCapMb: Int = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_SPARK_STORAGE_CAP_MB,
+    var quotaWarnThresholdPct: Int = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_QUOTA_WARN_THRESHOLD_PCT,
+    var cloudPruneIntervalHours: Int = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_CLOUD_PRUNE_INTERVAL_HOURS,
+    var cloudPruneBatchLimit: Int = com.jdroidx.jfindme.utils.RegistryManager.DEFAULT_CLOUD_PRUNE_BATCH_LIMIT,
     var closedLoopAckTimeoutMs: Long = 10000L,
     var circuitBreakerFailures: Int = 3,
     var failoverSmsTarget: String = "",
@@ -152,7 +156,7 @@ class SettingsController(private val context: Context) {
             logVerbosity = prefs.getString("log_verbosity", "INFO") ?: "INFO",
 
             // Section 8: Database & Storage Engine Governance
-            storageRetentionDays = prefs.getInt("pref_storage_retention_days", 3),
+            storageRetentionDays = com.jdroidx.jfindme.utils.RegistryManager.getStorageRetentionDays(context),
             deadReckoningRadiusMeters = prefs.getFloat(
                 com.jdroidx.jfindme.utils.RegistryManager.KEY_DEAD_RECKONING_RADIUS_METERS,
                 prefs.getFloat("pref_dead_reckoning_radius_meters", 15.0f)
@@ -181,7 +185,11 @@ class SettingsController(private val context: Context) {
             firebasePlanTier = prefs.getString("pref_firebase_plan_tier", "SPARK") ?: "SPARK",
             sparkDailyDownloadMb = prefs.getInt("pref_spark_daily_download_mb", 360),
             sparkMonthlyDownloadGb = prefs.getInt("pref_spark_monthly_download_gb", 10),
-            sparkBandwidthSaver = prefs.getBoolean("pref_spark_bandwidth_saver", true),
+            sparkBandwidthSaver = com.jdroidx.jfindme.utils.RegistryManager.isSparkBandwidthSaverEnabled(context),
+            rtdbStorageCapMb = com.jdroidx.jfindme.utils.RegistryManager.getRtdbStorageCapMb(context),
+            quotaWarnThresholdPct = com.jdroidx.jfindme.utils.RegistryManager.getQuotaWarnThresholdPct(context),
+            cloudPruneIntervalHours = com.jdroidx.jfindme.utils.RegistryManager.getCloudPruneIntervalHours(context),
+            cloudPruneBatchLimit = com.jdroidx.jfindme.utils.RegistryManager.getCloudPruneBatchLimit(context),
             closedLoopAckTimeoutMs = prefs.getLong("pref_closed_loop_ack_timeout_ms", 10000L),
             circuitBreakerFailures = prefs.getInt("pref_circuit_breaker_max_failures", 3),
             failoverSmsTarget = prefs.getString(com.jdroidx.jfindme.utils.RegistryManager.KEY_FAILOVER_SMS_TARGET, "") ?: "",
@@ -310,6 +318,10 @@ class SettingsController(private val context: Context) {
             putInt("pref_spark_daily_download_mb", model.sparkDailyDownloadMb)
             putInt("pref_spark_monthly_download_gb", model.sparkMonthlyDownloadGb)
             putBoolean(com.jdroidx.jfindme.utils.RegistryManager.KEY_SPARK_BANDWIDTH_SAVER_ENABLED, model.sparkBandwidthSaver)
+            putInt(com.jdroidx.jfindme.utils.RegistryManager.KEY_RTDB_STORAGE_CAP_MB, model.rtdbStorageCapMb)
+            putInt(com.jdroidx.jfindme.utils.RegistryManager.KEY_QUOTA_WARN_THRESHOLD_PCT, model.quotaWarnThresholdPct)
+            putInt(com.jdroidx.jfindme.utils.RegistryManager.KEY_CLOUD_PRUNE_INTERVAL_HOURS, model.cloudPruneIntervalHours)
+            putInt(com.jdroidx.jfindme.utils.RegistryManager.KEY_CLOUD_PRUNE_BATCH_LIMIT, model.cloudPruneBatchLimit)
             putLong(com.jdroidx.jfindme.utils.RegistryManager.KEY_CLOSED_LOOP_ACK_TIMEOUT_MS, model.closedLoopAckTimeoutMs)
             putInt(com.jdroidx.jfindme.utils.RegistryManager.KEY_MAX_ACK_FAILURES, model.circuitBreakerFailures)
             putString(com.jdroidx.jfindme.utils.RegistryManager.KEY_FAILOVER_SMS_TARGET, model.failoverSmsTarget)

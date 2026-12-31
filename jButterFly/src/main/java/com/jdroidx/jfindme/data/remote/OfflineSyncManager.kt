@@ -494,6 +494,11 @@ class OfflineSyncManager private constructor(context: Context) {
         if (wifiOnlyBlocked) {
             SystemLogger.d(TAG, "processQueue: Wi-Fi Only Replay is ON on metered cellular; only urgent GEOFENCE_ALERT / SOS items will replay.")
         }
+        val quotaExceededThrottle = RegistryManager.isSparkBandwidthSaverEnabled(context) &&
+            com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.evaluateQuotaStatus(context).isOver90Percent
+        if (quotaExceededThrottle) {
+            SystemLogger.w(TAG, "processQueue: RTDB quota >threshold circuit breaker active; only urgent GEOFENCE_ALERT / SOS items will replay.")
+        }
         if (!isFlushing.compareAndSet(false, true)) {
             SystemLogger.d(TAG, "processQueue skipped: flush already in progress.")
             return
@@ -508,7 +513,7 @@ class OfflineSyncManager private constructor(context: Context) {
             val latestLiveTsByAgent = mutableMapOf<String, Long>()
 
             // 🚀 Latest Data First Priority: Drain newest memory queued pings first into atomic batch without letting older pings overwrite live cursor
-            while (!wifiOnlyBlocked && syncQueue.isNotEmpty() && isNetworkAvailable) {
+            while (!wifiOnlyBlocked && !quotaExceededThrottle && syncQueue.isNotEmpty() && isNetworkAvailable) {
                 val location = syncQueue.pollFirst()
                 if (location != null) {
                     val agentId = location.getResolvedUserId()
@@ -614,7 +619,7 @@ class OfflineSyncManager private constructor(context: Context) {
                         continue
                     }
 
-                    if (wifiOnlyBlocked && !isSos) {
+                    if ((wifiOnlyBlocked || quotaExceededThrottle) && !isSos) {
                         continue
                     }
                     if (targetUid.isNotBlank() && (lat != 0.0 || lng != 0.0)) {

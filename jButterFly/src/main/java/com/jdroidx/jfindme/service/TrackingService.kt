@@ -142,6 +142,7 @@ class TrackingService : Service() {
         setupBackgroundSyncListener()
         setupGroupGeofenceLifecycleListener()
         setupParentGeofenceAlertListener()
+        com.jdroidx.jfindme.engine.alert.ZoneEventRtdbListener.syncListeners(applicationContext)
         setupRemoteCommandListener()
         startSilentBatteryValidation()
         requestBatteryOptimizationBypass()
@@ -2367,6 +2368,7 @@ class TrackingService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         SystemLogger.w(TAG, "Service Destroyed")
+        com.jdroidx.jfindme.engine.alert.ZoneEventRtdbListener.stopAll()
         avatarClosedLoopCallback?.let {
             com.jdroidx.jfindme.engine.sync.AvatarSyncEngine.unregisterClosedLoopCallback(it)
         }

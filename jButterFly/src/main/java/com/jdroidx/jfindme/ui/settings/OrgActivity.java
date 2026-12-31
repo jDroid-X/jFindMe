@@ -30,6 +30,7 @@ public class OrgActivity extends BaseActivityJava {
     // [Variables] db: DeviceRepository | [Constants] None | [Dependencies] DeviceRepository | [Integration Points] Org Activity SSOT
     private DeviceRepository db;
     private Map<String, EditText> fieldMap = new HashMap<>();
+    private final Map<String, String> initialValues = new HashMap<>();
 
     @Override
     protected View createLayout() {
@@ -87,10 +88,10 @@ public class OrgActivity extends BaseActivityJava {
         LinearLayout identityCard = new LinearLayout(this);
         identityCard.setOrientation(LinearLayout.VERTICAL);
         UiArchitect.applyCard(this, identityCard, "CARD_STANDARD");
-        identityCard.setPadding(35, 35, 35, 35);
+        identityCard.setPadding(q, q, q, q);
 
         String[] identityFields = {
-            "org_name|ORGANIZATION NAME", "department|DEPARTMENT", 
+            "org_name|ORGANIZATION NAME (*)", "department|DEPARTMENT", 
             "employee_id|EMPLOYEE ID", "designation|RANK"
         };
         renderFields(identityCard, identityFields);
@@ -101,7 +102,7 @@ public class OrgActivity extends BaseActivityJava {
         LinearLayout oversightCard = new LinearLayout(this);
         oversightCard.setOrientation(LinearLayout.VERTICAL);
         UiArchitect.applyCard(this, oversightCard, "CARD_STANDARD");
-        oversightCard.setPadding(35, 35, 35, 35);
+        oversightCard.setPadding(q, q, q, q);
 
         String[] oversightFields = {
             "supervisor|SUPERVISOR", "shift_timing|SHIFT", "work_location|LOCATION"
@@ -114,7 +115,7 @@ public class OrgActivity extends BaseActivityJava {
         LinearLayout accessCard = new LinearLayout(this);
         accessCard.setOrientation(LinearLayout.VERTICAL);
         UiArchitect.applyCard(this, accessCard, "CARD_STANDARD");
-        accessCard.setPadding(35, 35, 35, 35);
+        accessCard.setPadding(q, q, q, q);
 
         String[] accessFields = {
             "badge_number|BADGE ID", "emergency_ext|EXTENSION", "access_level|CLEARANCE"
@@ -124,8 +125,8 @@ public class OrgActivity extends BaseActivityJava {
 
         // 🚀 ACTION MATRIX
         View saveBtn = createIconButton("COMMIT ANALYTICAL DOSSIER", android.R.drawable.ic_menu_save, true, v -> handleOrgSave());
-        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, scale(140));
-        btnLp.setMargins(0, 40, 0, 100);
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btnLp.setMargins(0, scale(20), 0, scale(60));
         content.addView(saveBtn, btnLp);
 
         scrollView.addView(content);
@@ -139,17 +140,24 @@ public class OrgActivity extends BaseActivityJava {
             String[] parts = field.split("\\|");
             
             TextView tvLabel = new TextView(this);
-            tvLabel.setText(parts[1]);
+            if (parts[1].contains("(*)")) {
+                tvLabel.setText(android.text.Html.fromHtml("<b>" + parts[1].replace("(*)", "<font color='#D32F2F'>(*)</font>") + "</b>"));
+            } else {
+                tvLabel.setText(parts[1]);
+                tvLabel.setTypeface(null, Typeface.BOLD);
+            }
             tvLabel.setTextColor(getGradientStart());
             UiArchitect.applyText(this, tvLabel, "TEXT_LABEL");
-            tvLabel.setPadding(10, 25, 0, 10);
+            tvLabel.setPadding(scale(6), scale(14), 0, scale(6));
             container.addView(tvLabel);
 
             EditText et = new EditText(this);
             et.setHint("Awaiting node input...");
-            et.setHintTextColor(Color.argb(60, 128, 128, 128));
+            et.setHintTextColor(getSecondaryTextColor());
             et.setTextColor(getTextColor());
             et.setBackgroundColor(Color.TRANSPARENT);
+            et.setSingleLine(true);
+            et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
             et.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_BODY"));
             fieldMap.put(parts[0], et);
             
@@ -160,16 +168,16 @@ public class OrgActivity extends BaseActivityJava {
     private void renderSectionHeader(LinearLayout container, String title) {
         TextView header = new TextView(this);
         header.setText(title);
-        header.setTextColor(getSecondaryTextColor());
-        UiArchitect.applyText(this, header, "TEXT_MINI");
-        header.setAlpha(0.6f);
-        header.setPadding(10, 45, 0, 15);
+        header.setTextColor(getGradientStart());
+        UiArchitect.applyText(this, header, "TEXT_TITLE");
+        header.setTypeface(null, Typeface.BOLD);
+        header.setPadding(scale(6), scale(22), 0, scale(8));
         container.addView(header);
     }
 
     private LinearLayout.LayoutParams getCardParams() {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, 0, 0, 30);
+        lp.setMargins(0, 0, 0, getResponsivePaddingQuota());
         return lp;
     }
 
@@ -177,12 +185,14 @@ public class OrgActivity extends BaseActivityJava {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(40, 15, 40, 15);
+        int hPad = getResponsivePaddingQuota();
+        int vPad = scale(10);
+        row.setPadding(hPad, vPad, hPad, vPad);
         
         android.graphics.drawable.GradientDrawable fieldBg = new android.graphics.drawable.GradientDrawable();
         fieldBg.setColor(getCardColor()); // Floating pottery/ceramic card color
-        fieldBg.setStroke(2, getGradientStart()); 
-        fieldBg.setCornerRadius(scaleRadius(12));
+        fieldBg.setStroke(3, getGradientStart()); 
+        fieldBg.setCornerRadius(scaleRadius(20f));
         row.setBackground(fieldBg);
         
         inner.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
@@ -195,6 +205,10 @@ public class OrgActivity extends BaseActivityJava {
         getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (!hasUnsavedChanges()) {
+                    finish();
+                    return;
+                }
                 UiArchitect.showConfirmationDialog(OrgActivity.this, 
                     "Exit Professional Hub?", 
                     "Would you like to save your organization details before exiting?", 
@@ -206,11 +220,34 @@ public class OrgActivity extends BaseActivityJava {
         loadActiveOrgDossier();
     }
 
-    private void loadActiveOrgDossier() {
-        String safeUid = FirebaseAuth.getInstance().getUid();
+    private String resolveAnchorUid() {
+        String safeUid = com.jdroidx.jfindme.utils.DeviceIdentityHelper.getOrGenerateAgentId(this);
         if (safeUid == null || safeUid.isEmpty()) {
-            safeUid = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(this);
+            safeUid = FirebaseAuth.getInstance().getUid();
         }
+        return safeUid;
+    }
+
+    private void captureInitialState() {
+        initialValues.clear();
+        for (String key : fieldMap.keySet()) {
+            EditText et = fieldMap.get(key);
+            if (et != null) initialValues.put(key, et.getText().toString().trim());
+        }
+    }
+
+    private boolean hasUnsavedChanges() {
+        for (String key : fieldMap.keySet()) {
+            EditText et = fieldMap.get(key);
+            if (et != null && !et.getText().toString().trim().equals(initialValues.getOrDefault(key, ""))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void loadActiveOrgDossier() {
+        String safeUid = resolveAnchorUid();
         if (safeUid == null) return;
 
         // 🚀 V61 Forensic Sync: Use the centralized Dossier Retrieval bridge
@@ -224,13 +261,37 @@ public class OrgActivity extends BaseActivityJava {
                 }
             }
         }
+        // Fallback to SharedPreferences for org_name & department if SQLite had blanks
+        android.content.SharedPreferences sysPrefs = getSharedPreferences("system_registry", MODE_PRIVATE);
+        if (fieldMap.containsKey("org_name") && fieldMap.get("org_name").getText().toString().trim().isEmpty()) {
+            String prefOrg = sysPrefs.getString("org_name", "");
+            if (!prefOrg.isEmpty()) fieldMap.get("org_name").setText(prefOrg);
+        }
+        if (fieldMap.containsKey("department") && fieldMap.get("department").getText().toString().trim().isEmpty()) {
+            String prefDept = sysPrefs.getString("department", "");
+            if (!prefDept.isEmpty()) fieldMap.get("department").setText(prefDept);
+        }
+        captureInitialState();
+
+        // Cloud fallback if local org fields are empty
+        if (fieldMap.containsKey("org_name") && fieldMap.get("org_name").getText().toString().trim().isEmpty()) {
+            com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(safeUid).child("org").get().addOnSuccessListener(snap -> {
+                if (snap.exists() && !isFinishing() && !isDestroyed()) {
+                    for (String key : fieldMap.keySet()) {
+                        String cloudVal = snap.child(key).getValue(String.class);
+                        EditText et = fieldMap.get(key);
+                        if (cloudVal != null && !cloudVal.isEmpty() && et != null && et.getText().toString().trim().isEmpty()) {
+                            et.setText(cloudVal);
+                        }
+                    }
+                    captureInitialState();
+                }
+            });
+        }
     }
 
     private boolean handleOrgSave() {
-        String safeUid = FirebaseAuth.getInstance().getUid();
-        if (safeUid == null || safeUid.isEmpty()) {
-            safeUid = com.jdroidx.jfindme.utils.RegistryManager.getAgentId(this);
-        }
+        String safeUid = resolveAnchorUid();
         if (safeUid == null) {
             UiArchitect.showSlideNotificationBanner(this, "Identity Unresolved", "Hardware identity anchor not found.", true, 3000, null, null);
             return false;
@@ -254,8 +315,10 @@ public class OrgActivity extends BaseActivityJava {
             cloudMap.put(key, val);
             if ("org_name".equals(key)) {
                 editor.putString("org_name", val);
+                editor.putString("user_org", val);
             } else if ("department".equals(key)) {
                 editor.putString("department", val);
+                editor.putString("user_dept", val);
             }
         }
         editor.apply();
@@ -266,22 +329,28 @@ public class OrgActivity extends BaseActivityJava {
             // 🚀 Phase 1: Local Forensic Commit
             db.saveOrgDossier(v);
             
-            // 🚀 Phase 2: Waterfall Cloud Sync (Absolute Parity with SSOT Profile)
-            com.jdroidx.jfindme.data.remote.FirebaseComm.resolveHardwareIdentity(safeUid, agentId -> {
-                if (agentId == null || !com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(agentId)) return null;
-                com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(agentId).child("org").updateChildren(cloudMap);
-                
-                // Keep top-level SSOT profile fields in sync
-                Map<String, Object> topLevelUpdates = new HashMap<>();
-                if (cloudMap.containsKey("org_name")) topLevelUpdates.put("org_name", cloudMap.get("org_name"));
-                if (cloudMap.containsKey("department")) topLevelUpdates.put("dept_name", cloudMap.get("department"));
-                if (!topLevelUpdates.isEmpty()) {
-                    com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(agentId).updateChildren(topLevelUpdates);
-                }
-                return null;
-            });
+            // 🚀 Phase 2: Waterfall Cloud Sync (Gated by ProfileAclDossier.cloudSyncEnabled SSOT)
+            boolean allowCloudPush = com.jdroidx.jfindme.data.model.ProfileAclDossier.loadFromLocal(this).getCloudSyncEnabled();
+            if (allowCloudPush) {
+                com.jdroidx.jfindme.data.remote.FirebaseComm.resolveHardwareIdentity(safeUid, agentId -> {
+                    if (agentId == null || !com.jdroidx.jfindme.data.remote.FirebaseComm.isAgentIdValid(agentId)) return null;
+                    com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(agentId).child("org").updateChildren(cloudMap);
+                    
+                    // Keep top-level SSOT profile fields in sync
+                    Map<String, Object> topLevelUpdates = new HashMap<>();
+                    if (cloudMap.containsKey("org_name")) topLevelUpdates.put("org_name", cloudMap.get("org_name"));
+                    if (cloudMap.containsKey("department")) topLevelUpdates.put("dept_name", cloudMap.get("department"));
+                    if (!topLevelUpdates.isEmpty()) {
+                        com.jdroidx.jfindme.data.remote.FirebaseComm.getProfileRef(agentId).updateChildren(topLevelUpdates);
+                    }
+                    return null;
+                });
+            }
             
-            Toast.makeText(this, "Organization Timeline Secured Locally & Cloud.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, allowCloudPush ? "Organization Timeline Secured Locally & Cloud." : "Organization Timeline Secured Locally (Cloud Sync Disabled).", Toast.LENGTH_SHORT).show();
+            android.content.Intent syncIntent = new android.content.Intent("com.jdroidx.jfindme.ACTION_PROFILE_SYNCED");
+            syncIntent.setPackage(getPackageName());
+            sendBroadcast(syncIntent);
             SystemLogger.INSTANCE.i("OrgActivity", "Corporate Matrix Hardened for ID: " + safeUid);
             finish();
             return true;

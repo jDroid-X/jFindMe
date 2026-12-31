@@ -284,6 +284,10 @@ object RegistryManager {
     const val KEY_SPARK_MONTHLY_DOWNLOAD_GB     = "pref_spark_monthly_download_gb"
     const val KEY_SPARK_DAILY_RESET_TIME_IST    = "pref_spark_daily_reset_time_ist"
     const val KEY_SPARK_BANDWIDTH_SAVER_ENABLED = "pref_spark_bandwidth_saver_enabled"
+    const val KEY_RTDB_STORAGE_CAP_MB           = "pref_rtdb_storage_cap_mb"
+    const val KEY_QUOTA_WARN_THRESHOLD_PCT      = "pref_quota_warn_threshold_pct"
+    const val KEY_CLOUD_PRUNE_INTERVAL_HOURS    = "pref_cloud_prune_interval_hours"
+    const val KEY_CLOUD_PRUNE_BATCH_LIMIT       = "pref_cloud_prune_batch_limit"
 
     // 🛡️ Spatial Dead-Reckoning & Presence Pulse Configuration (Dynamic SSOT)
     const val KEY_DEAD_RECKONING_RADIUS_METERS  = "dead_reckoning_radius_meters"
@@ -367,6 +371,11 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
     const val DEFAULT_SPARK_MONTHLY_DOWNLOAD_GB = 10      // 10 GB / month
     const val DEFAULT_SPARK_DAILY_RESET_TIME_IST= "12:30 PM" // Midnight PT (~12:30 PM IST)
     const val DEFAULT_SPARK_MONTHLY_RESET_RULE  = "1st of next month (00:00 UTC)"
+    const val DEFAULT_SPARK_STORAGE_CAP_MB      = 1024    // 1 GB Spark RTDB Storage Cap
+    const val DEFAULT_BLAZE_STORAGE_CAP_MB      = 10240   // 10 GB Blaze Soft Alert Cap
+    const val DEFAULT_QUOTA_WARN_THRESHOLD_PCT  = 90      // >90% Capacity Circuit Breaker
+    const val DEFAULT_CLOUD_PRUNE_INTERVAL_HOURS = 6      // 6h Cloud Retention Sweep Cadence
+    const val DEFAULT_CLOUD_PRUNE_BATCH_LIMIT   = 200     // Bounded limitToFirst per sweep
 
     // Default Fallbacks
     const val DEFAULT_FALLBACK_LAT   = 18.5204
@@ -1302,15 +1311,11 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
             // 3. Clear failure buffer
             clearInstallFailure(context)
 
-            // 4. Purge cached download APK to free device storage
+            // 4. Purge cached download APKs & older public Downloads APKs (keep only latest installed in /sdcard/Download/)
             try {
-                val cachedApk = java.io.File(context.cacheDir, "update_jfindme.apk")
-                if (cachedApk.exists()) {
-                    val deleted = cachedApk.delete()
-                    SystemLogger.i("RegistryManager", "Post-upgrade APK cache purged: $deleted")
-                }
+                ApkInstallerHelper.cleanupPostInstall(context)
             } catch (e: Exception) {
-                SystemLogger.w("RegistryManager", "Failed to delete cached APK: ${e.message}")
+                SystemLogger.w("RegistryManager", "Failed to run post-upgrade APK cleanup: ${e.message}")
             }
 
             // 5. Cloud Telemetry Feedback Handoff (Resilient Delayed Execution)
@@ -1460,6 +1465,36 @@ const val KEY_UNIFIED_DEVICE_ID_SYNC         = "pref_unified_device_id_sync"
 
     @JvmStatic fun setSparkBandwidthSaverEnabled(context: Context, enabled: Boolean) =
         putBoolean(context, KEY_SPARK_BANDWIDTH_SAVER_ENABLED, enabled)
+
+    @JvmStatic fun getRtdbStorageCapMb(context: Context): Int {
+        val defaultCap = if (getFirebasePlanTier(context).equals("BLAZE", ignoreCase = true)) {
+            DEFAULT_BLAZE_STORAGE_CAP_MB
+        } else {
+            DEFAULT_SPARK_STORAGE_CAP_MB
+        }
+        return getInt(context, KEY_RTDB_STORAGE_CAP_MB, defaultCap).coerceIn(100, 102400)
+    }
+
+    @JvmStatic fun setRtdbStorageCapMb(context: Context, mb: Int) =
+        putInt(context, KEY_RTDB_STORAGE_CAP_MB, mb.coerceIn(100, 102400))
+
+    @JvmStatic fun getQuotaWarnThresholdPct(context: Context): Int =
+        getInt(context, KEY_QUOTA_WARN_THRESHOLD_PCT, DEFAULT_QUOTA_WARN_THRESHOLD_PCT).coerceIn(50, 99)
+
+    @JvmStatic fun setQuotaWarnThresholdPct(context: Context, pct: Int) =
+        putInt(context, KEY_QUOTA_WARN_THRESHOLD_PCT, pct.coerceIn(50, 99))
+
+    @JvmStatic fun getCloudPruneIntervalHours(context: Context): Int =
+        getInt(context, KEY_CLOUD_PRUNE_INTERVAL_HOURS, DEFAULT_CLOUD_PRUNE_INTERVAL_HOURS).coerceIn(1, 24)
+
+    @JvmStatic fun setCloudPruneIntervalHours(context: Context, hours: Int) =
+        putInt(context, KEY_CLOUD_PRUNE_INTERVAL_HOURS, hours.coerceIn(1, 24))
+
+    @JvmStatic fun getCloudPruneBatchLimit(context: Context): Int =
+        getInt(context, KEY_CLOUD_PRUNE_BATCH_LIMIT, DEFAULT_CLOUD_PRUNE_BATCH_LIMIT).coerceIn(50, 500)
+
+    @JvmStatic fun setCloudPruneBatchLimit(context: Context, limit: Int) =
+        putInt(context, KEY_CLOUD_PRUNE_BATCH_LIMIT, limit.coerceIn(50, 500))
 
     // ─── TYPED CONVENIENCE SETTERS ────────────────────────────────────────────
 

@@ -40,6 +40,7 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
             }
             PackageInstaller.STATUS_SUCCESS -> {
                 SystemLogger.i(TAG, "✅ PackageInstaller session completed successfully!")
+                com.jdroidx.jfindme.utils.ApkInstallerHelper.cleanupPostInstall(context)
             }
             else -> {
                 SystemLogger.e(TAG, "⚠️ PackageInstaller session failed with status ($status): $message")

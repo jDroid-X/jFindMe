@@ -234,7 +234,7 @@ object LocalPairingManager {
                             SystemLogger.i(TAG, "Authentic Child JSON received: $childUid ($childName, $childRole). Finalizing Merge as Host.")
                             finalizeLocalMergeWithMetadata(myUid, "Guardian", childUid, childName, childRole) { success ->
                                 if (success) {
-                                    val isFriend = childRole.equals("Friends", ignoreCase = true)
+                                    val isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(childRole)
                                     db.saveRosterNode(
                                         childUid,
                                         childName,
@@ -248,7 +248,7 @@ object LocalPairingManager {
                                         qrCode = null,
                                         avatarId = "1"
                                     )
-                                    db.updateCitizenRole(childUid, childRole, if (isFriend) "Friends" else "None", isFriend)
+                                    db.updateCitizenRole(childUid, if (isFriend) "None" else childRole, if (isFriend) childRole else "None", isFriend)
                                     onLocalMergeCompletedCallback?.invoke()
                                 }
                             }
@@ -260,7 +260,7 @@ object LocalPairingManager {
                             SystemLogger.i(TAG, "Authentic Host JSON received: $hostUid ($hostName). Finalizing Merge as Child.")
                             finalizeLocalMergeWithMetadata(hostUid, hostRole, myUid, pendingChildName, pendingChildRole) { success ->
                                 if (success) {
-                                    val isHostFriend = hostRole.equals("Friends", ignoreCase = true)
+                                    val isHostFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(hostRole)
                                     db.saveRosterNode(
                                         hostUid,
                                         hostName,

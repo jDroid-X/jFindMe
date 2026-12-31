@@ -2049,4 +2049,26 @@ class EnterpriseUnitTestSuite {
         )
         assertEquals("Pedestrian walking interval outside safe zone must remain 20,000ms", 20000L, walkingInterval)
     }
+
+    @Test
+    fun testDobNormalizationAndValidationContracts() {
+        assertEquals("2000-05-15", com.jdroidx.jfindme.engine.domain.DateFormatHelper.normalizeIsoDate("15/05/2000"))
+        assertEquals("2000-05-15", com.jdroidx.jfindme.engine.domain.DateFormatHelper.normalizeIsoDate("2000-05-15"))
+
+        assertTrue(com.jdroidx.jfindme.utils.ValidationEngine.validateDateOfBirth("2000-05-15").isValid)
+        assertTrue(com.jdroidx.jfindme.utils.ValidationEngine.validateDateOfBirth("15/05/2000").isValid)
+        assertFalse(com.jdroidx.jfindme.utils.ValidationEngine.validateDateOfBirth("2099-01-01").isValid)
+        assertFalse(com.jdroidx.jfindme.utils.ValidationEngine.validateDateOfBirth("not-a-date").isValid)
+    }
+
+    @Test
+    fun testCloudQuotaBytesEstimation() {
+        val sample = mapOf(
+            "devices/AGENT_1/telemetry/lat" to 18.5204,
+            "devices/AGENT_1/telemetry/lng" to 73.8567,
+            "devices/AGENT_1/telemetry/old" to null
+        )
+        val bytes = com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.estimateUpdatesBytes(sample)
+        assertTrue("Estimated update bytes must be positive", bytes > 50L)
+    }
 }

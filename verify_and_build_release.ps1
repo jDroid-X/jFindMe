@@ -151,6 +151,9 @@ if (-not $VerifyOnly) {
         exit 1
     }
     Write-Host "  [OK] Release Assembly Completed Successfully." -ForegroundColor Green
+    $vProps = ConvertFrom-StringData (Get-Content $versionPropsPath -Raw)
+    $currentVCode = $vProps.VERSION_CODE
+    $currentVName = "$($vProps.VERSION_MAJOR).$($vProps.VERSION_MINOR).$($vProps.VERSION_PATCH)"
 } else {
     Write-Host "`n[STAGE 4/6] Skipping Assembly (Verify Only Mode)." -ForegroundColor Yellow
 }
@@ -176,6 +179,8 @@ Write-Host "  -> jButterFly-release.apk: $($jflyApkItem.Length) bytes | SHA-256:
 $releaseMirrorDir = "jButterFly/release"
 if (-not (Test-Path $releaseMirrorDir)) { New-Item -ItemType Directory -Path $releaseMirrorDir -Force | Out-Null }
 Copy-Item -Path $jflyApk -Destination "$releaseMirrorDir/jButterFly-release.apk" -Force
+$jflyMeta = "jButterFly/build/outputs/apk/release/output-metadata.json"
+if (Test-Path $jflyMeta) { Copy-Item -Path $jflyMeta -Destination "$releaseMirrorDir/output-metadata.json" -Force }
 
 $apkDir = "apk/jButterfly"
 if (-not (Test-Path $apkDir)) { New-Item -ItemType Directory -Path $apkDir -Force | Out-Null }

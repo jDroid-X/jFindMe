@@ -81,6 +81,8 @@ object DeviceIdentityHelper {
     private var agentIdCache: String? = null // Thread-safe cache for generated IDs
     @Volatile
     private var rawAndroidIdCache: String? = null // Thread-safe cache for raw Android ID
+    @Volatile
+    private var wasExistingAnchorAtBoot: Boolean? = null // Captures pre-init anchor state before savePersistentAnchor writes
 
     /**
      * Reads a system property via reflection (SELinux allowed properties).
@@ -190,6 +192,19 @@ object DeviceIdentityHelper {
     @JvmStatic
     @Synchronized
     fun getOrGenerateAgentId(context: Context): String {
+        // Capture whether an anchor/identity already existed BEFORE this process writes a new anchor file
+        if (wasExistingAnchorAtBoot == null) {
+            val preCached = RegistryManager.getString(context, RegistryManager.KEY_AGENT_ID, "")
+            val existed = isValidAgentId(preCached) || isValidAgentId(readPersistentAnchor(context))
+            wasExistingAnchorAtBoot = existed
+            if (!existed) {
+                context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("fresh_install_onboarding_pending", true)
+                    .apply()
+            }
+        }
+
         // Check cache first (thread-safe due to @Synchronized)
         agentIdCache?.let { cached ->
             if (isValidAgentId(cached)) {
@@ -370,7 +385,22 @@ object DeviceIdentityHelper {
     @JvmStatic
     fun isExistingDevice(context: Context): Boolean {
         val localAgentId = getOrGenerateAgentId(context)
-        return isCanonicalRosterId(localAgentId) || hasPersistentSiliconAnchor(context)
+        if (isCanonicalRosterId(localAgentId)) return true
+        val onboardingPending = context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+            .getBoolean("fresh_install_onboarding_pending", false)
+        if (onboardingPending) return false
+        return wasExistingAnchorAtBoot ?: hasPersistentSiliconAnchor(context)
+    }
+
+    /**
+     * Marks fresh-install onboarding as complete so subsequent launches treat the device as onboarded.
+     */
+    @JvmStatic
+    fun markOnboardingComplete(context: Context) {
+        context.getSharedPreferences("system_registry", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("fresh_install_onboarding_pending", false)
+            .apply()
     }
 
     /**

@@ -85,7 +85,7 @@ def main():
         (os.path.join("jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "data", "local", "DatabaseHelper.kt"),
          r'DATABASE_NAME\s*=\s*"jButterFly\.db"', "Canonical database name jButterFly.db"),
         (os.path.join("jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "data", "local", "DatabaseHelper.kt"),
-         r'DATABASE_VERSION\s*=\s*1\b', "SQLite DATABASE_VERSION pinned to V1"),
+         r'DATABASE_VERSION\s*=\s*85\b', "SQLite DATABASE_VERSION aligned to V85 live schema baseline"),
         (os.path.join("jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "BuildConfigConstants.kt"),
          r'APP_VERSION_TAG\s*=\s*"jDroid-X-Butterfly_V1\.0"', "BuildConfigConstants pinned to jDroid-X-Butterfly_V1.0"),
         (os.path.join("jButterFly", "src", "main", "java", "com", "jdroidx", "jfindme", "ui", "base", "UiArchitect.java"),

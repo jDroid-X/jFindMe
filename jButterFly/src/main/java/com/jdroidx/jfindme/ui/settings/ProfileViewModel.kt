@@ -23,7 +23,13 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
     private val _saveSuccess = MutableLiveData<Boolean?>()
     val saveSuccess: LiveData<Boolean?> get() = _saveSuccess
 
-    fun resetSaveState() { _saveSuccess.value = null }
+    private val _partialSaveWarning = MutableLiveData<String?>()
+    val partialSaveWarning: LiveData<String?> get() = _partialSaveWarning
+
+    fun resetSaveState() {
+        _saveSuccess.value = null
+        _partialSaveWarning.value = null
+    }
 
     private val _profileData = MutableLiveData<Map<String, Any>>()
     val profileData: LiveData<Map<String, Any>> get() = _profileData
@@ -93,9 +99,9 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
                 if (!regCountry.isNullOrEmpty()) fallback["country"] = regCountry
                 val regPincode = prefs.getString("user_pincode", "")
                 if (!regPincode.isNullOrEmpty()) fallback["pincode"] = regPincode
-                val regOrg = prefs.getString("user_org", "")
+                val regOrg = prefs.getString("org_name", null)?.takeIf { it.isNotEmpty() } ?: prefs.getString("user_org", "")
                 if (!regOrg.isNullOrEmpty()) fallback["org_name"] = regOrg
-                val regDept = prefs.getString("user_dept", "")
+                val regDept = prefs.getString("department", null)?.takeIf { it.isNotEmpty() } ?: prefs.getString("user_dept", "")
                 if (!regDept.isNullOrEmpty()) fallback["dept_name"] = regDept
 
                 if (fallback.isNotEmpty()) {
@@ -152,9 +158,15 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
                                 val pin = mergedMap["pincode"]?.toString()
                                 if (!pin.isNullOrEmpty()) putString("user_pincode", pin)
                                 val org = mergedMap["org_name"]?.toString()
-                                if (!org.isNullOrEmpty()) putString("user_org", org)
+                                if (!org.isNullOrEmpty()) {
+                                    putString("org_name", org)
+                                    putString("user_org", org)
+                                }
                                 val dpt = mergedMap["dept_name"]?.toString()
-                                if (!dpt.isNullOrEmpty()) putString("user_dept", dpt)
+                                if (!dpt.isNullOrEmpty()) {
+                                    putString("department", dpt)
+                                    putString("user_dept", dpt)
+                                }
                                 apply()
                             }
                             auditHardwareSignature(context)
@@ -238,15 +250,27 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
         ignoreValidation: Boolean = false,
         aclDossier: com.jdroidx.jfindme.data.model.ProfileAclDossier? = null
     ) {
-        val missingFields = mutableListOf<String>()
-        if (nameVal.isEmpty()) missingFields.add("Name")
-        if (phoneVal.isEmpty()) missingFields.add("Mobile Number")
-        if (dobVal.isEmpty() || dobVal == "Select Birthday") missingFields.add("Birthday")
-        if (genderVal.isEmpty() || genderVal == "Select Gender") missingFields.add("Gender")
-        if (cVal.isEmpty() || cVal == "Select Country") missingFields.add("Country")
-        if (sVal.isEmpty() || sVal == "Select State") missingFields.add("State")
-        if (cityVal.isEmpty() || cityVal == "Select City") missingFields.add("City")
-        if (pincodeVal.isEmpty()) missingFields.add("Pincode / ZipCode")
+        val missingFields = collectMissingMandatoryFields(
+            nameVal, phoneVal, dobVal, genderVal, cVal, sVal, cityVal, pincodeVal
+        )
+
+        if (!ignoreValidation) {
+            if (!com.jdroidx.jfindme.engine.domain.NameFormatValidator.isValid(nameVal)) {
+                _validationErrorField.value = "name"
+                _errorMessage.value = "Please enter a valid Name (at least 2 characters)."
+                return
+            }
+            if (phoneVal.isNotBlank() && !com.jdroidx.jfindme.engine.domain.PhoneNumberUtil.isValidNumber(phoneVal)) {
+                _validationErrorField.value = "phone"
+                _errorMessage.value = "Please enter a valid Mobile Number (10-15 digits)."
+                return
+            }
+            if (pincodeVal.isNotBlank() && !com.jdroidx.jfindme.engine.domain.PincodeValidator.isValid(pincodeVal)) {
+                _validationErrorField.value = "pincode"
+                _errorMessage.value = "Please enter a valid 6-digit ZipCode / Pincode."
+                return
+            }
+        }
 
         // [Variables] | [Constants] | [Dependencies] | [Integration Points]
         // Fallback to local safeUid so offline profile edits save to SQLite and SharedPreferences
@@ -308,6 +332,8 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
                     .putString("user_city", cityVal)
                     .putString("user_pincode", pincodeVal)
                     .putString("user_address", addressVal)
+                    .putString("org_name", orgName)
+                    .putString("department", deptName)
                     .putString("user_org", orgName)
                     .putString("user_dept", deptName)
 
@@ -324,9 +350,11 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
                 
                 launch(Dispatchers.IO) {
                     val dossier = profilePayload.mapValues { (_, value) -> value.toString() }
-                    val orgDossier = mapOf("orgName" to orgName, "deptName" to deptName, "userAddress" to addressVal, "designation" to "Professional")
+                    val orgDossier = mutableMapOf("orgName" to orgName, "deptName" to deptName, "userAddress" to addressVal)
+                    existingTruth["designation"]?.toString()?.takeIf { it.isNotBlank() }?.let { orgDossier["designation"] = it }
                     val effectiveGrp = if (!activeGrp.isNullOrBlank() && activeGrp != "DEFAULT_GROUP") activeGrp else com.jdroidx.jfindme.utils.RegistryManager.getEffectiveActiveGroup(context)
-                    val groupData = mapOf("group_id" to effectiveGrp, "group_name" to "My Circle")
+                    val groupDisplayName = prefs.getString("user_group_nickname", null)?.takeIf { it.isNotBlank() } ?: "Circle ($effectiveGrp)"
+                    val groupData = mapOf("group_id" to effectiveGrp, "group_name" to groupDisplayName)
                     
                     // [Variables] cleanHwUid: String, canonicalHwUid: String | [Constants] None | [Dependencies] FirebaseComm.sanitizeAgentId | [Integration Points] executeTieredHandshake SSOT
                     val cleanHwUid = FirebaseComm.sanitizeAgentId(hardwareId)
@@ -352,11 +380,12 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
                 launch(Dispatchers.Main) {
                     _isLoading.value = false
                     if (missingFields.isEmpty()) {
+                        _partialSaveWarning.value = null
                         _saveSuccess.value = true
-                    } else if (!ignoreValidation) {
-                        _saveSuccess.value = false
-                        _errorMessage.value = "MULTIPLE_ERRORS:" + missingFields.joinToString("\n")
                     } else {
+                        // Allow saving all entered fields even when mandatory items are incomplete,
+                        // and emit the missing fields list so the View surfaces a relevant notification.
+                        _partialSaveWarning.value = missingFields.joinToString(", ")
                         _saveSuccess.value = true
                     }
                 }
@@ -366,36 +395,19 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
     init {
         _countriesList.value = listOf(
             "India", "USA", "Indonesia", "UK", "Canada", "Australia", 
-            "UAE", "Singapore", "Japan", "Germany", "France", "Brazil", "Russia"
+            "UAE", "Singapore", "Japan", "Germany", "France", "Brazil", "Russia", "Other"
         )
         _statesList.value = listOf("Select Country First")
         _citiesList.value = listOf("Select State First")
     }
 
     fun onCountrySelected(country: String) {
-        val list = when (country) {
-            "India" -> listOf("Maharashtra", "Delhi", "Karnataka", "Tamil Nadu", "Gujarat", "Other")
-            "USA" -> listOf("California", "Texas", "New York", "Florida", "Illinois", "Other")
-            "UK" -> listOf("England", "Scotland", "Wales", "Northern Ireland", "Other")
-            else -> listOf("State 1", "State 2", "Select Other")
-        }
-        _statesList.value = list
+        fetchStatesList(country)
         _citiesList.value = emptyList()
     }
 
     fun onStateSelected(state: String) {
-        val list = when (state) {
-            "Maharashtra" -> listOf("Mumbai", "Pune", "Nagpur", "Nashik", "Aurangabad", "Other")
-            "California" -> listOf("Los Angeles", "San Francisco", "San Diego", "San Jose", "Other")
-            "Texas" -> listOf("Houston", "Austin", "Dallas", "San Antonio", "Other")
-            "England" -> listOf("London", "Manchester", "Birmingham", "Liverpool", "Other")
-            "Delhi" -> listOf("New Delhi", "North Delhi", "South Delhi", "West Delhi", "East Delhi", "Other")
-            "Karnataka" -> listOf("Bengaluru", "Mysuru", "Mangaluru", "Hubballi", "Belagavi", "Other")
-            "Tamil Nadu" -> listOf("Chennai", "Coimbatore", "Madurai", "Tiruchirappalli", "Salem", "Other")
-            "Gujarat" -> listOf("Ahmedabad", "Surat", "Vadodara", "Rajkot", "Bhavnagar", "Other")
-            else -> listOf("City Zone 1", "City Zone 2", "Select Other")
-        }
-        _citiesList.value = list
+        fetchCitiesList("", state)
     }
 
     fun fetchStatesList(country: String) {
@@ -410,20 +422,17 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
     }
 
     fun fetchCitiesList(country: String, state: String) {
-        val list = when (state) {
-            "Maharashtra" -> listOf("Mumbai", "Pune", "Nagpur", "Nashik", "Aurangabad", "Thane")
-            "Delhi" -> listOf("New Delhi", "North Delhi", "South Delhi", "West Delhi", "East Delhi")
-            "Karnataka" -> listOf("Bengaluru", "Mysuru", "Hubballi", "Mangaluru", "Belagavi")
-            "Gujarat" -> listOf("Ahmedabad", "Surat", "Vadodara", "Rajkot")
-            "Tamil Nadu" -> listOf("Chennai", "Coimbatore", "Madurai", "Tiruchirappalli")
-            "California" -> listOf("Los Angeles", "San Francisco", "San Diego", "San Jose", "Sacramento")
-            "Texas" -> listOf("Houston", "Dallas", "Austin", "San Antonio", "Fort Worth")
-            "New York" -> listOf("New York City", "Buffalo", "Rochester", "Yonkers", "Syracuse")
-            "DKI Jakarta" -> listOf("Jakarta Pusat", "Jakarta Selatan", "Jakarta Barat", "Jakarta Timur", "Jakarta Utara")
-            "Jawa Barat" -> listOf("Bandung", "Bekasi", "Depok", "Bogor", "Cimahi")
-            "Jawa Timur" -> listOf("Surabaya", "Malang", "Sidoarjo", "Gresik", "Kediri")
-            "Banten" -> listOf("Tangerang", "Serang", "Cilegon")
-            else -> listOf("City Zone 1", "City Zone 2", "Select Other")
+        val domainCities = com.jdroidx.jfindme.engine.domain.GeographicLookupRepository.getCitiesForState(getApplication(), state)
+        val list = if (domainCities.isNotEmpty()) {
+            domainCities
+        } else {
+            when (state) {
+                "Banten" -> listOf("Tangerang", "Serang", "Cilegon")
+                "DKI Jakarta" -> listOf("Jakarta Pusat", "Jakarta Selatan", "Jakarta Barat", "Jakarta Timur", "Jakarta Utara")
+                "Jawa Barat" -> listOf("Bandung", "Bekasi", "Depok", "Bogor", "Cimahi")
+                "Jawa Timur" -> listOf("Surabaya", "Malang", "Sidoarjo", "Gresik", "Kediri")
+                else -> listOf("City Zone 1", "City Zone 2", "Select Other")
+            }
         }
         _citiesList.value = list
     }
@@ -492,25 +501,43 @@ class ProfileViewModel(application: Application) : BaseViewModel(application) {
         equipAvatar(prefs, -1, null)
     }
 
+    private fun collectMissingMandatoryFields(
+        nameVal: String?,
+        phoneVal: String?,
+        dobVal: String?,
+        genderVal: String?,
+        countryVal: String?,
+        stateVal: String?,
+        cityVal: String?,
+        pincodeVal: String?
+    ): List<String> {
+        val missing = mutableListOf<String>()
+        if (nameVal.isNullOrBlank()) missing.add("Name")
+        if (phoneVal.isNullOrBlank()) missing.add("Mobile Number")
+        if (dobVal.isNullOrBlank() || dobVal == "Select Birthday") missing.add("Birthday")
+        if (genderVal.isNullOrBlank() || genderVal == "Select Gender") missing.add("Gender")
+        if (countryVal.isNullOrBlank() || countryVal == "Select Country" || countryVal == "Identifying...") missing.add("Country")
+        if (stateVal.isNullOrBlank() || stateVal == "Select State" || stateVal == "Identifying...") missing.add("State")
+        if (cityVal.isNullOrBlank() || cityVal == "Select City" || cityVal == "Identifying...") missing.add("City")
+        if (pincodeVal.isNullOrBlank()) missing.add("Pincode / ZipCode")
+        return missing
+    }
+
     /**
      * 🚀 QA Logic: Identity Matrix Integrity - Check for missing fields
      * Returns a string with missing mandatory fields or null if complete.
      */
     fun getMissingMandatoryFields(prefs: SharedPreferences): String? {
-        val missing = mutableListOf<String>()
-        if (prefs.getString("user_nickname", "").isNullOrEmpty()) missing.add("Name")
-        if (prefs.getString("user_phone", "").isNullOrEmpty()) missing.add("Mobile Number")
-        if (prefs.getString("user_dob", "").isNullOrEmpty()) missing.add("Birthday")
-        val gender = prefs.getString("user_gender", "Select Gender")
-        if (gender.isNullOrEmpty() || gender == "Select Gender") missing.add("Gender")
-        val country = prefs.getString("user_country", "Select Country")
-        if (country.isNullOrEmpty() || country == "Select Country" || country == "Identifying...") missing.add("Country")
-        val state = prefs.getString("user_state", "Select State")
-        if (state.isNullOrEmpty() || state == "Select State" || state == "Identifying...") missing.add("State")
-        val city = prefs.getString("user_city", "Select City")
-        if (city.isNullOrEmpty() || city == "Select City" || city == "Identifying...") missing.add("City")
-        if (prefs.getString("user_pincode", "").isNullOrEmpty()) missing.add("Pincode / ZipCode")
-        
+        val missing = collectMissingMandatoryFields(
+            prefs.getString("user_nickname", ""),
+            prefs.getString("user_phone", ""),
+            prefs.getString("user_dob", ""),
+            prefs.getString("user_gender", "Select Gender"),
+            prefs.getString("user_country", "Select Country"),
+            prefs.getString("user_state", "Select State"),
+            prefs.getString("user_city", "Select City"),
+            prefs.getString("user_pincode", "")
+        )
         return if (missing.isEmpty()) null else missing.joinToString("\n")
     }
 

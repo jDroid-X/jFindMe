@@ -9,12 +9,16 @@
   - Cloud Remote: `FirebasePairingManager.kt`, `LocalPairingManager.kt`, `FirebaseComm.kt`
 
 - Screen-Action-Affordance Contract:
-  - Header: Back Navigation | Screen Title ("NETWORK PAIRING GATEWAY") | Subtitle ("Cloud PIN, QR Matrix Scanner & Nearby P2P Offline Discovery") | Audit History (`btnHistory`) | Restore Old Fleet (`btnRestoreGroup`) | Live Refresh (`btnRefresh`)
-  - Compact Identity Strip: Active Forensic Agent ID, Nickname, Hardware Model, Circle ID badge, Avatar View
-  - Segmented Tab Switcher:
-    - Tab 0: Active Citizen Roster (Sub-tabs: ALL, ONLINE, OFFLINE; dynamic search; Root Guardian Anchor; Member cards with RAG indicators, vitals, Map fly-to, Acoustic Siren, Unlink)
-    - Tab 1: Remote Cloud PIN & QR Matrix (2x2 symmetrical grid: Generate PIN with TTL dialog [5m, 15m, 1h, 24h], ZXing 512x512 QR code display, Monospace PIN display, Copy & Share buttons with deep link, Camera Scanner launcher, Manual PIN input, Role identification dialog, GDPR Article 6 disclosure, Bilateral host approval)
-    - Tab 2: Nearby P2P Offline Discovery (Broadcast local hardware token, Local QR display, Copy & Share, Camera Scanner, Manual token input, Wi-Fi Direct Nearby Connections handshake, Offline-first SQLite persistence)
+  - Header: Back Navigation | Screen Title ("NETWORK GATEWAY") | Subtitle ("Device Pairing & Network Access") | Audit History (`btnHistory`) | Live Refresh (`btnRefresh`) | Help
+  - Compact Identity Strip: Active Forensic Agent ID, Nickname, Circle ID badge, Avatar View
+  - Device Pairing Slide-Down Section (`buildDevicePairingSection`):
+    - Heading: `🔗 DEVICE PAIRING` with side-by-side toggle buttons (`☁️ REMOTE ▾` / `🛰️ NEARBY ▾`).
+    - Clicking either button smoothly slides down `panelRemote` or `panelNearby` via `TransitionManager` and auto-generates the default pairing code + QR matrix (`executeHostSessionSpinup` / `executeLocalHostSessionSpinup`).
+    - Cloud PIN is also pre-generated on startup (`setupLogic`) so `panelRemote` displays an active PIN & QR immediately upon opening.
+  - Roster Section (Always Visible Below Device Pairing):
+    - Real-Time Debounced Search Bar (`buildRosterSearchBar`, 180ms debounce)
+    - `📋 ROSTER` Sub-Tabs below Search Bar: `[ 👨‍👩‍👧 FAMILY ]` and `[ 🤝 FRIENDS ]`
+    - Active Citizen Roster: Root Guardian Anchor, Member cards with RAG indicators, vitals, Map fly-to, Person Details, Unlink/Park, and Legacy Group Reclamation (`btnRestore`)
 
 - Deep Dive Gap Analysis & Landed Architectural Fixes:
   1. Intelligent QR & Deep Link Code Extractor:

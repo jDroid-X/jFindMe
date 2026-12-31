@@ -438,63 +438,13 @@ object FirebaseComm {
     }
 
     /**
-     * 🛡️ >7 DAYS CLOSED FEEDBACK LOOP EVICTION ENGINE
-     * Enforces strict 7-day retention on transient/historical cloud nodes:
-     * 1. /Version_Update/{agentId}: Retains 'latest' and purges historical versions older than 7 days.
-     * 2. /relationships/{groupId}/signals: Auto-evicts signals older than 7 days.
-     * 3. /lookup_indices: Evicts orphaned reverse index mappings.
+     * 🛡️ >N DAYS CLOSED FEEDBACK LOOP EVICTION ENGINE
+     * Delegates to CloudQuotaRetentionEngine SSOT to purge expired high-volume RTDB nodes
+     * (/History, /devices/{id}/history, /Change_Log, /alerts, /Version_Update, /signals).
      */
     @JvmStatic
     fun enforce7DayCloudRetention(context: android.content.Context, agentId: String) {
-        val currentUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser ?: return
-        if (agentId.isBlank()) return
-
-        // [Variables]: retentionDays, cutoffEpoch | [Dependencies]: RegistryManager | [Integration Points]: Cloud Database Retention & Storage Compaction
-        val retentionDays = com.jdroidx.jfindme.utils.RegistryManager.getStorageRetentionDays(context)
-        val cutoffEpoch = System.currentTimeMillis() - (retentionDays.toLong() * 24 * 3600 * 1000L)
-
-        // 1. Purge historical versions in /Version_Update/{agentId} older than 7 days (preserving 'latest')
-        try {
-            val devVerRef = getVersionUpdatesDeviceRef(agentId)
-            devVerRef.get().addOnSuccessListener { snapshot ->
-                for (child in snapshot.children) {
-                    val key = child.key ?: continue
-                    if (key == "latest" || key == "master_release") continue
-                    val epoch = safeLong(child.child("epoch_ms"))
-                        ?: safeLong(child.child("timestamp")) ?: 0L
-                    if (epoch > 0 && epoch < cutoffEpoch) {
-                        child.ref.removeValue()
-                        SystemLogger.i("FirebaseComm", "Purged expired version node >7d: /Version_Update/$agentId/$key")
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            SystemLogger.e("FirebaseComm", "Failed version retention sweep: ${e.message}")
-        }
-
-        // 2. Purge stale signals in /relationships/{groupId}/signals older than 7 days
-        try {
-            val db = com.jdroidx.jfindme.data.local.DatabaseHelper.getInstance(context)
-            val roster = db.getOfflineRoster()
-            val checkedGroups = mutableSetOf<String>()
-            for (node in roster) {
-                val grpId = node["active_group"]?.toString() ?: node["group_id"]?.toString() ?: continue
-                if (grpId.isNotBlank() && checkedGroups.add(grpId)) {
-                    val signalsRef = relationshipsRef.child(grpId).child("signals")
-                    signalsRef.get().addOnSuccessListener { sigSnap ->
-                        for (sigChild in sigSnap.children) {
-                            val sigTs = safeLong(sigChild) ?: 0L
-                            if (sigTs > 0 && sigTs < cutoffEpoch) {
-                                sigChild.ref.removeValue()
-                                SystemLogger.i("FirebaseComm", "Purged stale signal >7d: /relationships/$grpId/signals/${sigChild.key}")
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            SystemLogger.e("FirebaseComm", "Failed signal retention sweep: ${e.message}")
-        }
+        com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.purgeExpiredCloudData(context, agentId)
     }
 
     /**
@@ -544,6 +494,12 @@ object FirebaseComm {
                 "$NODE_DEVICES/$clean/telemetry/status" to "DELETED",
                 "$NODE_DEVICES/$clean/Identity/st_session_state" to "OFFLINE"
             )
+            com.jdroidx.jfindme.JFindMeApplication.getContext()?.let { ctx ->
+                com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.recordBytesExchanged(
+                    ctx,
+                    com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.estimateUpdatesBytes(updates)
+                )
+            }
             database.reference.updateChildren(updates) { error, _ ->
                 if (error != null) {
                     SystemLogger.e("FirebaseComm", "Failed to tombstone remote device $clean: ${error.message}")
@@ -1227,12 +1183,8 @@ object FirebaseComm {
             updates["$livePath/location_status"] = "OK"
         }
 
-        // 2. Hardware Telemetry Mirror (SSOT for battery, heartbeat & status — not duplicated under device/live)
-        val telePaths = if (!isUnified && cleanId.length == 8) {
-            listOf("$NODE_DEVICES/$cleanId/telemetry", "$NODE_DEVICES/HW_$cleanId/telemetry")
-        } else {
-            listOf("$NODE_DEVICES/$cleanId/telemetry")
-        }
+        // 2. Hardware Telemetry Mirror (SSOT for battery, heartbeat & status — zero HW_ duplication)
+        val telePaths = listOf("$NODE_DEVICES/$cleanId/telemetry")
         val locBat = if (eventData.batteryLevel in 0..100) eventData.batteryLevel
             else (com.jdroidx.jfindme.JFindMeApplication.getContext()?.let { com.jdroidx.jfindme.utils.DeviceIdentityHelper.getResolvedBatteryAndCharging(it).first } ?: -1)
         for (telePath in telePaths) {
@@ -1254,6 +1206,12 @@ object FirebaseComm {
         val updates = buildLocationUpdates(agentId, eventData)
         if (updates.isEmpty()) { onComplete?.invoke(false); return }
 
+        com.jdroidx.jfindme.JFindMeApplication.getContext()?.let { ctx ->
+            com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.recordBytesExchanged(
+                ctx,
+                com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.estimateUpdatesBytes(updates)
+            )
+        }
         FirebaseAtomicGateway.updateChildrenAtomic(database.reference, updates) { success, _ ->
             onComplete?.invoke(success)
         }
@@ -1298,12 +1256,8 @@ object FirebaseComm {
             updates["$livePath/allow_dependents"] = true
         }
 
-        // 2. Hardware Telemetry Mirror (SSOT for battery, heartbeat & status)
-        val telePaths = if (!isUnified && cleanId.length == 8) {
-            listOf("$NODE_DEVICES/$cleanId/telemetry", "$NODE_DEVICES/HW_$cleanId/telemetry")
-        } else {
-            listOf("$NODE_DEVICES/$cleanId/telemetry")
-        }
+        // 2. Hardware Telemetry Mirror (SSOT for battery, heartbeat & status — zero HW_ duplication)
+        val telePaths = listOf("$NODE_DEVICES/$cleanId/telemetry")
         val traceBat = if (eventData.batteryLevel in 0..100) eventData.batteryLevel
             else (appCtx?.let { com.jdroidx.jfindme.utils.DeviceIdentityHelper.getResolvedBatteryAndCharging(it).first } ?: -1)
         for (telePath in telePaths) {
@@ -1336,6 +1290,12 @@ object FirebaseComm {
         val resolvedAv = if (av.isNotEmpty() && av != "butterfly") av else "1"
         lastTransmittedMeta[agentId] = Triple(resolvedAv, un, addr)
 
+        appCtx?.let { ctx ->
+            com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.recordBytesExchanged(
+                ctx,
+                com.jdroidx.jfindme.engine.sync.CloudQuotaRetentionEngine.estimateUpdatesBytes(updates)
+            )
+        }
         database.reference.updateChildren(updates) { error, _ ->
             if (error != null) {
                 com.jdroidx.jfindme.utils.SystemLogger.e("FirebaseComm", "SYNC_FAILURE: ${error.message}")

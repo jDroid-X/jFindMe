@@ -164,7 +164,7 @@ object SettingsHierarchyRegistry {
             id = CATEGORY_VAULT_SPARK_FAILOVER,
             title = "Offline Vault, Spark Cloud, Failover & Jobs",
             iconRes = R.drawable.ic_system_audit,
-            searchKeywords = "offline queue wifi sync database vacuum retention geocode cache ttl spark quota bandwidth saver dead reckoning presence pulse device group fleet map ghost nodes roles failover ack sharing pairing circuit breaker sms unified id background jobs ios cross platform peer",
+            searchKeywords = "offline queue wifi sync database vacuum retention geocode cache ttl spark quota storage cap threshold prune cadence batch bandwidth saver dead reckoning presence pulse device group fleet map ghost nodes roles failover ack sharing pairing circuit breaker sms unified id background jobs ios cross platform peer",
             summaryEvaluator = { ctx ->
                 val tier = RegistryManager.getFirebasePlanTier(ctx)
                 val cap = RegistryManager.getSparkDailyDownloadMb(ctx)

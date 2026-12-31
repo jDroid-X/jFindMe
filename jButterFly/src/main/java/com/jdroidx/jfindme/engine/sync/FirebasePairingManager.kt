@@ -163,50 +163,67 @@ object FirebasePairingManager {
             }
             .addOnFailureListener { vaultErr ->
                 // Step 2: Seamless migration fallback for pre-5ede486 accounts still using legacy password
-                if (legacyPass != vaultPass) {
-                    auth.signInWithEmailAndPassword(email, legacyPass)
-                        .addOnSuccessListener { result ->
-                            lastNodeAuthAttemptMs = 0L
-                            SystemLogger.i(TAG, "Node FirebaseAuth recovered via legacy migration ($email). Upgrading password to vault secret...")
-                            val user = result.user
-                            if (user != null) {
-                                user.updatePassword(vaultPass)
-                                    .addOnSuccessListener {
-                                        vaultPrefs.edit().putString(vaultKey, vaultPass).apply()
-                                        SystemLogger.i(TAG, "Node FirebaseAuth password upgraded to CSPRNG vault secret ($email)")
-                                    }
-                                    .addOnFailureListener { upgradeErr ->
-                                        // Keep legacyPass in vault so future re-auth never locks out this device
-                                        vaultPrefs.edit().putString(vaultKey, legacyPass).apply()
-                                        SystemLogger.w(TAG, "Password upgrade deferred (keeping legacy in vault): ${upgradeErr.message}")
-                                    }
+                attemptLegacyNodeSignInAndUpgrade(appContext, email, vaultPass, localHardwareId) { legacyOk, legacyErrMsg ->
+                    if (legacyOk) {
+                        lastNodeAuthAttemptMs = 0L
+                        finish(true)
+                    } else {
+                        // Step 3: Only create account if genuinely new (neither vault nor legacy password worked)
+                        auth.createUserWithEmailAndPassword(email, vaultPass)
+                            .addOnSuccessListener {
+                                lastNodeAuthAttemptMs = 0L
+                                SystemLogger.i(TAG, "Node FirebaseAuth created new account ($email)")
+                                finish(true)
                             }
-                            finish(true)
-                        }
-                        .addOnFailureListener { legacyErr ->
-                            // Step 3: Only create account if genuinely new (neither vault nor legacy password worked)
-                            auth.createUserWithEmailAndPassword(email, vaultPass)
-                                .addOnSuccessListener {
-                                    lastNodeAuthAttemptMs = 0L
-                                    SystemLogger.i(TAG, "Node FirebaseAuth created new account ($email)")
-                                    finish(true)
-                                }
-                                .addOnFailureListener { createEx ->
-                                    SystemLogger.e(TAG, "Node FirebaseAuth failed ($email) [vault=${vaultErr.message} | legacy=${legacyErr.message} | create=${createEx.message}]")
-                                    finish(auth.currentUser != null)
-                                }
-                        }
-                } else {
-                    auth.createUserWithEmailAndPassword(email, vaultPass)
+                            .addOnFailureListener { createEx ->
+                                SystemLogger.e(TAG, "Node FirebaseAuth failed ($email) [vault=${vaultErr.message} | legacy=$legacyErrMsg | create=${createEx.message}]")
+                                finish(auth.currentUser != null)
+                            }
+                    }
+                }
+            }
+    }
+
+    /**
+     * [Variables] auth, legacyPass, vaultKey, vaultPrefs | [Constants] None | [Dependencies] FirebaseAuth, SecureVault | [Integration Points] ensureNodeAuthReady, AuthViewModel.login
+     * Shared SSOT legacy-password sign-in and CSPRNG vault upgrade helper (eliminates duplicate migration logic).
+     */
+    @JvmStatic
+    fun attemptLegacyNodeSignInAndUpgrade(
+        context: android.content.Context,
+        email: String,
+        targetPass: String,
+        hardwareId: String,
+        onComplete: (Boolean, String?) -> Unit
+    ) {
+        val legacyPass = buildLegacyNodePassword(hardwareId)
+        if (legacyPass == targetPass) {
+            onComplete(false, "Legacy password matches target")
+            return
+        }
+        val auth = FirebaseAuth.getInstance()
+        val vaultKey = "node_auth_secret_${hardwareId.lowercase()}"
+        val vaultPrefs = com.jdroidx.jfindme.utils.SecureVault.getEncryptedPrefs(context.applicationContext)
+
+        auth.signInWithEmailAndPassword(email, legacyPass)
+            .addOnSuccessListener { result ->
+                SystemLogger.i(TAG, "Node FirebaseAuth recovered via legacy migration ($email). Upgrading password to vault secret...")
+                val user = result.user
+                if (user != null) {
+                    user.updatePassword(targetPass)
                         .addOnSuccessListener {
-                            lastNodeAuthAttemptMs = 0L
-                            finish(true)
+                            vaultPrefs.edit().putString(vaultKey, targetPass).apply()
+                            SystemLogger.i(TAG, "Node FirebaseAuth password upgraded to CSPRNG vault secret ($email)")
                         }
-                        .addOnFailureListener { createEx ->
-                            SystemLogger.e(TAG, "Node FirebaseAuth failed ($email): ${createEx.message}")
-                            finish(auth.currentUser != null)
+                        .addOnFailureListener { upgradeErr ->
+                            vaultPrefs.edit().putString(vaultKey, legacyPass).apply()
+                            SystemLogger.w(TAG, "Password upgrade deferred (keeping legacy in vault): ${upgradeErr.message}")
                         }
                 }
+                onComplete(true, null)
+            }
+            .addOnFailureListener { legacyErr ->
+                onComplete(false, legacyErr.message)
             }
     }
 
@@ -530,20 +547,29 @@ object FirebasePairingManager {
                         SystemLogger.w(TAG, "approveHandshake local DB post-sync warning: ${ex.message}")
                     }
 
+                    activeHostListeners.remove(inviteCode)?.let { listener ->
+                        pairingRequestsEndpoint.child(inviteCode).removeEventListener(listener)
+                    }
+                    activeHostListeners.remove(cleanInviteCode)?.let { listener ->
+                        pairingRequestsEndpoint.child(cleanInviteCode).removeEventListener(listener)
+                    }
                     (context as? android.app.Activity)?.let { com.jdroidx.jfindme.utils.AngelLoader.hide(it) }
                     onComplete(true)
-                    // 🛡️ Multi-Device Fleet Attachment (BR6): Reset knock state after 8s so slow-network child sees "approved" first
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                        if (activePairingCode == inviteCode) {
-                            val resetPayload = mapOf(
-                                "status" to "waiting",
-                                "childDeviceId" to "",
-                                "child_name" to "",
-                                "child_role_preliminary" to ""
-                            )
-                            pairingRequestsEndpoint.child(inviteCode).updateChildren(resetPayload)
-                        }
-                    }, 8000L)
+                    // 🛡️ Multi-Device Fleet Attachment (BR6): Reset knock state only for non-Friend Circle sessions;
+                    // Friends (DIRECT_PAIR_ONLY) close the session cleanly so the host never re-enters an approval loop.
+                    if (!isFriendLink) {
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            if (activePairingCode == inviteCode) {
+                                val resetPayload = mapOf(
+                                    "status" to "waiting",
+                                    "childDeviceId" to "",
+                                    "child_name" to "",
+                                    "child_role_preliminary" to ""
+                                )
+                                pairingRequestsEndpoint.child(inviteCode).updateChildren(resetPayload)
+                            }
+                        }, 8000L)
+                    }
                 }.addOnFailureListener { ex ->
                     approvingInviteCode = null
                     SystemLogger.e(TAG, "approveHandshake Firebase updateChildren failed: ${ex.message}")
@@ -581,10 +607,19 @@ object FirebasePairingManager {
 
     private fun listenForAcceptance(context: android.content.Context, inviteCode: String, finalChildId: String, onStatusUpdate: (Boolean, String) -> Unit) {
         var lastNotifiedStatus: String? = null
+        val timeoutHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        lateinit var acceptanceListener: ValueEventListener
+        val timeoutRunnable = Runnable {
+            pairingRequestsEndpoint.child(inviteCode).removeEventListener(acceptanceListener)
+            (context as? android.app.Activity)?.let { com.jdroidx.jfindme.utils.AngelLoader.hide(it) }
+            onStatusUpdate(false, "Handshake timed out waiting for Host approval.")
+        }
+        timeoutHandler.postDelayed(timeoutRunnable, 45000L)
 
-        pairingRequestsEndpoint.child(inviteCode).addValueEventListener(object : ValueEventListener {
+        acceptanceListener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 if (!snapshot.exists()) {
+                    timeoutHandler.removeCallbacks(timeoutRunnable)
                     onStatusUpdate(false, "Handshake Session Expired.")
                     pairingRequestsEndpoint.child(inviteCode).removeEventListener(this)
                     return
@@ -612,10 +647,8 @@ object FirebasePairingManager {
                         val finalHostRole  = snapshot.child("final_host_role").getValue(String::class.java) ?: "Guardian"
                         val activeGroup    = snapshot.child("active_group").getValue(String::class.java) ?: ""
 
-                        // 🔗 FIX #3: Device B evaluates isFriend from its OWN role (finalChildRole),
-                        // NOT from the host's role. Previously used finalHostRole which caused Device B
-                        // to incorrectly flag itself as a friend whenever the host happened to be "Friends".
-                        val isFriend = finalChildRole.equals("Friends", ignoreCase = true)
+                        // 🔗 FIX #3: Device B evaluates isFriend from its OWN role (finalChildRole) via PrivacyEngine SSOT
+                        val isFriend = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(finalChildRole)
 
                         if (hostId.isNotEmpty()) {
                             val isHostFriend = finalHostRole.equals("Friends", ignoreCase = true) || finalHostRole.equals("Friend", ignoreCase = true)
@@ -660,12 +693,12 @@ object FirebasePairingManager {
                             val selfUid = prefs.getString("agent_id", null)?.takeIf { it.isNotBlank() } ?: finalChildId
 
                             if (selfUid.isNotEmpty()) {
-                                val isFriendSelf = finalChildRole.equals("Friends", ignoreCase = true)
+                                val isFriendSelfRole = com.jdroidx.jfindme.engine.security.PrivacyEngine.isFriendOrRestrictedRole(finalChildRole)
                                 localDb.updateCitizenRole(
                                     selfUid,
-                                    if (isFriendSelf) "None" else finalChildRole,
-                                    if (isFriendSelf) "Friends" else "None",
-                                    isFriendSelf,
+                                    if (isFriendSelfRole) "None" else finalChildRole,
+                                    if (isFriendSelfRole) finalChildRole else "None",
+                                    isFriendSelfRole,
                                     effectiveGroup
                                 )
                             }
@@ -705,20 +738,26 @@ object FirebasePairingManager {
                                 FirebaseComm.database.reference.updateChildren(selfSync)
                             }
                         }
+                        timeoutHandler.removeCallbacks(timeoutRunnable)
                         (context as? android.app.Activity)?.let { com.jdroidx.jfindme.utils.AngelLoader.hide(it) }
                         onStatusUpdate(true, "FULLY_SYNCED")
                         pairingRequestsEndpoint.child(inviteCode).removeEventListener(this)
                     }
                     "rejected" -> {
+                        timeoutHandler.removeCallbacks(timeoutRunnable)
+                        (context as? android.app.Activity)?.let { com.jdroidx.jfindme.utils.AngelLoader.hide(it) }
                         onStatusUpdate(false, "Parent Rejected Link.")
                         pairingRequestsEndpoint.child(inviteCode).removeEventListener(this)
                     }
                 }
             }
             override fun onCancelled(error: DatabaseError) {
+                timeoutHandler.removeCallbacks(timeoutRunnable)
+                (context as? android.app.Activity)?.let { com.jdroidx.jfindme.utils.AngelLoader.hide(it) }
                 onStatusUpdate(false, "Cloud Hub collapsed: ${error.message}")
             }
-        })
+        }
+        pairingRequestsEndpoint.child(inviteCode).addValueEventListener(acceptanceListener)
     }
 
     fun cancelActiveSession() {

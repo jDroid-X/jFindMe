@@ -44,6 +44,7 @@ public class ProfileActivity extends BaseActivityJava {
     private android.widget.ArrayAdapter<String> stateAdapter;
     private android.widget.ArrayAdapter<String> cityAdapter;
     private android.widget.EditText nameField;
+    private android.widget.EditText emailField;
     private android.widget.EditText phoneField;
     private android.widget.EditText dobField;
     private android.widget.AutoCompleteTextView genderField;
@@ -63,6 +64,9 @@ public class ProfileActivity extends BaseActivityJava {
     private android.widget.CheckBox cbAclBiometrics;
     private android.widget.CheckBox cbGlobalCloudSync;
     private android.content.BroadcastReceiver profileSyncReceiver = null;
+    private boolean isVrmWebReady = false;
+    private String pendingVrmScript = null;
+    private String pendingSingleGateKey = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_MEDIA_STORAGE;
 
     protected int dpToPx(int dp) {
         return (int) android.util.TypedValue.applyDimension(
@@ -96,6 +100,10 @@ public class ProfileActivity extends BaseActivityJava {
         }
 
         // 🚀 QA Fix: Force-fetch profile data to ensure visual parity after returning from sub-screens (Identity Handshake)
+        if (!hasUnsavedChanges() && prefs != null) {
+            if (orgField != null) orgField.setText(prefs.getString("org_name", ""));
+            if (deptField != null) deptField.setText(prefs.getString("department", ""));
+        }
         if (profileViewModel != null) {
             profileViewModel.fetchProfile(this);
         }
@@ -115,11 +123,19 @@ public class ProfileActivity extends BaseActivityJava {
                 };
                 int dynIdx = com.jdroidx.jfindme.utils.AvatarLoader.getResolvedAvatarIndex(activeId);
                 String baseModel = existingModels[Math.abs(dynIdx) % existingModels.length];
-                
-                // 🚀 QA Fix: Standardize physical path execution natively without requiring a heavy WebViewClient Domain interceptor
-                activeProfileImgView.evaluateJavascript("window.loadModel('../" + baseModel + "');", null);
+                String script = "window.loadModel('../" + baseModel + "');";
+                if (isVrmWebReady) {
+                    activeProfileImgView.evaluateJavascript(script, null);
+                } else {
+                    pendingVrmScript = script;
+                }
             } else {
-                activeProfileImgView.evaluateJavascript("if(typeof currentVrm !== 'undefined' && currentVrm) { scene.remove(currentVrm.scene); currentVrm=null; }", null);
+                String clearScript = "if(typeof currentVrm !== 'undefined' && currentVrm) { scene.remove(currentVrm.scene); currentVrm=null; }";
+                if (isVrmWebReady) {
+                    activeProfileImgView.evaluateJavascript(clearScript, null);
+                } else {
+                    pendingVrmScript = clearScript;
+                }
             }
         }
     }
@@ -151,7 +167,7 @@ public class ProfileActivity extends BaseActivityJava {
         topRow.setGravity(Gravity.CENTER_VERTICAL);
         
         ImageView backBtn = com.jdroidx.jfindme.ui.base.UiArchitect.createBackTriangleButton(
-                this, v -> onBackPressed(), "Back");
+                this, v -> getOnBackPressedDispatcher().onBackPressed(), "Back");
         topRow.addView(backBtn);
 
         // 🛡️ OOPS MVC Model Rehydration: Retrieve authoritative profile name from SQLite Model or OS Profile
@@ -209,7 +225,7 @@ public class ProfileActivity extends BaseActivityJava {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         int quota = getResponsivePaddingQuota();
-        root.setPadding(quota, quota, quota, 140);
+        root.setPadding(quota, quota, quota, scale(70));
 
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardLp.setMargins(0, 0, 0, quota);
@@ -231,6 +247,17 @@ public class ProfileActivity extends BaseActivityJava {
         activeProfileImgView = new android.webkit.WebView(this);
         activeProfileImgView.setBackgroundColor(Color.TRANSPARENT);
         activeProfileImgView.getSettings().setJavaScriptEnabled(true);
+        isVrmWebReady = false;
+        activeProfileImgView.setWebViewClient(new android.webkit.WebViewClient() {
+            @Override
+            public void onPageFinished(android.webkit.WebView view, String url) {
+                isVrmWebReady = true;
+                if (pendingVrmScript != null) {
+                    view.evaluateJavascript(pendingVrmScript, null);
+                    pendingVrmScript = null;
+                }
+            }
+        });
 
         LinearLayout lensCard = new LinearLayout(this);
         lensCard.setOrientation(LinearLayout.VERTICAL);
@@ -302,6 +329,7 @@ public class ProfileActivity extends BaseActivityJava {
         gridRow1.addView(prepareGridIcon(android.R.drawable.ic_menu_gallery, v -> {
             if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(
                     this, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_MEDIA_STORAGE)) {
+                pendingSingleGateKey = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_MEDIA_STORAGE;
                 com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestGate(
                     this, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_MEDIA_STORAGE,
                     com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.RC_SINGLE_GATE
@@ -358,7 +386,9 @@ public class ProfileActivity extends BaseActivityJava {
         
         View pairingStatus = createIconButton("Device Pairing", 
                 com.jdroidx.jfindme.R.drawable.ic_pairing_matrix, v -> {
-                    startActivity(new android.content.Intent(this, com.jdroidx.jfindme.ui.group.NetworkGatewayActivity.class));
+                    android.content.Intent pairingIntent = new android.content.Intent(this, com.jdroidx.jfindme.ui.group.NetworkGatewayActivity.class);
+                    pairingIntent.putExtra("SELECT_TAB", com.jdroidx.jfindme.ui.group.NetworkGatewayActivity.TAB_REMOTE_CLOUD);
+                    startActivity(pairingIntent);
                 });
                 
         android.graphics.drawable.GradientDrawable pairBg = new android.graphics.drawable.GradientDrawable();
@@ -439,7 +469,7 @@ public class ProfileActivity extends BaseActivityJava {
         dobField.setClickable(true);
         dobField.setOnClickListener(v -> {
             java.util.Calendar cal = java.util.Calendar.getInstance();
-            String currentDob = dobField.getText().toString().trim();
+            String currentDob = com.jdroidx.jfindme.engine.domain.DateFormatHelper.normalizeIsoDate(dobField.getText().toString().trim());
             if (currentDob.matches("\\d{4}-\\d{2}-\\d{2}")) {
                 try {
                     String[] parts = currentDob.split("-");
@@ -459,7 +489,7 @@ public class ProfileActivity extends BaseActivityJava {
         genderField = new android.widget.AutoCompleteTextView(this);
         genderField.setHint(android.text.Html.fromHtml("Gender <font color='#D32F2F'>(*)</font>"));
         genderField.setText(prefs.getString("user_gender", "Select Gender"));
-        genderField.setAdapter(createEnterpriseDropdownAdapter(new java.util.ArrayList<>(java.util.Arrays.asList("Select Gender", "Male", "Female", "Prefer Not to Say"))));
+        genderField.setAdapter(createEnterpriseDropdownAdapter(new java.util.ArrayList<>(java.util.Arrays.asList("Select Gender", "Male", "Female", "Other", "Prefer Not to Say"))));
         genderField.setThreshold(1);
         genderField.setDropDownBackgroundDrawable(createPopupBackground());
         genderField.setFocusable(false);
@@ -529,6 +559,18 @@ public class ProfileActivity extends BaseActivityJava {
         countrySpinner.setOnItemClickListener((parent, view, position, id) -> {
             String selection = countryAdapter.getItem(position);
             if (selection != null && !selection.equals("Select Country") && !selection.equals("Identifying...")) {
+                if (selection.equals("Other") || selection.equals("Select Other")) {
+                    UiArchitect.showInputPromptDialog(this, "Custom Country", "Enter your Country name", "", customVal -> {
+                        if (customVal != null && !customVal.trim().isEmpty()) {
+                            String trimmed = customVal.trim();
+                            countrySpinner.setText(trimmed, false);
+                            stateSpinner.setText("", false);
+                            citySpinner.setText("", false);
+                            if (profileViewModel != null) profileViewModel.fetchStatesList(trimmed);
+                        }
+                    });
+                    return;
+                }
                 countrySpinner.setText(selection, false);
                 stateSpinner.setText("", false);
                 citySpinner.setText("", false);
@@ -542,6 +584,17 @@ public class ProfileActivity extends BaseActivityJava {
             String selection = stateAdapter.getItem(position);
             String parentCountry = countrySpinner.getText().toString().trim();
             if (selection != null && !selection.equals("Select State") && !selection.equals("Select Country First") && !parentCountry.isEmpty()) {
+                if (selection.equals("Other") || selection.equals("Select Other")) {
+                    UiArchitect.showInputPromptDialog(this, "Custom State / Province", "Enter your State or Province", "", customVal -> {
+                        if (customVal != null && !customVal.trim().isEmpty()) {
+                            String trimmed = customVal.trim();
+                            stateSpinner.setText(trimmed, false);
+                            citySpinner.setText("", false);
+                            if (profileViewModel != null) profileViewModel.fetchCitiesList(parentCountry, trimmed);
+                        }
+                    });
+                    return;
+                }
                 stateSpinner.setText(selection, false);
                 citySpinner.setText("", false);
                 if (profileViewModel != null) {
@@ -553,6 +606,14 @@ public class ProfileActivity extends BaseActivityJava {
         citySpinner.setOnItemClickListener((parent, view, position, id) -> {
             String selection = cityAdapter.getItem(position);
             if (selection != null && !selection.equals("Select City") && !selection.equals("Select State First")) {
+                if (selection.equals("Other") || selection.equals("Select Other")) {
+                    UiArchitect.showInputPromptDialog(this, "Custom City / Zone", "Enter your City or Zone", "", customVal -> {
+                        if (customVal != null && !customVal.trim().isEmpty()) {
+                            citySpinner.setText(customVal.trim(), false);
+                        }
+                    });
+                    return;
+                }
                 citySpinner.setText(selection, false);
             }
         });
@@ -568,7 +629,7 @@ public class ProfileActivity extends BaseActivityJava {
         String currentEmail = (fbUser != null && fbUser.getEmail() != null && !fbUser.getEmail().isEmpty())
             ? fbUser.getEmail()
             : (expectedNodeEmail + " (Re-auth pending)");
-        android.widget.EditText emailField = new android.widget.EditText(this);
+        emailField = new android.widget.EditText(this);
         emailField.setHint("Enterprise Email (Read Only)");
         emailField.setText(currentEmail);
         emailField.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
@@ -641,44 +702,7 @@ public class ProfileActivity extends BaseActivityJava {
 
         root.addView(pForm, cardLp);
 
-        // --- LAYER 4: ENTERPRISE ACCESS CONTROL (ACL) & PRIVACY ---
-        root.addView(createSectionHeader("ENTERPRISE ACCESS CONTROL (ACL) & PRIVACY"));
-
-        LinearLayout aclCard = new LinearLayout(this);
-        aclCard.setOrientation(LinearLayout.VERTICAL);
-        com.jdroidx.jfindme.ui.base.UiArchitect.applyCard(this, aclCard, "CARD_STANDARD");
-        aclCard.setPadding(quota, quota, quota, quota);
-
-        cbAclLiveTracking = createPermissionCheckbox("Live Tracking Protocol", "Authorize real-time synchronization of GPS and sensor data with circle members.");
-        cbAclLiveTracking.setChecked(!"DENIED".equalsIgnoreCase(prefs.getString("acl_live_tracking", "GRANTED")));
-
-        cbAclHistoryAudit = createPermissionCheckbox("History Audit Extraction", "Permit circle members to view positional breadcrumb trails and historical routes.");
-        cbAclHistoryAudit.setChecked(!"DENIED".equalsIgnoreCase(prefs.getString("acl_history_audit", "GRANTED")));
-
-        cbAclGeofence = createPermissionCheckbox("Boundary Breach Alerts", "Broadcast automatic arrival/exit telemetry alerts when safe zones are triggered.");
-        cbAclGeofence.setChecked(!"DENIED".equalsIgnoreCase(prefs.getString("acl_geofence", "GRANTED")));
-
-        cbAclAdminStatus = createPermissionCheckbox("Administrative Overrides", "Grant administrative permissions to manage circle devices and rendezvous points.");
-        cbAclAdminStatus.setChecked("GRANTED".equalsIgnoreCase(prefs.getString("acl_admin", "DENIED")));
-
-        cbAclGhostOverride = createPermissionCheckbox("Stealth Oversight Logic", "Allow emergency SOS broadcasts to temporarily override Ghost Mode concealment.");
-        cbAclGhostOverride.setChecked(!"DENIED".equalsIgnoreCase(prefs.getString("acl_ghost_override", "GRANTED")));
-
-        cbAclBiometrics = createPermissionCheckbox("Biometric Identity Lock", "Require biometric fingerprint/face authentication before editing identity traits.");
-        cbAclBiometrics.setChecked("GRANTED".equalsIgnoreCase(prefs.getString("acl_biometrics", "DENIED")));
-
-        cbGlobalCloudSync = createPermissionCheckbox("Synchronize Profile to Cloud Hub", "If disabled, sensitive profile traits stay strictly offline on local silicon storage.");
-        cbGlobalCloudSync.setChecked(prefs.getBoolean("cloud_sync_enabled", true));
-
-        aclCard.addView(cbAclLiveTracking);
-        aclCard.addView(cbAclHistoryAudit);
-        aclCard.addView(cbAclGeofence);
-        aclCard.addView(cbAclAdminStatus);
-        aclCard.addView(cbAclGhostOverride);
-        aclCard.addView(cbAclBiometrics);
-        aclCard.addView(cbGlobalCloudSync);
-
-        root.addView(aclCard, cardLp);
+        // --- LAYER 4: ENTERPRISE ACCESS CONTROL (ACL) & PRIVACY (Managed in Profile Details -> DETAIL PROFILE) ---
 
         // --- LAYER 4: SYSTEM ACTIONS & SECURITY ---
         root.addView(createSectionHeader("SYSTEM ACTIONS & SECURITY"));
@@ -1160,7 +1184,7 @@ public class ProfileActivity extends BaseActivityJava {
                 int badgeFill = isEquipped ? activeEmerald : Color.argb(160, 100, 116, 139);
                 TextView activeBadge = new TextView(this);
                 activeBadge.setText(isEquipped ? "✓" : "☐");
-                activeBadge.setTextColor(isEquipped ? com.jdroidx.jfindme.ui.base.ThemeManager.getContrastTextColor(badgeFill) : Color.WHITE);
+                activeBadge.setTextColor(isEquipped ? com.jdroidx.jfindme.ui.base.ThemeManager.getContrastTextColor(badgeFill) : getGradientOverlayText());
                 activeBadge.setTextSize(UiArchitect.getResponsiveTextSize(this, "TEXT_MINI"));
                 activeBadge.setTypeface(null, Typeface.BOLD);
                 activeBadge.setGravity(Gravity.CENTER);
@@ -1205,7 +1229,8 @@ public class ProfileActivity extends BaseActivityJava {
                                 "models/VRM1_Fox.vrm", 
                                 "models/VRoid_Test.vrm"
                             };
-                            String baseModel = existingModels[Math.abs(activeId) % existingModels.length];
+                            int dynIdx = com.jdroidx.jfindme.utils.AvatarLoader.getResolvedAvatarIndex(activeId);
+                            String baseModel = existingModels[Math.abs(dynIdx) % existingModels.length];
                             activeProfileImgView.evaluateJavascript("window.loadModel('../" + baseModel + "');", null);
                         }
                         
@@ -1449,7 +1474,9 @@ public class ProfileActivity extends BaseActivityJava {
         String phoneVal = phoneField.getText().toString().trim();
         String dobVal = dobField.getText().toString().trim();
         String genderVal = genderField.getText().toString().trim();
-        int genderIdx = genderField.getText().toString().equals("Male") ? 0 : 1;
+        int genderIdx = "Male".equalsIgnoreCase(genderVal) ? 0
+                : ("Female".equalsIgnoreCase(genderVal) ? 1
+                : ("Other".equalsIgnoreCase(genderVal) ? 2 : 3));
         String pincodeVal = pincodeField.getText().toString().trim();
         
         String famStr = prefs.getString("role_family", "None");
@@ -1462,16 +1489,8 @@ public class ProfileActivity extends BaseActivityJava {
         String addressVal = addressField.getText().toString().trim();
         String emergencyNoteVal = emergencyNoteField.getText().toString().trim();
 
-        com.jdroidx.jfindme.data.model.ProfileAclDossier currentAcl = new com.jdroidx.jfindme.data.model.ProfileAclDossier(
-            cbAclLiveTracking != null && cbAclLiveTracking.isChecked() ? com.jdroidx.jfindme.data.model.AclPermissionState.GRANTED : com.jdroidx.jfindme.data.model.AclPermissionState.DENIED,
-            cbAclHistoryAudit != null && cbAclHistoryAudit.isChecked() ? com.jdroidx.jfindme.data.model.AclPermissionState.GRANTED : com.jdroidx.jfindme.data.model.AclPermissionState.DENIED,
-            cbAclGeofence != null && cbAclGeofence.isChecked() ? com.jdroidx.jfindme.data.model.AclPermissionState.GRANTED : com.jdroidx.jfindme.data.model.AclPermissionState.DENIED,
-            cbAclAdminStatus != null && cbAclAdminStatus.isChecked() ? com.jdroidx.jfindme.data.model.AclPermissionState.GRANTED : com.jdroidx.jfindme.data.model.AclPermissionState.DENIED,
-            cbAclGhostOverride != null && cbAclGhostOverride.isChecked() ? com.jdroidx.jfindme.data.model.AclPermissionState.GRANTED : com.jdroidx.jfindme.data.model.AclPermissionState.DENIED,
-            cbAclBiometrics != null && cbAclBiometrics.isChecked() ? com.jdroidx.jfindme.data.model.AclPermissionState.GRANTED : com.jdroidx.jfindme.data.model.AclPermissionState.DENIED,
-            cbGlobalCloudSync == null || cbGlobalCloudSync.isChecked(),
-            false, false, false, false, false, false, false
-        );
+        // 🛡️ Preserve authoritative ACL Dossier from SSOT (Profile Details) instead of overwriting with null checkboxes
+        com.jdroidx.jfindme.data.model.ProfileAclDossier currentAcl = com.jdroidx.jfindme.data.model.ProfileAclDossier.loadFromLocal(this);
         currentAcl = com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.snapshotDossierPermissions(this, currentAcl);
 
         if (profileViewModel != null) {
@@ -1637,19 +1656,16 @@ public class ProfileActivity extends BaseActivityJava {
                 String missing = profileViewModel.getMissingMandatoryFields(prefs);
                 if (missing != null) {
                     android.app.AlertDialog missingDialog = new android.app.AlertDialog.Builder(ProfileActivity.this)
-                        .setTitle("🛡️ IDENTITY INTEGRITY REQUIRED")
-                        .setMessage("Hi there! We found a few pieces of your safety shield that need completing: 🛡️\n\n" +
+                        .setTitle("⚠️ Profile Saved (Missing Mandatory Items)")
+                        .setMessage("All entered details are saved. Mandatory items not updated yet:\n\n" +
                                 missing + "\n\n" +
-                                "To activate your forensic tracking and access the Dashboard, please complete these fields.\n\n" +
-                                "⚠️ Note: This is a mandatory requirement for your safety network.")
-                        .setPositiveButton("COMPLETE NOW 🚀", null)
-                        .setNegativeButton("SAVE LATER 🕒", (dialog, which) -> {
-                            // 🚀 QA Fix: Set Bypass Flag to allow MapActivity access for this session
+                                "You can still proceed to the next screen and update these later.")
+                        .setPositiveButton("FILL NOW", null)
+                        .setNegativeButton("GO TO NEXT SCREEN 🚀", (dialog, which) -> {
                             prefs.edit().putBoolean("profile_bypass_nudge", true).apply();
                             com.jdroidx.jfindme.utils.AvatarLoader.clearCache();
-                            handleProfileSaveAction(true); // Save current changes without validation, single-route through executeCloudMatrixVerification
+                            handleProfileSaveAction(true);
                         })
-                        .setCancelable(false) // Hard Lock: Cannot dismiss without choosing an action
                         .create();
                     showSafeDialog(missingDialog);
                 } else {
@@ -1695,30 +1711,35 @@ public class ProfileActivity extends BaseActivityJava {
             
             android.content.SharedPreferences.Editor editor = prefs.edit();
             
-            if (data.containsKey("userName") || data.containsKey("name")) {
-                String val = String.valueOf(data.getOrDefault("userName", data.get("name")));
-                if (nameField != null && nameField.getText().toString().isEmpty()) nameField.setText(val);
+            boolean canOverwriteUi = !hasUnsavedChanges();
+            if (data.containsKey("userName") || data.containsKey("name") || data.containsKey("fullName")) {
+                String val = String.valueOf(data.getOrDefault("userName", data.getOrDefault("fullName", data.get("name"))));
+                if (nameField != null && (nameField.getText().toString().isEmpty() || canOverwriteUi)) nameField.setText(val);
                 editor.putString("user_nickname", val);
+            }
+            if (data.containsKey("email") || data.containsKey("userEmail")) {
+                String val = String.valueOf(data.getOrDefault("email", data.get("userEmail")));
+                if (emailField != null && !val.isEmpty()) emailField.setText(val);
             }
             if (data.containsKey("userPhone") || data.containsKey("phone")) {
                 String val = String.valueOf(data.getOrDefault("userPhone", data.get("phone")));
-                if (phoneField != null && phoneField.getText().toString().isEmpty()) phoneField.setText(val);
+                if (phoneField != null && (phoneField.getText().toString().isEmpty() || canOverwriteUi)) phoneField.setText(val);
                 editor.putString("user_phone", val);
             }
             if (data.containsKey("userDob") || data.containsKey("dob")) {
-                String val = String.valueOf(data.getOrDefault("userDob", data.get("dob")));
-                if (dobField != null && dobField.getText().toString().isEmpty()) dobField.setText(val);
+                String val = com.jdroidx.jfindme.engine.domain.DateFormatHelper.normalizeIsoDate(String.valueOf(data.getOrDefault("userDob", data.get("dob"))));
+                if (dobField != null && (dobField.getText().toString().isEmpty() || canOverwriteUi)) dobField.setText(val);
                 editor.putString("user_dob", val);
             }
             if (data.containsKey("userGender") || data.containsKey("gender")) {
                 String val = String.valueOf(data.getOrDefault("userGender", data.get("gender")));
-                if (genderField != null && (genderField.getText().toString().isEmpty() || genderField.getText().toString().equals("Select Gender"))) genderField.setText(val, false);
+                if (genderField != null && (genderField.getText().toString().isEmpty() || genderField.getText().toString().equals("Select Gender") || canOverwriteUi)) genderField.setText(val, false);
                 editor.putString("user_gender", val);
             }
             String loadedCountry = "";
             if (data.containsKey("userCountry") || data.containsKey("country")) {
                 String val = String.valueOf(data.getOrDefault("userCountry", data.get("country")));
-                if (countrySpinner != null && (countrySpinner.getText().toString().isEmpty() || countrySpinner.getText().toString().equals("Select Country"))) countrySpinner.setText(val, false);
+                if (countrySpinner != null && (countrySpinner.getText().toString().isEmpty() || countrySpinner.getText().toString().equals("Select Country") || canOverwriteUi)) countrySpinner.setText(val, false);
                 editor.putString("user_country", val);
                 loadedCountry = val;
                 if (!val.isEmpty() && !val.equals("Select Country") && !val.equals("Identifying...")) {
@@ -1727,7 +1748,7 @@ public class ProfileActivity extends BaseActivityJava {
             }
             if (data.containsKey("userState") || data.containsKey("state")) {
                 String val = String.valueOf(data.getOrDefault("userState", data.get("state")));
-                if (stateSpinner != null && (stateSpinner.getText().toString().isEmpty() || stateSpinner.getText().toString().equals("Select State"))) stateSpinner.setText(val, false);
+                if (stateSpinner != null && (stateSpinner.getText().toString().isEmpty() || stateSpinner.getText().toString().equals("Select State") || canOverwriteUi)) stateSpinner.setText(val, false);
                 editor.putString("user_state", val);
                 if (!val.isEmpty() && !val.equals("Select State") && !val.equals("Identifying...") && !loadedCountry.isEmpty()) {
                     profileViewModel.fetchCitiesList(loadedCountry, val);
@@ -1735,18 +1756,33 @@ public class ProfileActivity extends BaseActivityJava {
             }
             if (data.containsKey("userCity") || data.containsKey("city")) {
                 String val = String.valueOf(data.getOrDefault("userCity", data.get("city")));
-                if (citySpinner != null && (citySpinner.getText().toString().isEmpty() || citySpinner.getText().toString().equals("Select City"))) citySpinner.setText(val, false);
+                if (citySpinner != null && (citySpinner.getText().toString().isEmpty() || citySpinner.getText().toString().equals("Select City") || canOverwriteUi)) citySpinner.setText(val, false);
                 editor.putString("user_city", val);
             }
             if (data.containsKey("userPincode") || data.containsKey("pincode")) {
                 String val = String.valueOf(data.getOrDefault("userPincode", data.get("pincode")));
-                if (pincodeField != null && pincodeField.getText().toString().isEmpty()) pincodeField.setText(val);
+                if (pincodeField != null && (pincodeField.getText().toString().isEmpty() || canOverwriteUi)) pincodeField.setText(val);
                 editor.putString("user_pincode", val);
             }
             if (data.containsKey("userAddress") || data.containsKey("address")) {
                 String val = String.valueOf(data.getOrDefault("userAddress", data.get("address")));
-                if (addressField != null && addressField.getText().toString().isEmpty()) addressField.setText(val);
+                if (addressField != null && (addressField.getText().toString().isEmpty() || canOverwriteUi)) addressField.setText(val);
                 editor.putString("user_address", val);
+            }
+            if (data.containsKey("emergency_note") || data.containsKey("emergencyNote")) {
+                String val = String.valueOf(data.getOrDefault("emergency_note", data.get("emergencyNote")));
+                if (emergencyNoteField != null && (emergencyNoteField.getText().toString().isEmpty() || canOverwriteUi)) emergencyNoteField.setText(val);
+                editor.putString("user_emergency_note", val);
+            }
+            if (data.containsKey("org_name") || data.containsKey("orgName")) {
+                String val = String.valueOf(data.getOrDefault("org_name", data.get("orgName")));
+                if (orgField != null && (orgField.getText().toString().isEmpty() || canOverwriteUi)) orgField.setText(val);
+                editor.putString("org_name", val);
+            }
+            if (data.containsKey("department") || data.containsKey("dept_name") || data.containsKey("deptName")) {
+                String val = String.valueOf(data.getOrDefault("department", data.getOrDefault("dept_name", data.get("deptName"))));
+                if (deptField != null && (deptField.getText().toString().isEmpty() || canOverwriteUi)) deptField.setText(val);
+                editor.putString("department", val);
             }
             
             editor.apply();
@@ -1821,6 +1857,9 @@ public class ProfileActivity extends BaseActivityJava {
         // 🚀 Native Validation Matrix Callback
         profileViewModel.getValidationErrorField().observe(this, field -> {
             if (field == null) return;
+            if ("name".equals(field) && nameField != null) nameField.requestFocus();
+            else if ("phone".equals(field) && phoneField != null) phoneField.requestFocus();
+            else if ("pincode".equals(field) && pincodeField != null) pincodeField.requestFocus();
         });
         
         // 🛡️ Observe Enterprise ACL Dossier SSOT
@@ -1839,19 +1878,63 @@ public class ProfileActivity extends BaseActivityJava {
         // 🚀 Final Payload Sync Return Path
         profileViewModel.getSaveSuccess().observe(this, success -> {
             if (Boolean.TRUE.equals(success)) {
-                String targetMsg = isSaveLaterAction ? "Profile Buffered. Proceeding to Dashboard..." : "🛡️ Identity Secure & Verified. Proceeding to Tactical Hub...";
-                android.widget.Toast.makeText(this, targetMsg, android.widget.Toast.LENGTH_LONG).show();
+                captureInitialState();
                 prefs.edit().putBoolean("profile_onboarded", true).apply();
-                
-                // 🚀 QA Fix: Master Permission Intercept Sequence via Unified ProfilePermissionsManager
-                if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasMandatoryPermissions(this)) {
-                    android.widget.Toast.makeText(this, "Authorizing Hardware Node Permissions...", android.widget.Toast.LENGTH_SHORT).show();
-                    com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestMandatoryBatch(this, 999);
+                String missingSummary = profileViewModel.getPartialSaveWarning().getValue();
+                profileViewModel.resetSaveState();
+                if (missingSummary != null && !missingSummary.isEmpty()) {
+                    prefs.edit().putBoolean("profile_bypass_nudge", true).apply();
+                    com.jdroidx.jfindme.engine.alert.AlertManager.showProfileIncompleteNotification(
+                        this,
+                        missingSummary
+                    );
+                    android.widget.Toast.makeText(
+                        this,
+                        "Saved all entered details. Missing mandatory: " + missingSummary,
+                        android.widget.Toast.LENGTH_LONG
+                    ).show();
+
+                    if (isSaveLaterAction) {
+                        proceedToPermissionsOrNextScreen();
+                        return;
+                    }
+
+                    StringBuilder bullets = new StringBuilder();
+                    for (String item : missingSummary.split(",")) {
+                        String trimmed = item.trim();
+                        if (!trimmed.isEmpty()) {
+                            bullets.append("   • ").append(trimmed).append("\n");
+                        }
+                    }
+                    android.app.AlertDialog partialDialog = new android.app.AlertDialog.Builder(this)
+                        .setTitle("⚠️ Profile Saved (Missing Mandatory Items)")
+                        .setMessage(
+                            "All entered fields have been saved.\n\n" +
+                            "Mandatory items not updated yet:\n" +
+                            bullets.toString() + "\n" +
+                            "You can still proceed to the next screen and update these later."
+                        )
+                        .setPositiveButton("GO TO NEXT SCREEN 🚀", (d, w) -> proceedToPermissionsOrNextScreen())
+                        .setNegativeButton("FILL NOW", null)
+                        .create();
+                    showSafeDialog(partialDialog);
+                    profileViewModel.resetSaveState();
                 } else {
-                    executeCloudMatrixVerification();
+                    String targetMsg = isSaveLaterAction ? "Profile Buffered. Proceeding to Dashboard..." : "🛡️ Identity Secure & Verified. Proceeding to Tactical Hub...";
+                    android.widget.Toast.makeText(this, targetMsg, android.widget.Toast.LENGTH_LONG).show();
+                    proceedToPermissionsOrNextScreen();
                 }
             }
         });
+    }
+
+    private void proceedToPermissionsOrNextScreen() {
+        if (!com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.hasMandatoryPermissions(this)) {
+            android.widget.Toast.makeText(this, "Authorizing Hardware Node Permissions...", android.widget.Toast.LENGTH_SHORT).show();
+            com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.requestMandatoryBatch(this, 999);
+        } else {
+            executeCloudMatrixVerification();
+        }
     }
 
     /**
@@ -2014,13 +2097,15 @@ public class ProfileActivity extends BaseActivityJava {
                 android.widget.Toast.makeText(this, "Hardware Lens Access Denied.", android.widget.Toast.LENGTH_SHORT).show();
             }
         } else if (requestCode == com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.RC_SINGLE_GATE) {
-            if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(
-                    this, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_MEDIA_STORAGE)) {
-                android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_GET_CONTENT);
-                intent.setType("image/*");
-                startActivityForResult(intent, 1004);
-            } else {
-                android.widget.Toast.makeText(this, "Gallery Media Permission Denied.", android.widget.Toast.LENGTH_SHORT).show();
+            if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_MEDIA_STORAGE.equals(pendingSingleGateKey)) {
+                if (com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.isEffectiveGateActive(
+                        this, com.jdroidx.jfindme.engine.permission.ProfilePermissionsManager.GATE_MEDIA_STORAGE)) {
+                    android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_GET_CONTENT);
+                    intent.setType("image/*");
+                    startActivityForResult(intent, 1004);
+                } else {
+                    android.widget.Toast.makeText(this, "Gallery Media Permission Denied.", android.widget.Toast.LENGTH_SHORT).show();
+                }
             }
         }
     }
@@ -2240,14 +2325,6 @@ public class ProfileActivity extends BaseActivityJava {
 
     @Override
     public void onBackPressed() {
-        if (hasUnsavedChanges()) {
-            UiArchitect.showConfirmationDialog(this,
-                "Unsaved Changes",
-                "You have modified your profile details. Do you want to discard your changes and exit?",
-                "DISCARD", "KEEP EDITING",
-                super::onBackPressed, null);
-        } else {
-            super.onBackPressed();
-        }
+        super.onBackPressed();
     }
 }
