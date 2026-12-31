@@ -169,7 +169,7 @@ final class LocationPermissionEngine: NSObject, ObservableObject, CLLocationMana
     override private init() {
         super.init()
         manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyBalanced
+        manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
         manager.activityType = .other
         manager.pausesLocationUpdatesAutomatically = false
         manager.allowsBackgroundLocationUpdates = true
